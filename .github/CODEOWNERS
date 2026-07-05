@@ -1,0 +1,10 @@
+# Default review ownership for public app, policy, and release changes.
+* @machaniconico
+
+/.github/ @machaniconico
+/index.html @machaniconico
+/sw.js @machaniconico
+/test/ @machaniconico
+/README.md @machaniconico
+/LICENSE @machaniconico
+/THIRD_PARTY_NOTICES.md @machaniconico

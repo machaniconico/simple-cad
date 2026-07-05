@@ -1,0 +1,79 @@
+name: Bug report
+description: Report a reproducible SimpleCAD problem.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve SimpleCAD. Please avoid attaching confidential drawings; use a minimal sample whenever possible.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What went wrong?
+      placeholder: "Example: DXF import drops a visible LINE entity."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest reliable reproduction.
+      placeholder: |
+        1. Open SimpleCAD
+        2. Import ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Drawing/editing
+        - Import/export
+        - PWA/offline
+        - Accessibility
+        - Security/privacy
+        - CI/repository hygiene
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+      placeholder: "Chrome 126 on Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Console errors or logs
+      description: Paste relevant browser console output if available.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Safety checks
+      options:
+        - label: I removed private or confidential drawing data from this report.
+          required: true
+        - label: I checked whether this still happens after reloading the latest version.
+          required: true

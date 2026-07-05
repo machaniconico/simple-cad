@@ -1,16 +1,25 @@
 {
   "name": "simple-cad",
   "version": "1.0.0",
+  "description": "スマホ対応・依存なしのブラウザ2D CAD",
   "private": true,
+  "license": "UNLICENSED",
+  "homepage": "https://machaniconico.github.io/simple-cad/",
   "scripts": {
     "ci": "npm test && npm run check",
-    "check": "node test/checkrepo.mjs --self-test && node test/checkrepo.mjs",
-    "pretest": "playwright install chromium",
-    "test": "npm run test:functional && npm run test:pwa && npm run test:pdf && npm run test:sw",
+    "release:check": "npm run ci",
+    "check": "node test/checkrepo.mjs --self-test && node test/checkrepo.mjs && node test/thirdpartycheck.mjs && node test/docscheck.mjs && node test/sizecheck.mjs",
+    "pretest": "node test/playwright-cli.mjs install chromium",
+    "test": "npm run test:functional && npm run test:pwa && npm run test:pdf && npm run test:sw && npm run test:a11y && npm run test:visual",
     "test:functional": "node test/verify.mjs",
     "test:pwa": "node test/pwacheck.mjs",
     "test:pdf": "node test/pdfcheck.mjs",
-    "test:sw": "node test/swunit.mjs"
+    "test:sw": "node test/swunit.mjs",
+    "test:a11y": "node test/a11ycheck.mjs",
+    "test:visual": "node test/visualcheck.mjs"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "devDependencies": {
     "playwright": "^1.61.0"

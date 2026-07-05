@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /simple-cad/
+
+Sitemap: https://machaniconico.github.io/simple-cad/sitemap.xml

@@ -1,6 +1,5 @@
-# Auto-installed by setup-auto-merge.sh — turns on GitHub native auto-merge
-# for every (non-draft) PR. GitHub then merges automatically once the required
-# "test" status check passes and branch protection is satisfied.
+# Enables GitHub native auto-merge only for Dependabot PRs.
+# The required "test" status check and branch protection still gate merging.
 name: Auto-merge
 on:
   pull_request:
@@ -10,10 +9,15 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   enable-auto-merge:
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
+    timeout-minutes: 5
+    if: ${{ github.actor == 'dependabot[bot]' && !github.event.pull_request.draft }}
     steps:
       - name: Enable auto-merge (squash)
         env:

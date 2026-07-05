@@ -2,8 +2,23 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="description" content="スマホ対応・依存なしのブラウザ2D CAD">
+<meta name="application-name" content="SimpleCAD">
+<meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#1e293b">
+<link rel="canonical" href="https://machaniconico.github.io/simple-cad/">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SimpleCAD">
+<meta property="og:title" content="SimpleCAD — ブラウザ簡易CAD">
+<meta property="og:description" content="スマホ対応・依存なしのブラウザ2D CAD">
+<meta property="og:url" content="https://machaniconico.github.io/simple-cad/">
+<meta property="og:image" content="https://machaniconico.github.io/simple-cad/icon-512.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="SimpleCAD — ブラウザ簡易CAD">
+<meta name="twitter:description" content="スマホ対応・依存なしのブラウザ2D CAD">
+<meta name="twitter:image" content="https://machaniconico.github.io/simple-cad/icon-512.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="alternate icon" href="simplecad.ico" type="image/x-icon">
@@ -68,6 +83,7 @@
   #tools {
     position: absolute; top: 10px; left: 10px;
     display: flex; flex-direction: column; gap: 6px;
+    max-height: calc(100% - 20px); overflow-y: auto; overflow-x: hidden;
     background: rgba(30,41,59,.92); padding: 6px; border-radius: 12px; border: 1px solid var(--line);
     backdrop-filter: blur(4px);
   }
@@ -83,6 +99,7 @@
   /* ===== 右プロパティパネル ===== */
   #props {
     position: absolute; top: 10px; right: 10px; width: 184px;
+    max-height: calc(100% - 20px); overflow: auto;
     background: rgba(30,41,59,.94); border: 1px solid var(--line); border-radius: 12px;
     padding: 10px; font-size: 12px; backdrop-filter: blur(4px);
   }
@@ -161,6 +178,10 @@
   #help h3 { margin: 14px 0 4px; font-size: 13px; color: var(--accent2); }
   #help ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
   #help b { color: #fff; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; }
+  #help a { color: var(--accent); }
+  #requestPersistentStorage, #downloadSupportInfo, #downloadSupportJson, #copySupportInfo { margin-top: 8px; }
+  #requestPersistentStorage { margin-right: 6px; }
+  #supportDiagnosticsText { margin-top: 8px; width: 100%; min-height: 118px; box-sizing: border-box; resize: vertical; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
   #helpClose, #arrayClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
   #netDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
   #netDlg input, #netDlg select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
@@ -226,7 +247,7 @@
 <body>
 <div id="app">
   <!-- 上部バー -->
-  <div id="topbar" role="toolbar" aria-label="主要操作">
+  <header id="topbar" role="toolbar" aria-label="主要操作">
     <span class="title">📐 SimpleCAD</span>
     <div class="group">
       <button class="tbtn" id="btnUndo" title="元に戻す (Ctrl+Z)">↶</button>
@@ -259,13 +280,13 @@
         </div>
       </span>
     </div>
-    <input type="file" id="fileInput" accept="application/json,.json" style="display:none">
-    <input type="file" id="importInput" accept=".dxf,.svg,image/svg+xml" style="display:none">
-    <input type="file" id="imgInput" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" style="display:none">
-  </div>
+    <input type="file" id="fileInput" accept="application/json,.json" aria-label="JSONファイルを選択" style="display:none">
+    <input type="file" id="importInput" accept=".dxf,.svg,image/svg+xml" aria-label="DXFまたはSVGファイルを選択" style="display:none">
+    <input type="file" id="imgInput" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" aria-label="画像ファイルを選択" style="display:none">
+  </header>
 
   <!-- 本体 -->
-  <div id="main">
+  <main id="main" aria-label="作図エリア">
     <canvas id="cv" tabindex="0" aria-label="作図キャンバス" aria-describedby="hint"></canvas>
 
     <!-- テキスト入力オーバーレイ -->
@@ -295,7 +316,7 @@
       <div class="body">
         <label>線色 <input type="color" id="pStroke" value="#000000"></label>
         <div id="swatches" role="group" aria-label="線色プリセット"></div>
-        <label>塗り <span><input type="checkbox" id="pFillOn"> <input type="color" id="pFill" value="#1e3a5f"></span></label>
+        <label>塗り <span><input type="checkbox" id="pFillOn"> <input type="color" id="pFill" value="#1e3a5f" aria-label="塗り色"></span></label>
         <div id="fillSwatches" role="group" aria-label="塗りプリセット"></div>
         <label>線幅 <input type="range" id="pWidth" min="1" max="10" step="0.5" value="2"><span id="pWidthVal" style="width:22px;text-align:right">2</span></label>
         <label>線種 <select id="pDash"><option value="solid">実線</option><option value="dashed">破線</option><option value="dotted">点線</option></select></label>
@@ -385,7 +406,7 @@
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-    <div class="notice-stack" aria-label="重要な通知">
+    <div class="notice-stack" role="region" aria-label="重要な通知">
       <div class="app-notice autosave-notice" id="autosaveNotice" role="alert" aria-live="assertive" aria-atomic="true" aria-hidden="true" hidden>
         <span class="msg">自動保存できません。JSON保存で退避してください。</span>
         <button class="primary" id="autosaveDownload" type="button">JSON保存</button>
@@ -470,9 +491,21 @@
           <li>実寸印刷(🖨 書出メニュー / Ctrl+P。印刷時は倍率100%を選択)</li>
           <li>ホーム画面に追加でオフライン利用可（PWA）</li>
         </ul>
+        <h3>サポート</h3>
+        <ul id="supportInfo">
+          <li>バージョン <b id="appVersion">1.0.0</b></li>
+          <li>公開版: <a href="https://machaniconico.github.io/simple-cad/" target="_blank" rel="noopener noreferrer">https://machaniconico.github.io/simple-cad/</a></li>
+          <li>不具合・要望: <a href="https://github.com/machaniconico/simple-cad/blob/main/SUPPORT.md" target="_blank" rel="noopener noreferrer">SUPPORT.md</a> の方針に沿って、ブラウザ/OS・再現手順・非機密の最小サンプルを添えて報告</li>
+          <li>脆弱性: GitHub private vulnerability reporting を使い、公開Issueに詳細を書かない</li>
+        </ul>
+        <button id="requestPersistentStorage" class="tbtn" type="button" title="ブラウザに自動保存データの保持を要求します" aria-label="ブラウザに自動保存データの保持を要求します" aria-disabled="false">保存領域の保持をリクエスト</button>
+        <button id="downloadSupportInfo" class="tbtn" type="button">診断情報を保存</button>
+        <button id="downloadSupportJson" class="tbtn" type="button">診断JSONを保存</button>
+        <button id="copySupportInfo" class="tbtn" type="button">診断情報をコピー</button>
+        <textarea id="supportDiagnosticsText" readonly rows="7" aria-label="サポート診断情報"></textarea>
       </div>
     </div>
-  </div>
+  </main>
 
   <!-- ステータス -->
   <div id="status" role="status" aria-live="polite" aria-label="作図ステータス">
@@ -492,6 +525,991 @@
  *   座標系: ワールド座標(mm) と スクリーン座標(px) を分離。
  *   screen = world * scale + offset
  * ========================================================================= */
+
+const APP_NAME = 'SimpleCAD';
+const APP_VERSION = '1.0.0';
+const APP_PUBLIC_URL = 'https://machaniconico.github.io/simple-cad/';
+const APP_SUPPORT_URL = 'https://github.com/machaniconico/simple-cad/blob/main/SUPPORT.md';
+const APP_SECURITY_URL = 'https://github.com/machaniconico/simple-cad/security/advisories/new';
+const SUPPORT_DIAGNOSTICS_FORMAT = 'simplecad.support-diagnostics';
+const SUPPORT_DIAGNOSTICS_SCHEMA_VERSION = 1;
+let downloadFailureLastAt = '';
+let downloadFailureLastKind = '';
+let downloadFailureLastName = '';
+let downloadFailureLastMessage = '';
+let fileOperationFailureLastAt = '';
+let fileOperationFailureLastKind = '';
+let fileOperationFailureLastName = '';
+let fileOperationFailureLastMessage = '';
+let printFailureLastAt = '';
+let printFailureLastName = '';
+let printFailureLastMessage = '';
+let fullscreenFailureLastAt = '';
+let fullscreenFailureLastKind = '';
+let fullscreenFailureLastName = '';
+let fullscreenFailureLastMessage = '';
+let supportDiagnosticsCopyFailureLastAt = '';
+let supportDiagnosticsCopyFailureLastKind = '';
+let supportDiagnosticsCopyFailureLastName = '';
+let supportDiagnosticsCopyFailureLastMessage = '';
+let storageEstimateFailureLastAt = '';
+let storageEstimateFailureLastKind = '';
+let storageEstimateFailureLastName = '';
+let storageEstimateFailureLastMessage = '';
+let storagePersistenceFailureLastAt = '';
+let storagePersistenceFailureLastKind = '';
+let storagePersistenceFailureLastName = '';
+let storagePersistenceFailureLastMessage = '';
+let storageFootprintFailureLastAt = '';
+let storageFootprintFailureLastKind = '';
+let storageFootprintFailureLastName = '';
+let storageFootprintFailureLastMessage = '';
+let serviceWorkerRegistrationFailureLastAt = '';
+let serviceWorkerRegistrationFailureLastName = '';
+let serviceWorkerRegistrationFailureLastMessage = '';
+function appSupportInfo() {
+  return {
+    name: APP_NAME,
+    version: APP_VERSION,
+    publicUrl: APP_PUBLIC_URL,
+    supportUrl: APP_SUPPORT_URL,
+    securityUrl: APP_SECURITY_URL,
+    reportChecklist: 'version, browser/OS, reproduction steps, and non-sensitive sample data',
+  };
+}
+function runtimeStringValue(getter, fallback = '') {
+  try {
+    const value = getter();
+    return value == null ? fallback : String(value);
+  } catch (e) {
+    return fallback;
+  }
+}
+function runtimeBooleanValue(getter, fallback = false) {
+  try {
+    return getter() === true;
+  } catch (e) {
+    return fallback;
+  }
+}
+function runtimeNumberValue(getter, fallback = 0) {
+  try {
+    const value = Number(getter());
+    return Number.isFinite(value) ? value : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+function runtimeIntegerValue(getter, fallback = 0) {
+  const value = runtimeNumberValue(getter, fallback);
+  return Number.isFinite(value) ? Math.max(0, Math.round(value)) : fallback;
+}
+function supportDiagnosticsTimestampToken(value) {
+  try {
+    const date = value ? new Date(value) : new Date();
+    if (!Number.isFinite(date.getTime())) return 'unknown-time';
+    const pad = n => String(n).padStart(2, '0');
+    const ms = String(date.getMilliseconds()).padStart(3, '0');
+    return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}-${ms}`;
+  } catch (e) {
+    return 'unknown-time';
+  }
+}
+function supportDiagnosticsRandomToken() {
+  try {
+    const cryptoApi = typeof crypto !== 'undefined' ? crypto : null;
+    if (cryptoApi && typeof cryptoApi.getRandomValues === 'function' && typeof Uint32Array === 'function') {
+      const values = new Uint32Array(1);
+      cryptoApi.getRandomValues(values);
+      return values[0].toString(36).padStart(7, '0').slice(-7);
+    }
+  } catch (e) {}
+  try {
+    return Math.floor(Math.random() * 0xffffffff).toString(36).padStart(7, '0').slice(-7);
+  } catch (e) {
+    return '0000000';
+  }
+}
+function supportDiagnosticsId(generatedAt) {
+  return `scd-${supportDiagnosticsTimestampToken(generatedAt)}-${supportDiagnosticsRandomToken()}`;
+}
+function supportDiagnosticsField(value, limit = 160) {
+  return safeString(value, '').replace(/\s+/g, ' ').trim().slice(0, limit);
+}
+function downloadFailureKind(name, failMessage = '') {
+  const filename = supportDiagnosticsField(name, 200).toLowerCase();
+  if (filename.endsWith('-support.json')) return 'support-json';
+  if (filename.endsWith('-support.txt')) return 'support-text';
+  if (filename.endsWith('.json')) return 'project-json';
+  if (filename.endsWith('.svg')) return 'svg';
+  if (filename.endsWith('.png')) return 'png';
+  if (filename.endsWith('.pdf')) return 'pdf';
+  if (filename.endsWith('.dxf')) return 'dxf';
+  const message = supportDiagnosticsField(failMessage, 200);
+  if (message.includes('診断JSON')) return 'support-json';
+  if (message.includes('診断情報')) return 'support-text';
+  if (message.includes('保存')) return 'project-json';
+  if (message.includes('PNG')) return 'png';
+  if (message.includes('PDF')) return 'pdf';
+  return 'download';
+}
+function rememberDownloadFailure(name, error, failMessage = '') {
+  downloadFailureLastAt = new Date().toISOString();
+  downloadFailureLastKind = downloadFailureKind(name, failMessage);
+  downloadFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'DownloadFailure';
+  downloadFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function appSupportDownloadDiagnostics() {
+  return {
+    downloadFailureLastAt,
+    downloadFailureLastKind,
+    downloadFailureLastName,
+    downloadFailureLastMessage,
+  };
+}
+function fileOperationFailureKind(message = '') {
+  const text = supportDiagnosticsField(message, 200);
+  if (text.includes('画像')) return 'image-import';
+  if (text.includes('取り込み') || text.includes('DXF') || text.includes('SVG')) return 'vector-import';
+  if (text.includes('読み込み') || text.includes('JSON')) return 'json-load';
+  return 'file-operation';
+}
+function rememberFileOperationFailure(message, error = null) {
+  const cleanMessage = supportDiagnosticsField(message, 160);
+  const errorName = supportDiagnosticsField(safeProp(error, 'name', ''), 80);
+  const errorText = supportDiagnosticsField(errorMessage(error, cleanMessage), 160);
+  fileOperationFailureLastAt = new Date().toISOString();
+  fileOperationFailureLastKind = fileOperationFailureKind(cleanMessage);
+  fileOperationFailureLastName = errorName || 'FileOperationFailure';
+  fileOperationFailureLastMessage = errorText || cleanMessage;
+}
+function appSupportFileOperationDiagnostics() {
+  return {
+    fileOperationFailureLastAt,
+    fileOperationFailureLastKind,
+    fileOperationFailureLastName,
+    fileOperationFailureLastMessage,
+  };
+}
+function rememberPrintFailure(error = null, failMessage = '印刷に失敗しました') {
+  printFailureLastAt = new Date().toISOString();
+  printFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'PrintFailure';
+  printFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function appSupportPrintDiagnostics() {
+  return {
+    printFailureLastAt,
+    printFailureLastName,
+    printFailureLastMessage,
+  };
+}
+function fullscreenFailureKind(message = '') {
+  const text = supportDiagnosticsField(message, 120);
+  if (text.includes('解除')) return 'exit';
+  if (text.includes('表示')) return 'enter';
+  return 'fullscreen';
+}
+function rememberFullscreenFailure(error = null, failMessage = '全画面操作に失敗しました') {
+  fullscreenFailureLastAt = new Date().toISOString();
+  fullscreenFailureLastKind = fullscreenFailureKind(failMessage);
+  fullscreenFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'FullscreenFailure';
+  fullscreenFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function appSupportFullscreenDiagnostics() {
+  return {
+    fullscreenFailureLastAt,
+    fullscreenFailureLastKind,
+    fullscreenFailureLastName,
+    fullscreenFailureLastMessage,
+  };
+}
+function rememberSupportDiagnosticsCopyFailure(error = null, kind = 'copy', failMessage = '診断情報をコピーできませんでした') {
+  supportDiagnosticsCopyFailureLastAt = new Date().toISOString();
+  supportDiagnosticsCopyFailureLastKind = supportDiagnosticsField(kind, 80) || 'copy';
+  supportDiagnosticsCopyFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'ClipboardFailure';
+  supportDiagnosticsCopyFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function appSupportDiagnosticsCopyDiagnostics() {
+  return {
+    supportDiagnosticsCopyFailureLastAt,
+    supportDiagnosticsCopyFailureLastKind,
+    supportDiagnosticsCopyFailureLastName,
+    supportDiagnosticsCopyFailureLastMessage,
+  };
+}
+function rememberServiceWorkerRegistrationFailure(error = null, failMessage = 'Service Worker registration failed') {
+  serviceWorkerRegistrationFailureLastAt = new Date().toISOString();
+  serviceWorkerRegistrationFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'ServiceWorkerRegistrationFailure';
+  serviceWorkerRegistrationFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function supportDiagnosticsFilenameId(diagnostics) {
+  try {
+    const id = safeString(diagnostics && diagnostics.diagnosticsId, '').toLowerCase();
+    return /^scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}$/.test(id) ? id : '';
+  } catch (e) {
+    return '';
+  }
+}
+let supportStorageEstimateCache = {
+  storageEstimateAvailable: false,
+  storageUsageBytes: 0,
+  storageQuotaBytes: 0,
+  storageUsageRatioPercent: 0,
+  storageEstimateUpdatedAt: '',
+};
+let supportStorageEstimateRefreshPromise = null;
+let supportStoragePersistenceCache = {
+  storagePersistenceAvailable: false,
+  storagePersisted: false,
+  storagePersistenceUpdatedAt: '',
+};
+let supportStoragePersistenceRefreshPromise = null;
+function appSupportStorageBytes(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+function appSupportStorageEstimateApi() {
+  try {
+    const storage = navigator && navigator.storage;
+    return storage && typeof storage.estimate === 'function' ? storage : null;
+  } catch (e) {
+    return null;
+  }
+}
+function appSupportStoragePersistenceApi() {
+  try {
+    const storage = navigator && navigator.storage;
+    return storage && typeof storage.persisted === 'function' ? storage : null;
+  } catch (e) {
+    return null;
+  }
+}
+function appSupportStoragePersistenceRequestApi() {
+  try {
+    const storage = navigator && navigator.storage;
+    return storage && typeof storage.persist === 'function' ? storage : null;
+  } catch (e) {
+    return null;
+  }
+}
+function rememberStorageEstimateFailure(error = null, kind = 'estimate', failMessage = 'ブラウザ保存容量見積もりを取得できませんでした') {
+  storageEstimateFailureLastAt = new Date().toISOString();
+  storageEstimateFailureLastKind = supportDiagnosticsField(kind, 80) || 'estimate';
+  storageEstimateFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'StorageEstimateFailure';
+  storageEstimateFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function rememberStoragePersistenceFailure(error = null, kind = 'request', failMessage = '保存領域の保持リクエストに失敗しました') {
+  storagePersistenceFailureLastAt = new Date().toISOString();
+  storagePersistenceFailureLastKind = supportDiagnosticsField(kind, 80) || 'request';
+  storagePersistenceFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'StoragePersistenceFailure';
+  storagePersistenceFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function rememberStorageFootprintFailure(error = null, kind = 'scan', failMessage = 'SimpleCAD保存フットプリントを計測できませんでした') {
+  storageFootprintFailureLastAt = new Date().toISOString();
+  storageFootprintFailureLastKind = supportDiagnosticsField(kind, 80) || 'scan';
+  storageFootprintFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'StorageFootprintFailure';
+  storageFootprintFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
+}
+function appSupportStorageEstimateDiagnostics() {
+  const supported = !!appSupportStorageEstimateApi();
+  const cache = supportStorageEstimateCache || {};
+  const available = supported && cache.storageEstimateAvailable === true;
+  const usage = available ? appSupportStorageBytes(cache.storageUsageBytes) : 0;
+  const quota = available ? appSupportStorageBytes(cache.storageQuotaBytes) : 0;
+  const ratio = available ? Number(cache.storageUsageRatioPercent) : 0;
+  return {
+    storageEstimateSupported: supported,
+    storageEstimateAvailable: available,
+    storageUsageBytes: usage,
+    storageQuotaBytes: quota,
+    storageUsageRatioPercent: Number.isFinite(ratio) && ratio >= 0 ? ratio : 0,
+    storageEstimateUpdatedAt: available ? runtimeStringValue(() => cache.storageEstimateUpdatedAt) : '',
+    storageEstimateFailureLastAt,
+    storageEstimateFailureLastKind,
+    storageEstimateFailureLastName,
+    storageEstimateFailureLastMessage,
+  };
+}
+function appSupportStoragePersistenceDiagnostics() {
+  const supported = !!appSupportStoragePersistenceApi();
+  const requestSupported = !!appSupportStoragePersistenceRequestApi();
+  const cache = supportStoragePersistenceCache || {};
+  const available = (supported || requestSupported) && cache.storagePersistenceAvailable === true;
+  return {
+    storagePersistenceSupported: supported,
+    storagePersistenceRequestSupported: requestSupported,
+    storagePersistenceAvailable: available,
+    storagePersisted: available && cache.storagePersisted === true,
+    storagePersistenceUpdatedAt: available ? runtimeStringValue(() => cache.storagePersistenceUpdatedAt) : '',
+    storagePersistenceFailureLastAt,
+    storagePersistenceFailureLastKind,
+    storagePersistenceFailureLastName,
+    storagePersistenceFailureLastMessage,
+  };
+}
+function refreshSupportStorageEstimate() {
+  const api = appSupportStorageEstimateApi();
+  if (!api) {
+    supportStorageEstimateCache = {
+      storageEstimateAvailable: false,
+      storageUsageBytes: 0,
+      storageQuotaBytes: 0,
+      storageUsageRatioPercent: 0,
+      storageEstimateUpdatedAt: '',
+    };
+    rememberStorageEstimateFailure({ name: 'StorageEstimateUnsupported', message: 'navigator.storage.estimate unavailable' }, 'unsupported', 'ブラウザ保存容量見積もりに対応していません');
+    return Promise.resolve(false);
+  }
+  if (supportStorageEstimateRefreshPromise) return supportStorageEstimateRefreshPromise;
+  supportStorageEstimateRefreshPromise = Promise.resolve()
+    .then(() => api.estimate.call(api))
+    .then(estimate => {
+      const usage = appSupportStorageBytes(estimate && estimate.usage);
+      const quota = appSupportStorageBytes(estimate && estimate.quota);
+      supportStorageEstimateCache = {
+        storageEstimateAvailable: true,
+        storageUsageBytes: usage,
+        storageQuotaBytes: quota,
+        storageUsageRatioPercent: quota > 0 ? Math.round((usage / quota) * 1000) / 10 : 0,
+        storageEstimateUpdatedAt: new Date().toISOString(),
+      };
+      return true;
+    }, error => {
+      supportStorageEstimateCache = {
+        storageEstimateAvailable: false,
+        storageUsageBytes: 0,
+        storageQuotaBytes: 0,
+        storageUsageRatioPercent: 0,
+        storageEstimateUpdatedAt: '',
+      };
+      rememberStorageEstimateFailure(error, 'estimate', 'ブラウザ保存容量見積もりを取得できませんでした');
+      return false;
+    })
+    .then(result => {
+      supportStorageEstimateRefreshPromise = null;
+      return result;
+    }, () => {
+      supportStorageEstimateRefreshPromise = null;
+      return false;
+    });
+  return supportStorageEstimateRefreshPromise;
+}
+function refreshSupportStoragePersistence() {
+  const api = appSupportStoragePersistenceApi();
+  if (!api) {
+    supportStoragePersistenceCache = {
+      storagePersistenceAvailable: false,
+      storagePersisted: false,
+      storagePersistenceUpdatedAt: '',
+    };
+    return Promise.resolve(false);
+  }
+  if (supportStoragePersistenceRefreshPromise) return supportStoragePersistenceRefreshPromise;
+  supportStoragePersistenceRefreshPromise = Promise.resolve()
+    .then(() => api.persisted.call(api))
+    .then(persisted => {
+      supportStoragePersistenceCache = {
+        storagePersistenceAvailable: true,
+        storagePersisted: persisted === true,
+        storagePersistenceUpdatedAt: new Date().toISOString(),
+      };
+      return true;
+    }, error => {
+      supportStoragePersistenceCache = {
+        storagePersistenceAvailable: false,
+        storagePersisted: false,
+        storagePersistenceUpdatedAt: '',
+      };
+      rememberStoragePersistenceFailure(error, 'refresh', '保存領域の保持状態を確認できませんでした');
+      return false;
+    })
+    .then(result => {
+      supportStoragePersistenceRefreshPromise = null;
+      return result;
+    }, () => {
+      supportStoragePersistenceRefreshPromise = null;
+      return false;
+    });
+  return supportStoragePersistenceRefreshPromise;
+}
+function requestSupportStoragePersistence() {
+  const api = appSupportStoragePersistenceRequestApi();
+  if (!api) {
+    rememberStoragePersistenceFailure({ name: 'StoragePersistenceUnsupported', message: 'navigator.storage.persist unavailable' }, 'unsupported', '保存領域の保持リクエストに対応していません');
+    toast('保存領域の保持リクエストに対応していません');
+    refreshSupportStoragePersistence();
+    syncSupportDiagnosticsUI();
+    return Promise.resolve(false);
+  }
+  return Promise.resolve()
+    .then(() => api.persist.call(api))
+    .then(granted => {
+      supportStoragePersistenceCache = {
+        storagePersistenceAvailable: true,
+        storagePersisted: granted === true,
+        storagePersistenceUpdatedAt: new Date().toISOString(),
+      };
+      syncSupportDiagnosticsUI();
+      if (granted !== true) {
+        rememberStoragePersistenceFailure({ name: 'StoragePersistenceDenied', message: 'persist() resolved false' }, 'denied', '保存領域の保持は許可されませんでした');
+        syncSupportDiagnosticsUI();
+      }
+      toast(granted === true ? '保存領域の保持を有効にしました' : '保存領域の保持は許可されませんでした');
+      return granted === true;
+    }, error => {
+      supportStoragePersistenceCache = {
+        storagePersistenceAvailable: false,
+        storagePersisted: false,
+        storagePersistenceUpdatedAt: '',
+      };
+      rememberStoragePersistenceFailure(error, 'request', '保存領域の保持リクエストに失敗しました');
+      syncSupportDiagnosticsUI();
+      toast('保存領域の保持リクエストに失敗しました');
+      return false;
+    });
+}
+function appSupportStorageBytesText(available, bytes) {
+  return available && Number.isFinite(bytes) ? `${bytes} bytes` : '(unavailable)';
+}
+function appSupportStorageRatioText(available, ratio) {
+  return available && Number.isFinite(ratio) ? `${ratio}%` : '(unavailable)';
+}
+function appSupportStoragePersistenceText(available, persisted) {
+  return available ? (persisted ? 'yes' : 'no') : '(unavailable)';
+}
+function appSupportDisplayDiagnostics() {
+  let canvas = null;
+  try {
+    canvas = typeof document !== 'undefined' && document.getElementById ? document.getElementById('cv') : null;
+  } catch (e) {
+    canvas = null;
+  }
+  let rect = null;
+  try {
+    rect = canvas && typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+  } catch (e) {
+    rect = null;
+  }
+  return {
+    diagnosticsGeneratedAt: runtimeStringValue(() => new Date().toISOString()),
+    timeZone: runtimeStringValue(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+    appProtocol: runtimeStringValue(() => safeLocationProtocol()),
+    secureContext: runtimeBooleanValue(() => window.isSecureContext),
+    devicePixelRatio: runtimeNumberValue(() => window.devicePixelRatio, 1),
+    viewportWidth: runtimeIntegerValue(() => window.innerWidth),
+    viewportHeight: runtimeIntegerValue(() => window.innerHeight),
+    canvasCssWidth: runtimeIntegerValue(() => rect && rect.width),
+    canvasCssHeight: runtimeIntegerValue(() => rect && rect.height),
+    canvasPixelWidth: runtimeIntegerValue(() => canvas && canvas.width),
+    canvasPixelHeight: runtimeIntegerValue(() => canvas && canvas.height),
+  };
+}
+function appSupportStorageFootprint(storage) {
+  const result = {
+    simpleCadStorageKeyCount: 0,
+    simpleCadStorageSizeChars: 0,
+    storageFootprintFailureLastAt,
+    storageFootprintFailureLastKind,
+    storageFootprintFailureLastName,
+    storageFootprintFailureLastMessage,
+  };
+  try {
+    if (!storage || typeof storage.length !== 'number' || typeof storage.key !== 'function' || typeof storage.getItem !== 'function') {
+      rememberStorageFootprintFailure({ name: 'StorageFootprintUnsupported', message: 'localStorage key/getItem unavailable' }, 'unsupported', 'SimpleCAD保存フットプリント計測に対応していません');
+      return {
+        ...result,
+        storageFootprintFailureLastAt,
+        storageFootprintFailureLastKind,
+        storageFootprintFailureLastName,
+        storageFootprintFailureLastMessage,
+      };
+    }
+    const total = Math.max(0, Math.floor(storage.length));
+    for (let i = 0; i < total; i++) {
+      let key = '';
+      try {
+        key = String(storage.key(i) || '');
+      } catch (e) {
+        rememberStorageFootprintFailure(e, 'key', 'SimpleCAD保存キーを列挙できませんでした');
+        key = '';
+      }
+      if (!key.startsWith('simplecad.')) continue;
+      let value = '';
+      try {
+        const raw = storage.getItem(key);
+        value = typeof raw === 'string' ? raw : '';
+      } catch (e) {
+        rememberStorageFootprintFailure(e, 'value', 'SimpleCAD保存値を取得できませんでした');
+        value = '';
+      }
+      result.simpleCadStorageKeyCount++;
+      result.simpleCadStorageSizeChars += key.length + value.length;
+    }
+  } catch (e) {
+    rememberStorageFootprintFailure(e, 'scan', 'SimpleCAD保存フットプリントを計測できませんでした');
+  }
+  return {
+    ...result,
+    storageFootprintFailureLastAt,
+    storageFootprintFailureLastKind,
+    storageFootprintFailureLastName,
+    storageFootprintFailureLastMessage,
+  };
+}
+function appSupportStorageProbeDiagnostics(storage) {
+  const result = {
+    localStorageWritable: false,
+    localStorageProbeStatus: 'unavailable',
+    localStorageProbeName: '',
+    localStorageProbeMessage: '',
+  };
+  if (!storage || typeof storage.setItem !== 'function' || typeof storage.getItem !== 'function' || typeof storage.removeItem !== 'function') {
+    result.localStorageProbeStatus = 'api_unavailable';
+    return result;
+  }
+  const probeKey = `simplecad.support.probe.${supportDiagnosticsRandomToken()}`;
+  const probeValue = `probe-${supportDiagnosticsRandomToken()}`;
+  let wrote = false;
+  const cleanupProbe = () => {
+    if (!wrote) return null;
+    try {
+      storage.removeItem(probeKey);
+      wrote = false;
+      return null;
+    } catch (e) {
+      return e;
+    }
+  };
+  const fail = (status, error, fallbackName, fallbackMessage) => {
+    const cleanupError = cleanupProbe();
+    const cause = cleanupError || error;
+    result.localStorageProbeStatus = cleanupError ? 'remove_failed' : status;
+    result.localStorageProbeName = storageErrorName(cause, fallbackName);
+    result.localStorageProbeMessage = storageErrorMessage(cause, fallbackMessage);
+    return result;
+  };
+  try {
+    storage.setItem(probeKey, probeValue);
+    wrote = true;
+  } catch (e) {
+    return fail('write_failed', e, 'StorageProbeWriteFailed', 'localStorage probe write failed');
+  }
+  let readBack = null;
+  try {
+    readBack = storage.getItem(probeKey);
+  } catch (e) {
+    return fail('read_failed', e, 'StorageProbeReadFailed', 'localStorage probe read failed');
+  }
+  if (readBack !== probeValue) {
+    return fail('readback_mismatch', null, 'StorageProbeReadbackMismatch', 'localStorage probe readback mismatch');
+  }
+  const cleanupError = cleanupProbe();
+  if (cleanupError) {
+    return fail('remove_failed', cleanupError, 'StorageProbeCleanupFailed', 'localStorage probe cleanup failed');
+  }
+  result.localStorageWritable = true;
+  result.localStorageProbeStatus = 'ok';
+  return result;
+}
+function appSupportStorageDiagnostics() {
+  const fallback = {
+    localStorageAvailable: false,
+    localStorageWritable: false,
+    localStorageProbeStatus: 'unavailable',
+    localStorageProbeName: '',
+    localStorageProbeMessage: '',
+    simpleCadStorageKeyCount: 0,
+    simpleCadStorageSizeChars: 0,
+    storageFootprintFailureLastAt: '',
+    storageFootprintFailureLastKind: '',
+    storageFootprintFailureLastName: '',
+    storageFootprintFailureLastMessage: '',
+    autosavePresent: false,
+    autosaveSizeChars: 0,
+    autosaveSavedAt: '',
+    autosaveMetadataValid: false,
+    autosaveBackupCount: 0,
+    autosaveLatestBackupSavedAt: '',
+    autosaveFailurePending: false,
+    autosaveFailureLastAt: '',
+    autosaveFailureLastName: '',
+    autosaveFailureLastMessage: '',
+    autosaveCorruptPresent: false,
+    autosaveCorruptAt: '',
+    autosaveCorruptReason: '',
+    autosaveCorruptRawLength: 0,
+    autosaveCorruptTruncated: false,
+    autosaveCorruptBackupCount: 0,
+  };
+  try {
+    const storage = safeStorageArea();
+    const localStorageAvailable = !!(storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function');
+    const storageFootprint = localStorageAvailable ? appSupportStorageFootprint(storage) : fallback;
+    const storageProbe = appSupportStorageProbeDiagnostics(localStorageAvailable ? storage : null);
+    const autosaveRaw = localStorageAvailable ? safeStorageGet(LS_KEY) : null;
+    const autosaveMeta = typeof autosaveRaw === 'string' && autosaveRaw.length > 0
+      ? parseAutosaveMeta(safeStorageGet(LS_META_KEY), autosaveRaw)
+      : null;
+    const slots = Array.isArray(LS_BACKUP_SLOTS) ? LS_BACKUP_SLOTS : [];
+    let autosaveBackupCount = 0;
+    let autosaveLatestBackupSavedAt = '';
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      const backupRaw = slot && typeof slot.key === 'string' ? safeStorageGet(slot.key) : null;
+      if (typeof backupRaw === 'string' && backupRaw.length > 0) {
+        autosaveBackupCount++;
+        if (!autosaveLatestBackupSavedAt) {
+          const backupMeta = parseAutosaveMeta(safeStorageGet(slot.metaKey), backupRaw);
+          autosaveLatestBackupSavedAt = backupMeta ? backupMeta.savedAt : '';
+        }
+      }
+    }
+    const corruptRaw = localStorageAvailable ? safeStorageGet(LS_CORRUPT_KEY) : null;
+    let corruptRecord = null;
+    try {
+      const parsed = corruptRaw ? safeParse(corruptRaw) : null;
+      if (parsed && typeof parsed === 'object') corruptRecord = parsed;
+    } catch (e) {}
+    const corruptLabels = ['backup', 'backup2', 'backup3'];
+    let autosaveCorruptBackupCount = 0;
+    if (corruptRecord) {
+      for (let i = 0; i < corruptLabels.length; i++) {
+        const label = corruptLabels[i];
+        if (Object.prototype.hasOwnProperty.call(corruptRecord, `${label}RawLength`)) autosaveCorruptBackupCount++;
+      }
+    }
+    const corruptReason = corruptRecord ? safeString(corruptRecord.reason, '') : '';
+    const corruptRawLength = corruptRecord ? Number(corruptRecord.rawLength) : 0;
+    return {
+      localStorageAvailable,
+      localStorageWritable: storageProbe.localStorageWritable,
+      localStorageProbeStatus: storageProbe.localStorageProbeStatus,
+      localStorageProbeName: storageProbe.localStorageProbeName,
+      localStorageProbeMessage: storageProbe.localStorageProbeMessage,
+      simpleCadStorageKeyCount: storageFootprint.simpleCadStorageKeyCount,
+      simpleCadStorageSizeChars: storageFootprint.simpleCadStorageSizeChars,
+      storageFootprintFailureLastAt: storageFootprint.storageFootprintFailureLastAt,
+      storageFootprintFailureLastKind: storageFootprint.storageFootprintFailureLastKind,
+      storageFootprintFailureLastName: storageFootprint.storageFootprintFailureLastName,
+      storageFootprintFailureLastMessage: storageFootprint.storageFootprintFailureLastMessage,
+      autosavePresent: typeof autosaveRaw === 'string' && autosaveRaw.length > 0,
+      autosaveSizeChars: typeof autosaveRaw === 'string' ? autosaveRaw.length : 0,
+      autosaveSavedAt: autosaveMeta ? autosaveMeta.savedAt : '',
+      autosaveMetadataValid: !!autosaveMeta,
+      autosaveBackupCount,
+      autosaveLatestBackupSavedAt,
+      autosaveFailurePending: autosaveFailed === true,
+      autosaveFailureLastAt,
+      autosaveFailureLastName,
+      autosaveFailureLastMessage,
+      autosaveCorruptPresent: !!corruptRecord,
+      autosaveCorruptAt: corruptRecord ? safeString(corruptRecord.at, '') : '',
+      autosaveCorruptReason: corruptReason.slice(0, 200),
+      autosaveCorruptRawLength: Number.isFinite(corruptRawLength) && corruptRawLength > 0 ? Math.floor(corruptRawLength) : 0,
+      autosaveCorruptTruncated: corruptRecord ? corruptRecord.truncated === true : false,
+      autosaveCorruptBackupCount,
+    };
+  } catch (e) {
+    return fallback;
+  }
+}
+function appSupportDiagnostics() {
+  const info = appSupportInfo();
+  const displayDiagnostics = appSupportDisplayDiagnostics();
+  const diagnostics = {
+    ...info,
+    diagnosticsFormat: SUPPORT_DIAGNOSTICS_FORMAT,
+    diagnosticsSchemaVersion: SUPPORT_DIAGNOSTICS_SCHEMA_VERSION,
+    diagnosticsId: supportDiagnosticsId(displayDiagnostics.diagnosticsGeneratedAt),
+    ...displayDiagnostics,
+    userAgent: runtimeStringValue(() => navigator.userAgent),
+    language: runtimeStringValue(() => navigator.language),
+    platform: runtimeStringValue(() => navigator.platform),
+    online: runtimeBooleanValue(() => navigator.onLine, true),
+    serviceWorkerSupported: runtimeBooleanValue(() => 'serviceWorker' in navigator),
+    ...appSupportPwaDiagnostics(),
+    displayModeStandalone: runtimeBooleanValue(() => window.matchMedia && window.matchMedia('(display-mode: standalone)').matches),
+    projectFormat: runtimeStringValue(() => PROJECT_FORMAT),
+    projectVersion: runtimeStringValue(() => PROJECT_VERSION),
+    ...appSupportDownloadDiagnostics(),
+    ...appSupportFileOperationDiagnostics(),
+    ...appSupportPrintDiagnostics(),
+    ...appSupportFullscreenDiagnostics(),
+    ...appSupportDiagnosticsCopyDiagnostics(),
+    ...appSupportStorageEstimateDiagnostics(),
+    ...appSupportStoragePersistenceDiagnostics(),
+    ...appSupportStorageDiagnostics(),
+    drawingDataIncluded: false,
+  };
+  return diagnostics;
+}
+function appSupportPwaDiagnostics() {
+  const diagnostics = {
+    serviceWorkerControlled: false,
+    serviceWorkerControllerState: '',
+    serviceWorkerUpdatePending: false,
+    serviceWorkerRegistrationQueued: false,
+    serviceWorkerRegistrationInFlight: false,
+    serviceWorkerRegistrationFailureLastAt,
+    serviceWorkerRegistrationFailureLastName,
+    serviceWorkerRegistrationFailureLastMessage,
+  };
+  try {
+    const sw = safeServiceWorkerContainer();
+    const controller = sw ? safeProp(sw, 'controller', null) : null;
+    diagnostics.serviceWorkerControlled = !!controller;
+    diagnostics.serviceWorkerControllerState = controller ? safeString(safeProp(controller, 'state', ''), '').slice(0, 40) : '';
+  } catch (e) {}
+  try { diagnostics.serviceWorkerUpdatePending = serviceWorkerUpdateNotified === true; } catch (e) {}
+  try { diagnostics.serviceWorkerRegistrationQueued = serviceWorkerRegistrationQueued === true; } catch (e) {}
+  try { diagnostics.serviceWorkerRegistrationInFlight = serviceWorkerRegistrationInFlight === true; } catch (e) {}
+  return diagnostics;
+}
+const SUPPORT_DIAGNOSTICS_SNAPSHOT_FIELDS = [
+  'name',
+  'version',
+  'publicUrl',
+  'supportUrl',
+  'securityUrl',
+  'reportChecklist',
+  'diagnosticsFormat',
+  'diagnosticsSchemaVersion',
+  'diagnosticsId',
+  'diagnosticsGeneratedAt',
+  'userAgent',
+  'language',
+  'platform',
+  'timeZone',
+  'appProtocol',
+  'secureContext',
+  'devicePixelRatio',
+  'viewportWidth',
+  'viewportHeight',
+  'canvasCssWidth',
+  'canvasCssHeight',
+  'canvasPixelWidth',
+  'canvasPixelHeight',
+  'online',
+  'serviceWorkerSupported',
+  'serviceWorkerControlled',
+  'serviceWorkerControllerState',
+  'serviceWorkerUpdatePending',
+  'serviceWorkerRegistrationQueued',
+  'serviceWorkerRegistrationInFlight',
+  'serviceWorkerRegistrationFailureLastAt',
+  'serviceWorkerRegistrationFailureLastName',
+  'serviceWorkerRegistrationFailureLastMessage',
+  'displayModeStandalone',
+  'supportDiagnosticsCopyFailureLastAt',
+  'supportDiagnosticsCopyFailureLastKind',
+  'supportDiagnosticsCopyFailureLastName',
+  'supportDiagnosticsCopyFailureLastMessage',
+  'fullscreenFailureLastAt',
+  'fullscreenFailureLastKind',
+  'fullscreenFailureLastName',
+  'fullscreenFailureLastMessage',
+  'downloadFailureLastAt',
+  'downloadFailureLastKind',
+  'downloadFailureLastName',
+  'downloadFailureLastMessage',
+  'fileOperationFailureLastAt',
+  'fileOperationFailureLastKind',
+  'fileOperationFailureLastName',
+  'fileOperationFailureLastMessage',
+  'printFailureLastAt',
+  'printFailureLastName',
+  'printFailureLastMessage',
+  'localStorageAvailable',
+  'storageEstimateSupported',
+  'storageEstimateAvailable',
+  'storageUsageBytes',
+  'storageQuotaBytes',
+  'storageUsageRatioPercent',
+  'storageEstimateUpdatedAt',
+  'storageEstimateFailureLastAt',
+  'storageEstimateFailureLastKind',
+  'storageEstimateFailureLastName',
+  'storageEstimateFailureLastMessage',
+  'storagePersistenceSupported',
+  'storagePersistenceRequestSupported',
+  'storagePersistenceAvailable',
+  'storagePersisted',
+  'storagePersistenceUpdatedAt',
+  'storagePersistenceFailureLastAt',
+  'storagePersistenceFailureLastKind',
+  'storagePersistenceFailureLastName',
+  'storagePersistenceFailureLastMessage',
+  'localStorageWritable',
+  'localStorageProbeStatus',
+  'localStorageProbeName',
+  'localStorageProbeMessage',
+  'simpleCadStorageKeyCount',
+  'simpleCadStorageSizeChars',
+  'storageFootprintFailureLastAt',
+  'storageFootprintFailureLastKind',
+  'storageFootprintFailureLastName',
+  'storageFootprintFailureLastMessage',
+  'autosavePresent',
+  'autosaveSizeChars',
+  'autosaveSavedAt',
+  'autosaveMetadataValid',
+  'autosaveBackupCount',
+  'autosaveLatestBackupSavedAt',
+  'autosaveFailurePending',
+  'autosaveFailureLastAt',
+  'autosaveFailureLastName',
+  'autosaveFailureLastMessage',
+  'autosaveCorruptPresent',
+  'autosaveCorruptAt',
+  'autosaveCorruptReason',
+  'autosaveCorruptRawLength',
+  'autosaveCorruptTruncated',
+  'autosaveCorruptBackupCount',
+  'projectFormat',
+  'projectVersion',
+  'drawingDataIncluded',
+];
+function supportDiagnosticsSnapshotValue(source, key) {
+  const value = safeProp(source, key, undefined);
+  if (value == null) return value;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'bigint') return String(value);
+  if (typeof value === 'symbol' || typeof value === 'function') return '';
+  return safeString(value, '');
+}
+function supportDiagnosticsSnapshot(diagnostics = null, generateIfMissing = true) {
+  let source = diagnostics;
+  if (!source && generateIfMissing) {
+    try { source = appSupportDiagnostics(); } catch (e) { source = {}; }
+  }
+  if (!source) source = {};
+  const snapshot = {};
+  for (let i = 0; i < SUPPORT_DIAGNOSTICS_SNAPSHOT_FIELDS.length; i++) {
+    const field = SUPPORT_DIAGNOSTICS_SNAPSHOT_FIELDS[i];
+    snapshot[field] = supportDiagnosticsSnapshotValue(source, field);
+  }
+  snapshot.name = supportDiagnosticsField(snapshot.name, 80) || APP_NAME;
+  snapshot.version = supportDiagnosticsField(snapshot.version, 80) || APP_VERSION;
+  snapshot.publicUrl = supportDiagnosticsField(snapshot.publicUrl, 240) || APP_PUBLIC_URL;
+  snapshot.supportUrl = supportDiagnosticsField(snapshot.supportUrl, 240) || APP_SUPPORT_URL;
+  snapshot.securityUrl = supportDiagnosticsField(snapshot.securityUrl, 240) || APP_SECURITY_URL;
+  snapshot.diagnosticsFormat = supportDiagnosticsField(snapshot.diagnosticsFormat, 120) || SUPPORT_DIAGNOSTICS_FORMAT;
+  snapshot.diagnosticsSchemaVersion = Number.isFinite(Number(snapshot.diagnosticsSchemaVersion))
+    ? Number(snapshot.diagnosticsSchemaVersion)
+    : SUPPORT_DIAGNOSTICS_SCHEMA_VERSION;
+  snapshot.diagnosticsGeneratedAt = supportDiagnosticsField(snapshot.diagnosticsGeneratedAt, 80) || runtimeStringValue(() => new Date().toISOString());
+  snapshot.diagnosticsId = supportDiagnosticsField(snapshot.diagnosticsId, 120) || supportDiagnosticsId(snapshot.diagnosticsGeneratedAt);
+  snapshot.projectFormat = supportDiagnosticsField(snapshot.projectFormat, 120) || PROJECT_FORMAT;
+  snapshot.projectVersion = supportDiagnosticsField(snapshot.projectVersion, 40) || PROJECT_VERSION;
+  snapshot.drawingDataIncluded = false;
+  return snapshot;
+}
+function appSupportDiagnosticsText(diagnostics = null) {
+  const d = supportDiagnosticsSnapshot(diagnostics);
+  return [
+    `${d.name} support diagnostics`,
+    `Diagnostics format: ${d.diagnosticsFormat || '(unavailable)'}`,
+    `Diagnostics schema version: ${Number.isFinite(d.diagnosticsSchemaVersion) ? d.diagnosticsSchemaVersion : 0}`,
+    `Diagnostics ID: ${d.diagnosticsId || '(unavailable)'}`,
+    `Generated at: ${d.diagnosticsGeneratedAt || '(unavailable)'}`,
+    `Version: ${d.version}`,
+    `Public URL: ${d.publicUrl}`,
+    `Support URL: ${d.supportUrl}`,
+    `Security URL: ${d.securityUrl}`,
+    `User agent: ${d.userAgent || '(unavailable)'}`,
+    `Language: ${d.language || '(unavailable)'}`,
+    `Platform: ${d.platform || '(unavailable)'}`,
+    `Time zone: ${d.timeZone || '(unavailable)'}`,
+    `App URL protocol: ${d.appProtocol || '(unavailable)'}`,
+    `Secure context: ${d.secureContext ? 'yes' : 'no'}`,
+    `Device pixel ratio: ${Number.isFinite(d.devicePixelRatio) ? d.devicePixelRatio : 0}`,
+    `Viewport: ${Number.isFinite(d.viewportWidth) ? d.viewportWidth : 0}x${Number.isFinite(d.viewportHeight) ? d.viewportHeight : 0} CSS px`,
+    `Canvas CSS size: ${Number.isFinite(d.canvasCssWidth) ? d.canvasCssWidth : 0}x${Number.isFinite(d.canvasCssHeight) ? d.canvasCssHeight : 0} CSS px`,
+    `Canvas bitmap size: ${Number.isFinite(d.canvasPixelWidth) ? d.canvasPixelWidth : 0}x${Number.isFinite(d.canvasPixelHeight) ? d.canvasPixelHeight : 0} px`,
+    `Online: ${d.online ? 'yes' : 'no'}`,
+    `Service Worker supported: ${d.serviceWorkerSupported ? 'yes' : 'no'}`,
+    `Service Worker controlled: ${d.serviceWorkerControlled ? 'yes' : 'no'}`,
+    `Service Worker controller state: ${d.serviceWorkerControllerState || '(unavailable)'}`,
+    `Service Worker update pending: ${d.serviceWorkerUpdatePending ? 'yes' : 'no'}`,
+    `Service Worker registration queued: ${d.serviceWorkerRegistrationQueued ? 'yes' : 'no'}`,
+    `Service Worker registration in flight: ${d.serviceWorkerRegistrationInFlight ? 'yes' : 'no'}`,
+    `Service Worker registration failure last at: ${d.serviceWorkerRegistrationFailureLastAt || '(unavailable)'}`,
+    `Service Worker registration failure last name: ${d.serviceWorkerRegistrationFailureLastName || '(unavailable)'}`,
+    `Service Worker registration failure last message: ${d.serviceWorkerRegistrationFailureLastMessage || '(unavailable)'}`,
+    `Standalone display mode: ${d.displayModeStandalone ? 'yes' : 'no'}`,
+    `Support diagnostics copy failure last at: ${d.supportDiagnosticsCopyFailureLastAt || '(unavailable)'}`,
+    `Support diagnostics copy failure last kind: ${d.supportDiagnosticsCopyFailureLastKind || '(unavailable)'}`,
+    `Support diagnostics copy failure last name: ${d.supportDiagnosticsCopyFailureLastName || '(unavailable)'}`,
+    `Support diagnostics copy failure last message: ${d.supportDiagnosticsCopyFailureLastMessage || '(unavailable)'}`,
+    `Fullscreen failure last at: ${d.fullscreenFailureLastAt || '(unavailable)'}`,
+    `Fullscreen failure last kind: ${d.fullscreenFailureLastKind || '(unavailable)'}`,
+    `Fullscreen failure last name: ${d.fullscreenFailureLastName || '(unavailable)'}`,
+    `Fullscreen failure last message: ${d.fullscreenFailureLastMessage || '(unavailable)'}`,
+    `Download failure last at: ${d.downloadFailureLastAt || '(unavailable)'}`,
+    `Download failure last kind: ${d.downloadFailureLastKind || '(unavailable)'}`,
+    `Download failure last name: ${d.downloadFailureLastName || '(unavailable)'}`,
+    `Download failure last message: ${d.downloadFailureLastMessage || '(unavailable)'}`,
+    `File operation failure last at: ${d.fileOperationFailureLastAt || '(unavailable)'}`,
+    `File operation failure last kind: ${d.fileOperationFailureLastKind || '(unavailable)'}`,
+    `File operation failure last name: ${d.fileOperationFailureLastName || '(unavailable)'}`,
+    `File operation failure last message: ${d.fileOperationFailureLastMessage || '(unavailable)'}`,
+    `Print failure last at: ${d.printFailureLastAt || '(unavailable)'}`,
+    `Print failure last name: ${d.printFailureLastName || '(unavailable)'}`,
+    `Print failure last message: ${d.printFailureLastMessage || '(unavailable)'}`,
+    `Local storage available: ${d.localStorageAvailable ? 'yes' : 'no'}`,
+    `Storage estimate supported: ${d.storageEstimateSupported ? 'yes' : 'no'}`,
+    `Storage estimate available: ${d.storageEstimateAvailable ? 'yes' : 'no'}`,
+    `Browser storage usage: ${appSupportStorageBytesText(d.storageEstimateAvailable, d.storageUsageBytes)}`,
+    `Browser storage quota: ${appSupportStorageBytesText(d.storageEstimateAvailable, d.storageQuotaBytes)}`,
+    `Browser storage usage ratio: ${appSupportStorageRatioText(d.storageEstimateAvailable, d.storageUsageRatioPercent)}`,
+    `Storage estimate updated at: ${d.storageEstimateUpdatedAt || '(unavailable)'}`,
+    `Storage estimate failure last at: ${d.storageEstimateFailureLastAt || '(unavailable)'}`,
+    `Storage estimate failure last kind: ${d.storageEstimateFailureLastKind || '(unavailable)'}`,
+    `Storage estimate failure last name: ${d.storageEstimateFailureLastName || '(unavailable)'}`,
+    `Storage estimate failure last message: ${d.storageEstimateFailureLastMessage || '(unavailable)'}`,
+    `Storage persistence supported: ${d.storagePersistenceSupported ? 'yes' : 'no'}`,
+    `Storage persistence request supported: ${d.storagePersistenceRequestSupported ? 'yes' : 'no'}`,
+    `Storage persistence available: ${d.storagePersistenceAvailable ? 'yes' : 'no'}`,
+    `Storage persistence granted: ${appSupportStoragePersistenceText(d.storagePersistenceAvailable, d.storagePersisted)}`,
+    `Storage persistence updated at: ${d.storagePersistenceUpdatedAt || '(unavailable)'}`,
+    `Storage persistence failure last at: ${d.storagePersistenceFailureLastAt || '(unavailable)'}`,
+    `Storage persistence failure last kind: ${d.storagePersistenceFailureLastKind || '(unavailable)'}`,
+    `Storage persistence failure last name: ${d.storagePersistenceFailureLastName || '(unavailable)'}`,
+    `Storage persistence failure last message: ${d.storagePersistenceFailureLastMessage || '(unavailable)'}`,
+    `Local storage writable: ${d.localStorageWritable ? 'yes' : 'no'}`,
+    `Local storage probe status: ${d.localStorageProbeStatus || '(unavailable)'}`,
+    `Local storage probe name: ${d.localStorageProbeName || '(unavailable)'}`,
+    `Local storage probe message: ${d.localStorageProbeMessage || '(unavailable)'}`,
+    `SimpleCAD storage keys: ${Number.isFinite(d.simpleCadStorageKeyCount) ? d.simpleCadStorageKeyCount : 0}`,
+    `SimpleCAD storage size: ${Number.isFinite(d.simpleCadStorageSizeChars) ? d.simpleCadStorageSizeChars : 0} chars`,
+    `SimpleCAD storage scan failure last at: ${d.storageFootprintFailureLastAt || '(unavailable)'}`,
+    `SimpleCAD storage scan failure last kind: ${d.storageFootprintFailureLastKind || '(unavailable)'}`,
+    `SimpleCAD storage scan failure last name: ${d.storageFootprintFailureLastName || '(unavailable)'}`,
+    `SimpleCAD storage scan failure last message: ${d.storageFootprintFailureLastMessage || '(unavailable)'}`,
+    `Autosave present: ${d.autosavePresent ? 'yes' : 'no'}`,
+    `Autosave size: ${Number.isFinite(d.autosaveSizeChars) ? d.autosaveSizeChars : 0} chars`,
+    `Autosave saved at: ${d.autosaveSavedAt || '(unavailable)'}`,
+    `Autosave metadata valid: ${d.autosaveMetadataValid ? 'yes' : 'no'}`,
+    `Autosave backups: ${Number.isFinite(d.autosaveBackupCount) ? d.autosaveBackupCount : 0}`,
+    `Autosave latest backup saved at: ${d.autosaveLatestBackupSavedAt || '(unavailable)'}`,
+    `Autosave failure pending: ${d.autosaveFailurePending ? 'yes' : 'no'}`,
+    `Autosave failure last at: ${d.autosaveFailureLastAt || '(unavailable)'}`,
+    `Autosave failure last name: ${d.autosaveFailureLastName || '(unavailable)'}`,
+    `Autosave failure last message: ${d.autosaveFailureLastMessage || '(unavailable)'}`,
+    `Autosave corrupt snapshot: ${d.autosaveCorruptPresent ? 'yes' : 'no'}`,
+    `Autosave corrupt captured at: ${d.autosaveCorruptAt || '(unavailable)'}`,
+    `Autosave corrupt reason: ${d.autosaveCorruptReason || '(unavailable)'}`,
+    `Autosave corrupt raw length: ${Number.isFinite(d.autosaveCorruptRawLength) ? d.autosaveCorruptRawLength : 0} chars`,
+    `Autosave corrupt raw truncated: ${d.autosaveCorruptTruncated ? 'yes' : 'no'}`,
+    `Autosave corrupt backup entries: ${Number.isFinite(d.autosaveCorruptBackupCount) ? d.autosaveCorruptBackupCount : 0}`,
+    `Project format: ${d.projectFormat || '(unavailable)'}`,
+    `Project version: ${d.projectVersion || '(unavailable)'}`,
+    'Drawing data included: no',
+  ].join('\n');
+}
+function appSupportDiagnosticsJson(diagnostics = null) {
+  return JSON.stringify(supportDiagnosticsSnapshot(diagnostics), null, 2);
+}
 
 let canvas2dUnavailable = false;
 function createCanvasElementSafely(width = 1, height = 1) {
@@ -3461,6 +4479,46 @@ function safeCounter(v, fallback) {
 const PROJECT_FORMAT = 'simplecad.project';
 const PROJECT_UNITS = 'mm';
 const PROJECT_VERSION = 1;
+function projectSavedAt(date = new Date()) {
+  try {
+    const d = date instanceof Date ? date : new Date(date);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : '';
+  } catch (e) {
+    return '';
+  }
+}
+function exportProvenance(date = new Date()) {
+  return {
+    appName: APP_NAME,
+    appVersion: APP_VERSION,
+    appUrl: APP_PUBLIC_URL,
+    savedAt: projectSavedAt(date),
+  };
+}
+function xmlAttrText(value) {
+  return safeString(value, '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/'/g, '&apos;');
+}
+function dxfCommentText(value) {
+  return safeString(value, '').replace(/[\r\n]+/g, ' ').slice(0, 255);
+}
+function pdfLiteralString(value) {
+  return '(' + safeString(value, '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')
+    .replace(/[\r\n\t]+/g, ' ') + ')';
+}
+function pdfDateString(iso) {
+  const d = new Date(safeString(iso, ''));
+  if (!Number.isFinite(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `D:${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+}
 function projectMetaProp(obj, key) {
   if (!obj || typeof obj !== 'object') return MISSING_PROP;
   try {
@@ -3516,6 +4574,10 @@ function projectData() {
     format: PROJECT_FORMAT,
     units: PROJECT_UNITS,
     version: PROJECT_VERSION,
+    appName: APP_NAME,
+    appVersion: APP_VERSION,
+    appUrl: APP_PUBLIC_URL,
+    savedAt: projectSavedAt(),
     shapes: safeStateValue('shapes', []),
     view: safeStateValue('view', defaultView()),
     nextId,
@@ -6222,15 +7284,143 @@ function safeConfirm(message, fallback = false) {
 }
 // ヘルプ開閉
 const helpEl = safeGetElementById('help');
+function syncPersistentStorageButton(diagnostics = null) {
+  const button = safeGetElementById('requestPersistentStorage');
+  if (!button) return false;
+  const d = diagnostics || appSupportDiagnostics();
+  const persisted = d.storagePersistenceAvailable === true && d.storagePersisted === true;
+  const requestSupported = d.storagePersistenceRequestSupported === true;
+  let label = '保存領域の保持をリクエスト';
+  let title = 'ブラウザに自動保存データの保持を要求します';
+  let disabled = false;
+  if (persisted) {
+    label = '保存領域は保持済み';
+    title = 'このブラウザでは保存領域の保持が有効です';
+    disabled = true;
+  } else if (!requestSupported) {
+    label = '保存領域保持は未対応';
+    title = 'このブラウザは保存領域の保持リクエストに対応していません';
+    disabled = true;
+  }
+  safeSetText(button, label);
+  safeSetAttr(button, 'title', title);
+  safeSetAttr(button, 'aria-label', title);
+  safeSetAttr(button, 'aria-disabled', disabled ? 'true' : 'false');
+  safeSetDisabled(button, disabled);
+  return true;
+}
+function setSupportDiagnosticsUI(diagnostics) {
+  const text = appSupportDiagnosticsText(diagnostics);
+  syncPersistentStorageButton(diagnostics);
+  safeSetValueById('supportDiagnosticsText', text);
+  return text;
+}
+function syncSupportDiagnosticsUI() {
+  return setSupportDiagnosticsUI(appSupportDiagnostics());
+}
+function refreshSupportDiagnosticsStorageUI() {
+  const result = Promise.all([
+    refreshSupportStorageEstimate(),
+    refreshSupportStoragePersistence(),
+  ]);
+  result.then(() => {
+      if (dialogIsOpen(helpEl)) syncSupportDiagnosticsUI();
+  });
+  return result;
+}
+function focusSupportDiagnosticsText() {
+  const el = safeGetElementById('supportDiagnosticsText');
+  if (!el) return false;
+  focusElement(el);
+  try { if (typeof el.select === 'function') el.select(); } catch (e) {}
+  return true;
+}
+function supportDiagnosticsCopyFailed(error = null, kind = 'copy') {
+  rememberSupportDiagnosticsCopyFailure(error, kind);
+  syncSupportDiagnosticsUI();
+  focusSupportDiagnosticsText();
+  toast('診断情報をコピーできませんでした。欄から手動コピーできます');
+}
+function supportDiagnosticsToastMessage(message, diagnostics = null) {
+  const id = supportDiagnosticsFilenameId(diagnostics);
+  return id ? `${message} (ID: ${id})` : message;
+}
 function toggleHelp(show, opener) {
   const next = show === undefined ? !dialogIsOpen(helpEl) : !!show;
-  if (next) openDialog(helpEl, opener, safeGetElementById('helpClose'));
+  if (next) {
+    syncSupportDiagnosticsUI();
+    refreshSupportDiagnosticsStorageUI();
+    openDialog(helpEl, opener, safeGetElementById('helpClose'));
+  }
   else closeDialog(helpEl);
+}
+function copySupportDiagnostics() {
+  const diagnostics = appSupportDiagnostics();
+  const text = setSupportDiagnosticsUI(diagnostics);
+  let clipboardApi = null;
+  let writeText = null;
+  let clipboardError = null;
+  try {
+    clipboardApi = navigator && navigator.clipboard;
+    writeText = clipboardApi && clipboardApi.writeText;
+  } catch (e) {
+    clipboardError = e;
+  }
+  if (typeof writeText !== 'function') {
+    supportDiagnosticsCopyFailed(clipboardError || { name: 'ClipboardUnavailable', message: 'navigator.clipboard.writeText unavailable' }, 'unsupported');
+    return false;
+  }
+  refreshSupportDiagnosticsStorageUI();
+  const successMessage = supportDiagnosticsToastMessage('診断情報をコピーしました', diagnostics);
+  try {
+    const result = writeText.call(clipboardApi, text);
+    if (result && typeof result.then === 'function') {
+      result.then(() => toast(successMessage)).catch(error => supportDiagnosticsCopyFailed(error, 'write-rejected'));
+    } else {
+      toast(successMessage);
+    }
+    return true;
+  } catch (e) {
+    supportDiagnosticsCopyFailed(e, 'write-exception');
+    return false;
+  }
+}
+function supportDiagnosticsFilename(diagnostics = null, date = new Date()) {
+  const id = supportDiagnosticsFilenameId(diagnostics);
+  if (id) return `simplecad-${id}-support.txt`;
+  return timestampedFilename('txt', date).replace(/\.txt$/i, '-support.txt');
+}
+function supportDiagnosticsJsonFilename(diagnostics = null, date = new Date()) {
+  const id = supportDiagnosticsFilenameId(diagnostics);
+  if (id) return `simplecad-${id}-support.json`;
+  return timestampedFilename('json', date).replace(/\.json$/i, '-support.json');
+}
+function downloadSupportDiagnostics() {
+  const diagnostics = appSupportDiagnostics();
+  const text = setSupportDiagnosticsUI(diagnostics);
+  refreshSupportDiagnosticsStorageUI();
+  const ok = downloadTextFile(text, 'text/plain;charset=utf-8', supportDiagnosticsFilename(diagnostics), '診断情報の保存に失敗しました');
+  if (ok) toast(supportDiagnosticsToastMessage('診断情報を保存しました', diagnostics));
+  return ok;
+}
+function downloadSupportDiagnosticsJson() {
+  const diagnostics = appSupportDiagnostics();
+  setSupportDiagnosticsUI(diagnostics);
+  refreshSupportDiagnosticsStorageUI();
+  const ok = downloadTextFile(appSupportDiagnosticsJson(diagnostics), 'application/json;charset=utf-8', supportDiagnosticsJsonFilename(diagnostics), '診断JSONの保存に失敗しました');
+  if (ok) toast(supportDiagnosticsToastMessage('診断JSONを保存しました', diagnostics));
+  return ok;
 }
 function watchFullscreenResult(result, failMessage) {
   try {
-    if (result && typeof result.catch === 'function') result.catch(() => toast(failMessage));
+    if (result && typeof result.catch === 'function') {
+      result.catch(error => {
+        rememberFullscreenFailure(error, failMessage);
+        toast(failMessage);
+      });
+    }
   } catch (e) {
+    rememberFullscreenFailure(e, failMessage);
     toast(failMessage);
     return false;
   }
@@ -6239,20 +7429,30 @@ function watchFullscreenResult(result, failMessage) {
 function enterFullscreen() {
   const el = safeGetElementById('app');
   const request = safeProp(el, 'requestFullscreen', null);
-  if (typeof request !== 'function') { toast('全画面表示に対応していません'); return false; }
+  if (typeof request !== 'function') {
+    rememberFullscreenFailure({ name: 'FullscreenUnsupported', message: 'requestFullscreen unavailable' }, '全画面表示に対応していません');
+    toast('全画面表示に対応していません');
+    return false;
+  }
   try {
     return watchFullscreenResult(request.call(el), '全画面表示に失敗しました');
   } catch (e) {
+    rememberFullscreenFailure(e, '全画面表示に失敗しました');
     toast('全画面表示に失敗しました');
     return false;
   }
 }
 function exitFullscreen() {
   const exit = safeProp(document, 'exitFullscreen', null);
-  if (typeof exit !== 'function') { toast('全画面解除に対応していません'); return false; }
+  if (typeof exit !== 'function') {
+    rememberFullscreenFailure({ name: 'FullscreenUnsupported', message: 'exitFullscreen unavailable' }, '全画面解除に対応していません');
+    toast('全画面解除に対応していません');
+    return false;
+  }
   try {
     return watchFullscreenResult(exit.call(document), '全画面解除に失敗しました');
   } catch (e) {
+    rememberFullscreenFailure(e, '全画面解除に失敗しました');
     toast('全画面解除に失敗しました');
     return false;
   }
@@ -6266,6 +7466,10 @@ safeAddEventListener(document, 'fullscreenchange', () => { if (safeSetTimeout(re
 
 safeSetHandlerById('btnHelp', 'onclick', e => toggleHelp(true, safeEventCurrentTarget(e, safeGetElementById('btnHelp'))));
 safeSetHandlerById('helpClose', 'onclick', () => toggleHelp(false));
+safeSetHandlerById('requestPersistentStorage', 'onclick', () => requestSupportStoragePersistence());
+safeSetHandlerById('downloadSupportInfo', 'onclick', () => downloadSupportDiagnostics());
+safeSetHandlerById('downloadSupportJson', 'onclick', () => downloadSupportDiagnosticsJson());
+safeSetHandlerById('copySupportInfo', 'onclick', () => copySupportDiagnostics());
 safeAddEventListener(helpEl, 'click', e => { if (safeEventTarget(e) === helpEl) toggleHelp(false); });
 safeAddEventListener(helpEl, 'keydown', e => {
   stopKeyPropagation(e);
@@ -6300,10 +7504,29 @@ safeSetHandlerById('btnNew', 'onclick', () => {
 safeSetHandlerById('btnFit', 'onclick', fitView);
 
 // 保存/読込
+function timestampedFilename(extension, date = new Date()) {
+  const ext = safeString(extension, '').replace(/^\.+/, '').toLowerCase();
+  if (!ext) return 'simplecad-project';
+  try {
+    const d = date instanceof Date ? date : new Date(date);
+    if (!Number.isFinite(d.getTime())) return `simplecad-project.${ext}`;
+    const pad = n => String(n).padStart(2, '0');
+    const ms = String(d.getMilliseconds()).padStart(3, '0');
+    return `simplecad-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${ms}.${ext}`;
+  } catch (e) {
+    return `simplecad-project.${ext}`;
+  }
+}
+function projectJsonFilename(date = new Date()) {
+  return timestampedFilename('json', date);
+}
+function exportFilename(extension, date = new Date()) {
+  return timestampedFilename(extension, date);
+}
 function downloadProjectJSON() {
   commitTextEditorForDataCapture();
   const data = JSON.stringify(projectData(), null, 2);
-  return downloadTextFile(data, 'application/json', 'drawing.json', '保存に失敗しました');
+  return downloadTextFile(data, 'application/json', projectJsonFilename(), '保存に失敗しました');
 }
 safeSetHandlerById('btnSave', 'onclick', downloadProjectJSON);
 function confirmProjectReplace(message) {
@@ -6341,6 +7564,7 @@ function fileAllowed(file, namePattern, mimeTypes) {
 function validateFileKind(file, target, allowed, message) {
   if (allowed) return true;
   resetFileInput(target);
+  rememberFileOperationFailure(message, { name: 'UnsupportedFileType', message });
   toast(message);
   return false;
 }
@@ -6349,6 +7573,7 @@ function createFileReader(target, failMessage) {
     return new FileReader();
   } catch (err) {
     resetFileInput(target);
+    rememberFileOperationFailure(failMessage, err);
     toast(failMessage + errorMessageSuffix(err));
     return null;
   }
@@ -6362,6 +7587,7 @@ function installFileReaderHandlers(reader, target, failMessage, handlers) {
         return handler.call(reader, event);
       } catch (err) {
         resetFileInput(target);
+        rememberFileOperationFailure(failMessage, err);
         toast(failMessage + errorMessageSuffix(err));
         return false;
       }
@@ -6374,6 +7600,7 @@ function installFileReaderHandlers(reader, target, failMessage, handlers) {
     return true;
   } catch (err) {
     resetFileInput(target);
+    rememberFileOperationFailure(failMessage, err);
     toast(failMessage + errorMessageSuffix(err));
     return false;
   }
@@ -6403,7 +7630,9 @@ function resetFileReadTimeoutMs() {
 function startFileRead(reader, method, file, target, failMessage, maxBytes = Infinity, sizeFailMessage = '') {
   if (fileTooLarge(file, maxBytes)) {
     resetFileInput(target);
-    toast(sizeFailMessage || failMessage);
+    const message = sizeFailMessage || failMessage;
+    rememberFileOperationFailure(message, { name: 'FileTooLarge', message });
+    toast(message);
     return false;
   }
   let timer = null;
@@ -6424,7 +7653,10 @@ function startFileRead(reader, method, file, target, failMessage, maxBytes = Inf
         throw new Error('file reader handler unavailable');
       }
       timer = safeSetTimeout(() => {
-        settle(() => toast(failMessage), null);
+        settle(() => {
+          rememberFileOperationFailure(failMessage, { name: 'FileReadTimeout', message: failMessage });
+          toast(failMessage);
+        }, null);
         try { if (typeof reader.abort === 'function') reader.abort(); } catch (e) {}
       }, fileReadTimeoutMs);
     if (timer === null || timer === undefined) throw new Error('file reader timeout unavailable');
@@ -6437,6 +7669,7 @@ function startFileRead(reader, method, file, target, failMessage, maxBytes = Inf
     settled = true;
     safeClearTimeout(timer);
     resetFileInput(target);
+    rememberFileOperationFailure(failMessage, err);
     toast(failMessage + errorMessageSuffix(err));
     return false;
   }
@@ -6449,6 +7682,7 @@ function openFilePicker(inputId, failMessage) {
     input.click();
     return true;
   } catch (e) {
+    rememberFileOperationFailure(failMessage, e);
     toast(failMessage);
     return false;
   }
@@ -6473,10 +7707,22 @@ safeSetHandlerById('fileInput', 'onchange', e => {
         commitHistoryFrom(before);
         syncPrefsUI();
         draw(); updateZoomLabel(); toast('読み込みました');
-      } catch (err) { toast('読み込み失敗: ' + errorMessage(err, '不明なエラー')); }
+      } catch (err) {
+        const message = '読み込み失敗: ' + errorMessage(err, '不明なエラー');
+        rememberFileOperationFailure(message, err);
+        toast(message);
+      }
     },
-    onerror: () => toast('読み込み失敗: ファイルを読み取れませんでした'),
-    onabort: () => toast('読み込みを中止しました'),
+    onerror: () => {
+      const message = '読み込み失敗: ファイルを読み取れませんでした';
+      rememberFileOperationFailure(message, { name: 'FileReadError', message });
+      toast(message);
+    },
+    onabort: () => {
+      const message = '読み込みを中止しました';
+      rememberFileOperationFailure(message, { name: 'FileReadAborted', message });
+      toast(message);
+    },
   })) return;
   startFileRead(rd, 'readAsText', f, target, '読み込み失敗: ファイルを読み取れませんでした', MAX_JSON_FILE_BYTES, 'JSONファイルが大きすぎます(6MB以下にしてください)');
 });
@@ -6499,10 +7745,22 @@ safeSetHandlerById('importInput', 'onchange', e => {
         if (layersPanelOpen()) renderLayers();
         updateZoomLabel();
         toast(n ? `${kind.toUpperCase()}から${n}個の図形を取り込みました` : '取り込める図形がありませんでした');
-      } catch (err) { toast('取り込み失敗: ' + errorMessage(err, '不明なエラー')); }
+      } catch (err) {
+        const message = '取り込み失敗: ' + errorMessage(err, '不明なエラー');
+        rememberFileOperationFailure(message, err);
+        toast(message);
+      }
     },
-    onerror: () => toast('取り込み失敗: ファイルを読み取れませんでした'),
-    onabort: () => toast('取り込みを中止しました'),
+    onerror: () => {
+      const message = '取り込み失敗: ファイルを読み取れませんでした';
+      rememberFileOperationFailure(message, { name: 'FileReadError', message });
+      toast(message);
+    },
+    onabort: () => {
+      const message = '取り込みを中止しました';
+      rememberFileOperationFailure(message, { name: 'FileReadAborted', message });
+      toast(message);
+    },
   })) return;
   startFileRead(rd, 'readAsText', f, target, '取り込み失敗: ファイルを読み取れませんでした', MAX_VECTOR_FILE_BYTES, 'DXF/SVGファイルが大きすぎます(5MB以下にしてください)');
 });
@@ -6581,7 +7839,12 @@ safeSetHandlerById('imgInput', 'onchange', e => {
   if (!installFileReaderHandlers(rd, target, '画像ファイルの読み取りに失敗', {
     onload: () => {
       const src = safeString(rd.result || '', '');
-      if (!safeImageSrc(src)) { toast(imageSrcRejectMessage(src)); return; }
+      if (!safeImageSrc(src)) {
+        const message = imageSrcRejectMessage(src);
+        rememberFileOperationFailure(message, { name: 'UnsupportedImageData', message });
+        toast(message);
+        return;
+      }
       let img = null;
       let timer = null;
       let settled = false;
@@ -6593,12 +7856,16 @@ safeSetHandlerById('imgInput', 'onchange', e => {
           safeSetHandler(img, 'onload', null);
           safeSetHandler(img, 'onerror', null);
         }
-        if (message) toast(message);
+        if (message) {
+          rememberFileOperationFailure(message, { name: 'ImageLoadFailure', message });
+          toast(message);
+        }
         return true;
       };
       try {
         img = new Image();
       } catch (err) {
+        rememberFileOperationFailure('画像の読み込みに失敗', err);
         toast('画像の読み込みに失敗');
         return;
         }
@@ -6636,8 +7903,16 @@ safeSetHandlerById('imgInput', 'onchange', e => {
         finish('画像の読み込みに失敗');
       }
     },
-    onerror: () => toast('画像ファイルの読み取りに失敗'),
-    onabort: () => toast('画像ファイルの読み取りを中止しました'),
+    onerror: () => {
+      const message = '画像ファイルの読み取りに失敗';
+      rememberFileOperationFailure(message, { name: 'FileReadError', message });
+      toast(message);
+    },
+    onabort: () => {
+      const message = '画像ファイルの読み取りを中止しました';
+      rememberFileOperationFailure(message, { name: 'FileReadAborted', message });
+      toast(message);
+    },
   })) return;
   startFileRead(rd, 'readAsDataURL', f, target, '画像ファイルの読み取りに失敗', MAX_IMAGE_FILE_BYTES, '画像ファイルが大きすぎます(2MB以下にしてください)');
 });
@@ -7420,7 +8695,11 @@ function safeRevokeObjectURL(url) {
   }
 }
 function downloadBlob(blob, name, failMessage = '書き出しに失敗しました') {
-  if (!blob) { toast(failMessage); return false; }
+  if (!blob) {
+    rememberDownloadFailure(name, { name: 'DownloadBlobUnavailable', message: failMessage }, failMessage);
+    toast(failMessage);
+    return false;
+  }
   let a = null;
   let url = '';
   try {
@@ -7440,6 +8719,7 @@ function downloadBlob(blob, name, failMessage = '書き出しに失敗しまし�
     return true;
   } catch (e) {
     cleanupDownload(url, a);
+    rememberDownloadFailure(name, e, failMessage);
     toast(failMessage);
     return false;
   }
@@ -7495,6 +8775,116 @@ function encodeCanvasPngBlob(canvas, finish) {
   done(blob);
   return !!blob;
 }
+let pngCrcTableCache = null;
+function pngCrcTable() {
+  if (pngCrcTableCache) return pngCrcTableCache;
+  const table = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[n] = c >>> 0;
+  }
+  pngCrcTableCache = table;
+  return table;
+}
+function pngCrc32(bytes) {
+  const table = pngCrcTable();
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = table[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function writeUint32BE(out, offset, value) {
+  out[offset] = (value >>> 24) & 255;
+  out[offset + 1] = (value >>> 16) & 255;
+  out[offset + 2] = (value >>> 8) & 255;
+  out[offset + 3] = value & 255;
+}
+function readUint32BE(bytes, offset) {
+  return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+}
+function asciiBytes(value, max = 4096) {
+  const text = safeString(value, '').slice(0, max);
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    out[i] = code >= 32 && code <= 126 ? code : 32;
+  }
+  return out;
+}
+function concatUint8Arrays(parts) {
+  let length = 0;
+  for (let i = 0; i < parts.length; i++) length += parts[i] ? parts[i].length : 0;
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part || !part.length) continue;
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+function pngTextChunk(keyword, text) {
+  const key = asciiBytes(keyword, 79);
+  const value = asciiBytes(text, 2048);
+  if (!key.length) return null;
+  const type = asciiBytes('tEXt', 4);
+  const data = new Uint8Array(key.length + 1 + value.length);
+  data.set(key, 0);
+  data[key.length] = 0;
+  data.set(value, key.length + 1);
+  const crcInput = concatUint8Arrays([type, data]);
+  const out = new Uint8Array(12 + data.length);
+  writeUint32BE(out, 0, data.length);
+  out.set(type, 4);
+  out.set(data, 8);
+  writeUint32BE(out, 8 + data.length, pngCrc32(crcInput));
+  return out;
+}
+function pngHasSignature(bytes) {
+  return bytes && bytes.length >= 33 &&
+    bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71 &&
+    bytes[4] === 13 && bytes[5] === 10 && bytes[6] === 26 && bytes[7] === 10;
+}
+function pngFirstIdatOffset(bytes) {
+  if (!pngHasSignature(bytes)) return -1;
+  let offset = 8;
+  while (offset + 12 <= bytes.length) {
+    const length = readUint32BE(bytes, offset);
+    if (length > bytes.length - offset - 12) return -1;
+    const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+    if (type === 'IDAT') return offset;
+    if (type === 'IEND') return offset;
+    offset += 12 + length;
+  }
+  return -1;
+}
+function pngProvenanceChunks() {
+  const provenance = exportProvenance();
+  return [
+    pngTextChunk('Software', `${provenance.appName} ${provenance.appVersion}`),
+    pngTextChunk('Source', provenance.appUrl),
+    pngTextChunk('Creation Time', provenance.savedAt),
+  ].filter(Boolean);
+}
+function pngBytesWithProvenance(bytes) {
+  const insertAt = pngFirstIdatOffset(bytes);
+  if (insertAt < 0) return null;
+  const chunks = pngProvenanceChunks();
+  if (!chunks.length) return null;
+  return concatUint8Arrays([bytes.slice(0, insertAt), ...chunks, bytes.slice(insertAt)]);
+}
+async function pngBlobWithProvenance(blob) {
+  try {
+    if (!blob || typeof blob.arrayBuffer !== 'function') return blob;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const enriched = pngBytesWithProvenance(bytes);
+    if (!enriched) return blob;
+    return safeCreateBlob([enriched], 'image/png') || blob;
+  } catch (e) {
+    return blob;
+  }
+}
 function downloadTextFile(text, type, name, failMessage = '書き出しに失敗しました') {
   return downloadBlob(safeCreateBlob([text], type), name, failMessage);
 }
@@ -7518,7 +8908,7 @@ function toast(msg) {
 function exportSVG() {
   const svg = buildSVGString();
   if (!svg) { toast('表示中の図形がありません'); return; }
-  return downloadTextFile(svg, 'image/svg+xml', 'drawing.svg');
+  return downloadTextFile(svg, 'image/svg+xml', exportFilename('svg'));
 }
 // ---- 印刷（実寸ベクター。buildSVGStringはmm寸法のSVGを返すため1:1で印刷できる）----
 // 印刷用HTML文書を生成（純関数・テスト容易化のため分離）。svgは検証済みデータから組み立て済み。
@@ -7556,7 +8946,17 @@ function printSVGDocument(svg) {
       if (done) return;
       done = true;
       try { if (win && typeof win.focus === 'function') win.focus(); } catch (e) {}
-      try { if (win && typeof win.print === 'function') win.print(); } catch (e) {}
+      try {
+        if (win && typeof win.print === 'function') {
+          win.print();
+        } else {
+          rememberPrintFailure({ name: 'PrintUnavailable', message: 'print() unavailable' }, '印刷の開始に失敗しました');
+          toast('印刷の開始に失敗しました');
+        }
+      } catch (e) {
+        rememberPrintFailure(e, '印刷の開始に失敗しました');
+        toast('印刷の開始に失敗しました');
+      }
       // 印刷ダイアログが閉じた後に後始末（onafterprint未対応環境向けにタイマーでもフォールバック）
       safeSetTimeout(cleanup, 1500);
     };
@@ -7567,12 +8967,20 @@ function printSVGDocument(svg) {
     return true;
   } catch (e) {
     safeRemoveNode(frame);
+    rememberPrintFailure(e, '印刷の準備に失敗しました');
     toast('印刷の準備に失敗しました');
     return false;
   }
 }
 function printDrawing() {
-  const svg = buildSVGString();
+  let svg = '';
+  try {
+    svg = buildSVGString();
+  } catch (e) {
+    rememberPrintFailure(e, '印刷用データの作成に失敗しました');
+    toast('印刷用データの作成に失敗しました');
+    return false;
+  }
   if (!svg) { toast('表示中の図形がありません'); return false; }
   toast('印刷は倍率100%(実寸)を選んでください');
   return printSVGDocument(svg);
@@ -7687,7 +9095,9 @@ function buildSVGString(options = {}) {
   const pixelHeight = safeProp(options, 'pixelHeight', NaN);
   const rootW = Number.isFinite(pixelWidth) ? Math.max(1, Math.round(pixelWidth)) + 'px' : esc(W) + 'mm';
   const rootH = Number.isFinite(pixelHeight) ? Math.max(1, Math.round(pixelHeight)) + 'px' : esc(H) + 'mm';
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${rootW}" height="${rootH}" viewBox="0 0 ${esc(W)} ${esc(H)}">\n<rect width="100%" height="100%" fill="white"/>\n${body}</svg>`;
+  const provenance = exportProvenance();
+  const metadata = `<metadata><simplecad:provenance xmlns:simplecad="${xmlAttrText(APP_PUBLIC_URL)}metadata" appName="${xmlAttrText(provenance.appName)}" appVersion="${xmlAttrText(provenance.appVersion)}" appUrl="${xmlAttrText(provenance.appUrl)}" savedAt="${xmlAttrText(provenance.savedAt)}"/></metadata>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${rootW}" height="${rootH}" viewBox="0 0 ${esc(W)} ${esc(H)}">\n${metadata}<rect width="100%" height="100%" fill="white"/>\n${body}</svg>`;
 }
 
   // ---- PNG書き出し（現在ビューを白背景で）----
@@ -7720,7 +9130,11 @@ function buildSVGString(options = {}) {
         settled = true;
         safeClearTimeout(timer);
         if (!b) { toast('PNG書き出しに失敗しました'); return; }
-        downloadBlob(b, 'drawing.png', 'PNG書き出しに失敗しました');
+        const name = exportFilename('png');
+        const failMessage = 'PNG書き出しに失敗しました';
+        pngBlobWithProvenance(b)
+          .then(next => downloadBlob(next || b, name, failMessage))
+          .catch(() => downloadBlob(b, name, failMessage));
       };
       timer = safeSetTimeout(() => finish(null), pngOptions.blobTimeoutMs);
       if (timer === null || timer === undefined) {
@@ -7890,6 +9304,12 @@ function buildDXF() {
   const layerInfo = dxfExportLayerInfo(shapes);
   const out = [];
   const e = (c, v) => { out.push(safeString(c, '')); out.push(safeString(v, '')); };
+  const writeExportProvenanceComments = () => {
+    const provenance = exportProvenance();
+    e(999, dxfCommentText(`Generated by ${provenance.appName} ${provenance.appVersion}`));
+    e(999, dxfCommentText(`Public URL: ${provenance.appUrl}`));
+    e(999, dxfCommentText(`Saved at: ${provenance.savedAt}`));
+  };
   const fy = y => (Number.isFinite(y) ? -y : 0).toFixed(4);
   const fx = x => (Number.isFinite(x) ? x : 0).toFixed(4);
   const fr = r => (Number.isFinite(r) ? r : 0).toFixed(4);
@@ -7938,6 +9358,7 @@ function buildDXF() {
     for (let i = 0; i < outPts.length; i++) { const p = outPts[i]; e(10, fx(p.x)); e(20, fy(p.y)); }
     return true;
   };
+  writeExportProvenanceComments();
   e(0, 'SECTION'); e(2, 'TABLES');
   e(0, 'TABLE'); e(2, 'LTYPE'); e(70, 3);
   writeLtype('CONTINUOUS', 'Solid line', []);
@@ -8045,7 +9466,7 @@ function buildDXF() {
 function exportDXF() {
   const dxf = buildDXF();
   if (!dxf) { toast('表示中の図形がありません'); return; }
-  return downloadTextFile(dxf, 'application/dxf', 'drawing.dxf');
+  return downloadTextFile(dxf, 'application/dxf', exportFilename('dxf'));
 }
 
 // =========================================================================
@@ -11972,6 +13393,17 @@ async function buildPDFBlob(options = {}) {
 
   const mm2pt = 72 / 25.4;
   const pw = (Wmm * mm2pt).toFixed(2), ph = (Hmm * mm2pt).toFixed(2);
+  const provenance = exportProvenance();
+  const pdfDate = pdfDateString(provenance.savedAt);
+  const pdfInfo = [
+    `/Producer ${pdfLiteralString(`${provenance.appName} ${provenance.appVersion}`)}`,
+    `/Creator ${pdfLiteralString(provenance.appName)}`,
+    `/Title ${pdfLiteralString(`${provenance.appName} drawing`)}`,
+    `/Subject ${pdfLiteralString(`Generated by ${provenance.appName}`)}`,
+    `/Keywords ${pdfLiteralString(`${provenance.appName}; ${provenance.appUrl}`)}`,
+    `/CreationDate ${pdfLiteralString(pdfDate)}`,
+    `/ModDate ${pdfLiteralString(pdfDate)}`,
+  ].join(' ');
 
   // PDFをバイナリ連結で組み立て(xref厳密オフセット)
   const enc = encodeUtf8String;
@@ -11990,12 +13422,13 @@ async function buildPDFBlob(options = {}) {
   push(enc(`5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${iw} /Height ${ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${filter} /Length ${imgPayload.length} >>\nstream\n`));
   push(imgPayload);
   push(enc('\nendstream\nendobj\n'));
+  obj(6, `<< ${pdfInfo} >>`);
 
   const xrefStart = len;
-  let xref = `xref\n0 6\n0000000000 65535 f \n`;
-  for (let i = 1; i <= 5; i++) xref += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  let xref = `xref\n0 7\n0000000000 65535 f \n`;
+  for (let i = 1; i <= 6; i++) xref += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
   push(enc(xref));
-  push(enc(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`));
+  push(enc(`trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`));
 
   let total = new Uint8Array(len), pos = 0;
   for (let i = 0; i < chunks.length; i++) {
@@ -12011,7 +13444,7 @@ async function exportPDF() {
   try {
     const blob = await buildPDFBlob();
     if (!blob) { toast('図形がありません'); return false; }
-    return downloadBlob(blob, 'drawing.pdf', 'PDF書き出しに失敗しました');
+    return downloadBlob(blob, exportFilename('pdf'), 'PDF書き出しに失敗しました');
   } catch (e) {
     toast('PDF書き出しに失敗しました');
     return false;
@@ -12023,11 +13456,50 @@ const LS_KEY = 'simplecad.autosave.v1';
 const LS_META_KEY = 'simplecad.autosave.meta.v1';
 const LS_BACKUP_KEY = 'simplecad.autosave.backup.v1';
 const LS_BACKUP_META_KEY = 'simplecad.autosave.backup.meta.v1';
+const LS_BACKUP_SLOTS = [
+  { key: LS_BACKUP_KEY, metaKey: LS_BACKUP_META_KEY },
+  { key: 'simplecad.autosave.backup.2.v1', metaKey: 'simplecad.autosave.backup.2.meta.v1' },
+  { key: 'simplecad.autosave.backup.3.v1', metaKey: 'simplecad.autosave.backup.3.meta.v1' },
+];
 const LS_CORRUPT_KEY = 'simplecad.autosave.corrupt.v1';
 const LS_CORRUPT_RAW_MAX_CHARS = 100000;
 let saveTimer = null;
 let autosaveFailed = false;
+let autosaveFailureLastAt = '';
+let autosaveFailureLastName = '';
+let autosaveFailureLastMessage = '';
+let storageSetFailureName = '';
+let storageSetFailureMessage = '';
 let autosaveNoticeBound = false;
+function autosaveFailureField(value, limit = 160) {
+  return safeString(value, '').replace(/\s+/g, ' ').trim().slice(0, limit);
+}
+function storageErrorName(error, fallback = 'StorageUnavailable') {
+  const name = autosaveFailureField(safeProp(error, 'name', ''), 80);
+  return name || fallback;
+}
+function storageErrorMessage(error, fallback = '') {
+  const message = autosaveFailureField(errorMessage(error, fallback), 160);
+  return message || fallback;
+}
+function rememberStorageSetFailure(error, fallbackName = 'StorageUnavailable', fallbackMessage = '') {
+  storageSetFailureName = storageErrorName(error, fallbackName);
+  storageSetFailureMessage = storageErrorMessage(error, fallbackMessage);
+}
+function clearStorageSetFailure() {
+  storageSetFailureName = '';
+  storageSetFailureMessage = '';
+}
+function rememberAutosaveFailure(error, fallbackMessage = '') {
+  autosaveFailureLastAt = new Date().toISOString();
+  autosaveFailureLastName = storageErrorName(error, 'AutosaveFailure');
+  autosaveFailureLastMessage = storageErrorMessage(error, fallbackMessage);
+}
+function clearAutosaveFailureRecord() {
+  autosaveFailureLastAt = '';
+  autosaveFailureLastName = '';
+  autosaveFailureLastMessage = '';
+}
 function safeStorageArea() {
   try {
     if (typeof window === 'undefined') return null;
@@ -12048,10 +13520,15 @@ function safeStorageGet(key) {
 function safeStorageSet(key, value) {
   try {
     const storage = safeStorageArea();
-    if (!storage || typeof storage.setItem !== 'function') return false;
+    if (!storage || typeof storage.setItem !== 'function') {
+      rememberStorageSetFailure(null, 'StorageUnavailable', 'localStorage setItem unavailable');
+      return false;
+    }
     storage.setItem(key, value);
+    clearStorageSetFailure();
     return true;
   } catch (e) {
+    rememberStorageSetFailure(e, 'StorageWriteFailed', 'localStorage write failed');
     return false;
   }
 }
@@ -12089,9 +13566,16 @@ function notifyAutosaveFailure() {
 function notifyAutosaveRecovery() {
   setAutosaveNoticeVisible(false);
 }
-function markAutosaveFailure(message) {
+function markAutosaveFailure(message, error = null) {
   notifyAutosaveFailure();
   if (message && !autosaveFailed) toast(message);
+  if (error) {
+    rememberAutosaveFailure(error, message || '');
+  } else if (storageSetFailureName || storageSetFailureMessage) {
+    rememberAutosaveFailure({ name: storageSetFailureName, message: storageSetFailureMessage }, message || '');
+  } else {
+    rememberAutosaveFailure({ name: 'AutosaveFailure', message: message || '' }, message || '');
+  }
   autosaveFailed = true;
 }
 function autosaveMeta(savedAt, raw) {
@@ -12123,18 +13607,50 @@ function formatAutosaveTime(iso) {
   const pad = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+function autosaveBackupSlot(index) {
+  return LS_BACKUP_SLOTS[Math.max(0, Math.min(LS_BACKUP_SLOTS.length - 1, Math.floor(index || 0)))];
+}
+function removeAutosaveBackupSlot(slot) {
+  safeStorageRemove(slot.key);
+  safeStorageRemove(slot.metaKey);
+}
+function copyAutosaveBackupSlot(fromSlot, toSlot) {
+  const raw = safeStorageGet(fromSlot.key);
+  const metaRaw = safeStorageGet(fromSlot.metaKey);
+  if (!raw) {
+    removeAutosaveBackupSlot(toSlot);
+    return false;
+  }
+  if (!safeStorageSet(toSlot.key, raw)) {
+    if (!safeStorageGet(toSlot.key)) safeStorageRemove(toSlot.metaKey);
+    return false;
+  }
+  if (metaRaw) {
+    if (!safeStorageSet(toSlot.metaKey, metaRaw)) safeStorageRemove(toSlot.metaKey);
+  } else {
+    safeStorageRemove(toSlot.metaKey);
+  }
+  return true;
+}
+function rotateAutosaveBackups() {
+  for (let i = LS_BACKUP_SLOTS.length - 1; i > 0; i--) {
+    copyAutosaveBackupSlot(LS_BACKUP_SLOTS[i - 1], LS_BACKUP_SLOTS[i]);
+  }
+}
 function cacheAutosaveBackup(raw, metaRaw) {
   if (!raw) return;
   try {
     const o = safeParse(raw);
     assertSupportedProjectSource(o);
-    if (!safeStorageSet(LS_BACKUP_KEY, raw)) {
-      if (!safeStorageGet(LS_BACKUP_KEY)) safeStorageRemove(LS_BACKUP_META_KEY);
+    rotateAutosaveBackups();
+    const slot = autosaveBackupSlot(0);
+    if (!safeStorageSet(slot.key, raw)) {
+      if (!safeStorageGet(slot.key)) safeStorageRemove(slot.metaKey);
       return;
     }
     const meta = parseAutosaveMeta(metaRaw, raw);
     const savedAt = meta ? meta.savedAt : new Date().toISOString();
-    if (!writeAutosaveMeta(LS_BACKUP_META_KEY, savedAt, raw)) safeStorageRemove(LS_BACKUP_META_KEY);
+    if (!writeAutosaveMeta(slot.metaKey, savedAt, raw)) safeStorageRemove(slot.metaKey);
   } catch (e) {}
 }
 function saveNow() {
@@ -12153,9 +13669,14 @@ function saveNow() {
       toast('自動保存を再開しました');
     }
     autosaveFailed = false;
+    clearAutosaveFailureRecord();
+    clearStorageSetFailure();
     return true;
   } catch (e) {
-    markAutosaveFailure('自動保存に失敗しました。JSON保存でバックアップしてください');
+    const cause = storageSetFailureName || storageSetFailureMessage
+      ? { name: storageSetFailureName, message: storageSetFailureMessage }
+      : e;
+    markAutosaveFailure('自動保存に失敗しました。JSON保存でバックアップしてください', cause);
     return false;
   }
 }
@@ -12210,7 +13731,7 @@ function quarantineAutosave(raw, reason) {
   safeStorageRemove(LS_KEY);
   safeStorageRemove(LS_META_KEY);
 }
-function quarantineAutosaveBackup(raw, reason) {
+function quarantineAutosaveBackup(raw, reason, generation) {
   if (raw != null) {
     try {
       let record = null;
@@ -12221,25 +13742,26 @@ function quarantineAutosaveBackup(raw, reason) {
       } catch (e) {}
       const snapshot = autosaveCorruptSnapshot(raw, reason);
       if (!record) record = { at: new Date().toISOString() };
-      record.backupAt = new Date().toISOString();
-      record.backupReason = snapshot.reason;
-      record.backupRaw = snapshot.raw;
-      record.backupRawLength = snapshot.rawLength;
-      record.backupTruncated = snapshot.truncated;
+      const slotLabel = generation > 0 ? `backup${generation + 1}` : 'backup';
+      record[`${slotLabel}At`] = new Date().toISOString();
+      record[`${slotLabel}Reason`] = snapshot.reason;
+      record[`${slotLabel}Raw`] = snapshot.raw;
+      record[`${slotLabel}RawLength`] = snapshot.rawLength;
+      record[`${slotLabel}Truncated`] = snapshot.truncated;
       safeStorageSet(LS_CORRUPT_KEY, JSON.stringify(record));
     } catch (e) {}
   }
-  safeStorageRemove(LS_BACKUP_KEY);
-  safeStorageRemove(LS_BACKUP_META_KEY);
+  removeAutosaveBackupSlot(autosaveBackupSlot(generation));
 }
 function restoreAutosaveRaw(raw) {
   const o = safeParse(raw);
   return restoreProjectData(o);
 }
-function autosaveBackupRestoreMessage(metaRaw, raw) {
+function autosaveBackupRestoreMessage(metaRaw, raw, generation) {
   const meta = parseAutosaveMeta(metaRaw, raw);
   const label = meta ? formatAutosaveTime(meta.savedAt) : '';
-  return label ? `${label} の自動保存バックアップから復元しました` : '直前の自動保存バックアップから復元しました';
+  const generationLabel = generation > 0 ? `${generation + 1}世代前` : '直前';
+  return label ? `${label} の自動保存バックアップから復元しました` : `${generationLabel}の自動保存バックアップから復元しました`;
 }
 function copyBackupMetaToPrimary(metaRaw, raw) {
   const meta = parseAutosaveMeta(metaRaw, raw);
@@ -12252,29 +13774,33 @@ function copyBackupMetaToPrimary(metaRaw, raw) {
 }
 function restoreAutosaveBackup(options) {
   const notifyFailure = !!safeProp(options, 'notifyFailure', false);
-  let backupRaw = null;
-  let backupMetaRaw = null;
-  try {
-    backupRaw = safeStorageGet(LS_BACKUP_KEY);
-    backupMetaRaw = safeStorageGet(LS_BACKUP_META_KEY);
-    if (!backupRaw) return false;
-    const restored = restoreAutosaveRaw(backupRaw);
-    if (restored) {
-      if (safeStorageSet(LS_KEY, backupRaw)) {
-        copyBackupMetaToPrimary(backupMetaRaw, backupRaw);
+  let attempted = false;
+  for (let i = 0; i < LS_BACKUP_SLOTS.length; i++) {
+    const slot = LS_BACKUP_SLOTS[i];
+    const backupRaw = safeStorageGet(slot.key);
+    const backupMetaRaw = safeStorageGet(slot.metaKey);
+    if (i === 0 && !backupRaw) break;
+    if (!backupRaw) continue;
+    attempted = true;
+    try {
+      const restored = restoreAutosaveRaw(backupRaw);
+      if (restored) {
+        if (safeStorageSet(LS_KEY, backupRaw)) {
+          copyBackupMetaToPrimary(backupMetaRaw, backupRaw);
+        }
+        else {
+          safeStorageRemove(LS_META_KEY);
+          markAutosaveFailure();
+        }
+        toast(autosaveBackupRestoreMessage(backupMetaRaw, backupRaw, i));
       }
-      else {
-        safeStorageRemove(LS_META_KEY);
-        markAutosaveFailure();
-      }
-      toast(autosaveBackupRestoreMessage(backupMetaRaw, backupRaw));
+      return restored;
+    } catch (e) {
+      quarantineAutosaveBackup(backupRaw, errorMessage(e, safeString(e, 'unknown')), i);
     }
-    return restored;
-  } catch (e) {
-    quarantineAutosaveBackup(backupRaw, errorMessage(e, safeString(e, 'unknown')));
-    if (notifyFailure && backupRaw != null) toast('自動保存バックアップが壊れていたため、初期状態で起動しました');
-    return false;
   }
+  if (notifyFailure && attempted) toast('自動保存バックアップが壊れていたため、初期状態で起動しました');
+  return false;
 }
 function loadAutosave() {
   let raw = null;
@@ -12528,12 +14054,20 @@ function beginServiceWorkerRegistrationAttempt(options) {
   activeServiceWorkerRegistrationAttemptId = attemptId;
   safeClearTimeout(serviceWorkerRegistrationTimeout);
   serviceWorkerRegistrationTimeout = safeSetTimeout(() => {
+    rememberServiceWorkerRegistrationFailure(
+      { name: 'ServiceWorkerRegisterTimeout', message: 'Service Worker registration timed out' },
+      'Service Worker registration timed out'
+    );
     finishServiceWorkerRegistrationAttempt(attemptId);
   }, serviceWorkerRegistrationTimeoutMs(options));
   if (serviceWorkerRegistrationTimeout === null || serviceWorkerRegistrationTimeout === undefined) {
     serviceWorkerRegistrationTimeout = null;
     serviceWorkerRegistrationInFlight = false;
     activeServiceWorkerRegistrationAttemptId = 0;
+    rememberServiceWorkerRegistrationFailure(
+      { name: 'ServiceWorkerRegisterTimerUnavailable', message: 'Service Worker registration timer unavailable' },
+      'Service Worker registration timer unavailable'
+    );
     return null;
   }
   return attemptId;
@@ -12568,12 +14102,20 @@ function runServiceWorkerRegistration(sw, options) {
     const register = safeProp(sw, 'register', null);
     if (typeof register !== 'function') {
       finishServiceWorkerRegistrationAttempt(attemptId);
+      rememberServiceWorkerRegistrationFailure(
+        { name: 'ServiceWorkerRegisterUnavailable', message: 'navigator.serviceWorker.register unavailable' },
+        'Service Worker registration API unavailable'
+      );
       return false;
     }
     const pendingRegistration = register.call(sw, 'sw.js');
     const thenRegistration = safeProp(pendingRegistration, 'then', null);
     if (typeof thenRegistration !== 'function') {
       finishServiceWorkerRegistrationAttempt(attemptId);
+      rememberServiceWorkerRegistrationFailure(
+        { name: 'ServiceWorkerRegisterInvalidResult', message: 'navigator.serviceWorker.register returned a non-promise result' },
+        'Service Worker registration returned invalid result'
+      );
       return false;
     }
     const registrationResult = thenRegistration.call(pendingRegistration, reg => {
@@ -12588,13 +14130,18 @@ function runServiceWorkerRegistration(sw, options) {
       }
     });
     const catchRegistration = safeProp(registrationResult, 'catch', null);
-    if (typeof catchRegistration === 'function') catchRegistration.call(registrationResult, () => {});
+    if (typeof catchRegistration === 'function') {
+      catchRegistration.call(registrationResult, error => {
+        rememberServiceWorkerRegistrationFailure(error, 'Service Worker registration failed');
+      });
+    }
     if (!watchServiceWorkerRegistrationCompletion(registrationResult || pendingRegistration, attemptId)) {
       finishServiceWorkerRegistrationAttempt(attemptId);
     }
     return true;
   } catch (e) {
     finishServiceWorkerRegistrationAttempt(attemptId);
+    rememberServiceWorkerRegistrationFailure(e, 'Service Worker registration failed');
     return false;
   }
 }
@@ -12695,6 +14242,16 @@ window.SimpleCAD = {
     safetyAPI: { addEventListener: safeAddEventListener, setHandler: safeSetHandler },
     fileInputAPI: { setReadTimeoutMs: setFileReadTimeoutMs, resetReadTimeoutMs: resetFileReadTimeoutMs },
     imageInputAPI: { setLoadTimeoutMs: setImageInputLoadTimeoutMs, resetLoadTimeoutMs: resetImageInputLoadTimeoutMs },
+    appInfo: appSupportInfo,
+    supportDiagnostics: appSupportDiagnostics,
+    supportDiagnosticsText: appSupportDiagnosticsText,
+    supportDiagnosticsJson: appSupportDiagnosticsJson,
+    refreshSupportStorageEstimate,
+    refreshSupportStoragePersistence,
+    requestSupportStoragePersistence,
+    downloadSupportDiagnostics,
+    downloadSupportDiagnosticsJson,
+    copySupportDiagnostics,
     loadJSON: (o) => { restoreProjectData(o); resetHistory(); syncPrefsUI(); updateZoomLabel(); draw(); },
   dumpJSON: () => { commitTextEditorForDataCapture(); return JSON.parse(JSON.stringify(projectData())); },
 };

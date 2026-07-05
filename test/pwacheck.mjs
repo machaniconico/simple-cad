@@ -336,6 +336,60 @@ check('PWA登録APIは登録Promiseが固まってもタイムアウト後に再
   registerTimeoutRetry.callsAfterRetry.filter(x => x === 'sw.js').length === 2,
   JSON.stringify(registerTimeoutRetry));
 
+const registerFailureDiagnostics = await page.evaluate(async () => {
+  if (!('serviceWorker' in navigator) || !window.SimpleCAD) return { patched: false, unsupported: true, calls: [] };
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const sw = navigator.serviceWorker;
+  const originalRegister = sw.register;
+  const calls = [];
+  const failure = new DOMException('registration blocked for diagnostics', 'SecurityError');
+  const fakeRegister = function (scriptUrl) {
+    calls.push(scriptUrl);
+    return Promise.reject(failure);
+  };
+  let patched = false;
+  try {
+    sw.register = fakeRegister;
+    patched = sw.register === fakeRegister;
+  } catch {}
+  if (!patched) {
+    try {
+      Object.defineProperty(sw, 'register', { configurable: true, value: fakeRegister });
+      patched = sw.register === fakeRegister;
+    } catch {}
+  }
+  if (!patched) return { patched, calls };
+  try {
+    window.SimpleCAD.pwaAPI.register({ timeoutMs: 200 });
+    await nextFrame();
+    await delay(80);
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    return {
+      patched,
+      calls,
+      serviceWorkerRegistrationFailureLastAt: diagnostics.serviceWorkerRegistrationFailureLastAt,
+      serviceWorkerRegistrationFailureLastName: diagnostics.serviceWorkerRegistrationFailureLastName,
+      serviceWorkerRegistrationFailureLastMessage: diagnostics.serviceWorkerRegistrationFailureLastMessage,
+      diagnosticsText,
+    };
+  } finally {
+    try { sw.register = originalRegister; } catch {}
+    if (sw.register !== originalRegister) {
+      try { Object.defineProperty(sw, 'register', { configurable: true, value: originalRegister }); } catch {}
+    }
+  }
+});
+check('PWA登録失敗はサポート診断へ直近失敗を残す',
+  registerFailureDiagnostics.patched === true &&
+  registerFailureDiagnostics.calls.filter(x => x === 'sw.js').length === 1 &&
+  Number.isFinite(Date.parse(registerFailureDiagnostics.serviceWorkerRegistrationFailureLastAt)) &&
+  registerFailureDiagnostics.serviceWorkerRegistrationFailureLastName === 'SecurityError' &&
+  registerFailureDiagnostics.serviceWorkerRegistrationFailureLastMessage.includes('registration blocked for diagnostics') &&
+  registerFailureDiagnostics.diagnosticsText.includes('Service Worker registration failure last name: SecurityError'),
+  JSON.stringify(registerFailureDiagnostics));
+
 const registerTimerScheduleFailure = await page.evaluate(async () => {
   if (!('serviceWorker' in navigator) || !window.SimpleCAD) return { patched: false, unsupported: true, calls: [] };
   const sw = navigator.serviceWorker;

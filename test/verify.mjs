@@ -13,6 +13,11 @@ function check(name, cond, detail = '') {
   if (cond) { pass++; results.push(`  ✅ ${name}`); }
   else { fail++; results.push(`  ❌ ${name}${detail ? ' — ' + detail : ''}`); }
 }
+const PROJECT_JSON_FILENAME_RE = /^simplecad-\d{8}-\d{6}-\d{3}\.json$/;
+const EXPORT_FILENAME_RE = ext => new RegExp(`^simplecad-\\d{8}-\\d{6}-\\d{3}\\.${ext}$`);
+const SUPPORT_DIAGNOSTICS_ID_RE = /^scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}$/;
+const SUPPORT_DIAGNOSTICS_FILENAME_RE = /^simplecad-(scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})-support\.txt$/;
+const SUPPORT_DIAGNOSTICS_JSON_FILENAME_RE = /^simplecad-(scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})-support\.json$/;
 
 // キャンバス上の (clientX,clientY) を rect 基準で渡してマウス作図
 async function drawDrag(page, box, x1, y1, x2, y2) {
@@ -42,6 +47,1160 @@ const box = await canvas.boundingBox();
 // --- A: ロード/初期化 ---
 check('ページがコンソールエラーなくロードされる', consoleErrors.length === 0, consoleErrors.join(' | '));
 check('window.SimpleCAD が公開されている', await page.evaluate(() => !!window.SimpleCAD));
+const appSupportMetadata = await page.evaluate(async () => {
+  const info = window.SimpleCAD.appInfo && window.SimpleCAD.appInfo();
+  const diagnostics = window.SimpleCAD.supportDiagnostics && window.SimpleCAD.supportDiagnostics();
+  const diagnosticsText = window.SimpleCAD.supportDiagnosticsText && window.SimpleCAD.supportDiagnosticsText(diagnostics);
+  let copied = '';
+  let copyResult = null;
+  const clipboardMock = { writeText(text) { copied = String(text); return Promise.resolve(); } };
+  const ownClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoClipboard = proto && Object.getOwnPropertyDescriptor(proto, 'clipboard');
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboardMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'clipboard', { configurable: true, value: clipboardMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  document.getElementById('btnHelp').click();
+  let storageEstimateRefreshResult = null;
+  if (window.SimpleCAD.refreshSupportStorageEstimate) {
+    storageEstimateRefreshResult = await window.SimpleCAD.refreshSupportStorageEstimate();
+  }
+  let storagePersistenceRefreshResult = null;
+  if (window.SimpleCAD.refreshSupportStoragePersistence) {
+    storagePersistenceRefreshResult = await window.SimpleCAD.refreshSupportStoragePersistence();
+  }
+  const helpText = document.getElementById('supportInfo')?.textContent || '';
+  const diagnosticsUiText = document.getElementById('supportDiagnosticsText')?.value || '';
+  const diagnosticsAfterStorageEstimate = window.SimpleCAD.supportDiagnostics && window.SimpleCAD.supportDiagnostics();
+  const diagnosticsTextAfterStorageEstimate = window.SimpleCAD.supportDiagnosticsText && window.SimpleCAD.supportDiagnosticsText();
+    const diagnosticsUiTextAfterStorageEstimate = document.getElementById('supportDiagnosticsText')?.value || '';
+    const persistenceButton = document.getElementById('requestPersistentStorage');
+    const persistenceButtonExists = !!persistenceButton;
+    const persistenceButtonText = persistenceButton?.textContent || '';
+      const persistenceButtonDisabled = persistenceButton ? persistenceButton.disabled === true : null;
+      const persistenceButtonAriaDisabled = persistenceButton?.getAttribute('aria-disabled') || '';
+      const persistenceButtonTitle = persistenceButton?.getAttribute('title') || '';
+      const downloadButtonExists = !!document.getElementById('downloadSupportInfo');
+      const downloadApiExists = typeof window.SimpleCAD.downloadSupportDiagnostics === 'function';
+      const downloadJsonButtonExists = !!document.getElementById('downloadSupportJson');
+      const downloadJsonApiExists = typeof window.SimpleCAD.downloadSupportDiagnosticsJson === 'function';
+      const diagnosticsJsonApiExists = typeof window.SimpleCAD.supportDiagnosticsJson === 'function';
+      const copyButtonExists = !!document.getElementById('copySupportInfo');
+  if (installedOn) {
+    copyResult = window.SimpleCAD.copySupportDiagnostics && window.SimpleCAD.copySupportDiagnostics();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const copyToast = document.getElementById('toast')?.textContent || '';
+  const copiedDiagnosticsId = (copied.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+  let copyFailureResult = null;
+  let copyFailureToast = '';
+  let copyFailureFocus = '';
+  let copyFailureSelection = null;
+  let copyFailureDiagnostics = null;
+  let copyFailureDiagnosticsText = '';
+  let copyFailureDiagnosticsUiText = '';
+  if (installedOn === 'own') {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    copyFailureResult = window.SimpleCAD.copySupportDiagnostics && window.SimpleCAD.copySupportDiagnostics();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const diagnosticsEl = document.getElementById('supportDiagnosticsText');
+    copyFailureToast = document.getElementById('toast')?.textContent || '';
+    copyFailureFocus = document.activeElement?.id || '';
+    copyFailureSelection = diagnosticsEl ? { start: diagnosticsEl.selectionStart, end: diagnosticsEl.selectionEnd, length: diagnosticsEl.value.length } : null;
+    copyFailureDiagnostics = window.SimpleCAD.supportDiagnostics && window.SimpleCAD.supportDiagnostics();
+    copyFailureDiagnosticsText = window.SimpleCAD.supportDiagnosticsText && window.SimpleCAD.supportDiagnosticsText(copyFailureDiagnostics);
+    copyFailureDiagnosticsUiText = diagnosticsEl?.value || '';
+  }
+  document.getElementById('helpClose').click();
+  try {
+    if (installedOn === 'own') {
+      if (ownClipboard) Object.defineProperty(navigator, 'clipboard', ownClipboard);
+      else delete navigator.clipboard;
+    } else if (installedOn === 'proto') {
+      if (protoClipboard) Object.defineProperty(proto, 'clipboard', protoClipboard);
+      else delete proto.clipboard;
+    }
+  } catch (e) {}
+  return {
+    info,
+    diagnostics,
+    diagnosticsText,
+    diagnosticsUiText,
+    diagnosticsAfterStorageEstimate,
+    diagnosticsTextAfterStorageEstimate,
+    diagnosticsUiTextAfterStorageEstimate,
+    storageEstimateRefreshResult,
+      storagePersistenceRefreshResult,
+      helpText,
+      persistenceButtonExists,
+      persistenceButtonText,
+        persistenceButtonDisabled,
+        persistenceButtonAriaDisabled,
+      persistenceButtonTitle,
+      downloadButtonExists,
+      downloadApiExists,
+      downloadJsonButtonExists,
+      downloadJsonApiExists,
+      diagnosticsJsonApiExists,
+      copyButtonExists,
+    copied,
+    copiedDiagnosticsId,
+    copyResult,
+    copyToast,
+    copyFailureResult,
+    copyFailureToast,
+    copyFailureFocus,
+    copyFailureSelection,
+    copyFailureDiagnostics,
+    copyFailureDiagnosticsText,
+    copyFailureDiagnosticsUiText,
+    helpHidden: document.getElementById('help')?.getAttribute('aria-hidden'),
+  };
+});
+check('アプリ内サポート情報はバージョン/公開URL/報告先を表示しAPIでも読める',
+  appSupportMetadata.info &&
+  appSupportMetadata.info.name === 'SimpleCAD' &&
+  appSupportMetadata.info.version === '1.0.0' &&
+  appSupportMetadata.info.publicUrl === 'https://machaniconico.github.io/simple-cad/' &&
+  appSupportMetadata.info.supportUrl.endsWith('/SUPPORT.md') &&
+  appSupportMetadata.info.securityUrl.endsWith('/security/advisories/new') &&
+  appSupportMetadata.helpText.includes('バージョン') &&
+  appSupportMetadata.helpText.includes('1.0.0') &&
+    appSupportMetadata.helpText.includes('SUPPORT.md') &&
+    appSupportMetadata.helpText.includes('GitHub private vulnerability reporting') &&
+    appSupportMetadata.persistenceButtonExists === true &&
+    ['保存領域の保持をリクエスト', '保存領域は保持済み', '保存領域保持は未対応'].includes(appSupportMetadata.persistenceButtonText) &&
+      typeof appSupportMetadata.persistenceButtonDisabled === 'boolean' &&
+      ['true', 'false'].includes(appSupportMetadata.persistenceButtonAriaDisabled) &&
+      appSupportMetadata.persistenceButtonTitle.length > 0 &&
+      appSupportMetadata.downloadButtonExists === true &&
+      appSupportMetadata.downloadApiExists === true &&
+      appSupportMetadata.downloadJsonButtonExists === true &&
+      appSupportMetadata.downloadJsonApiExists === true &&
+      appSupportMetadata.diagnosticsJsonApiExists === true &&
+      appSupportMetadata.helpHidden === 'true',
+      JSON.stringify(appSupportMetadata));
+check('サポート診断情報は図面データを含めずコピーできる',
+  appSupportMetadata.diagnostics &&
+  appSupportMetadata.diagnostics.diagnosticsFormat === 'simplecad.support-diagnostics' &&
+  appSupportMetadata.diagnostics.diagnosticsSchemaVersion === 1 &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(appSupportMetadata.diagnostics.diagnosticsId) &&
+  appSupportMetadata.diagnostics.drawingDataIncluded === false &&
+  appSupportMetadata.diagnostics.projectFormat === 'simplecad.project' &&
+  appSupportMetadata.diagnostics.projectVersion === '1' &&
+  appSupportMetadata.diagnosticsText.includes('Diagnostics format: simplecad.support-diagnostics') &&
+  appSupportMetadata.diagnosticsText.includes('Diagnostics schema version: 1') &&
+  appSupportMetadata.diagnosticsText.includes(`Diagnostics ID: ${appSupportMetadata.diagnostics.diagnosticsId}`) &&
+  appSupportMetadata.diagnosticsText.includes('Drawing data included: no') &&
+  appSupportMetadata.diagnosticsUiText.includes('Drawing data included: no') &&
+  appSupportMetadata.copyButtonExists === true &&
+  appSupportMetadata.copyResult === true &&
+  appSupportMetadata.copied.includes('SimpleCAD support diagnostics') &&
+  appSupportMetadata.copied.includes('Diagnostics format: simplecad.support-diagnostics') &&
+  /Diagnostics ID: scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}/.test(appSupportMetadata.copied) &&
+  appSupportMetadata.copied.includes('Version: 1.0.0') &&
+  appSupportMetadata.copied.includes('Drawing data included: no') &&
+  appSupportMetadata.copyToast.includes('診断情報をコピー') &&
+  appSupportMetadata.copiedDiagnosticsId &&
+  appSupportMetadata.copyToast.includes(`ID: ${appSupportMetadata.copiedDiagnosticsId}`) &&
+  appSupportMetadata.copyFailureResult === false &&
+  appSupportMetadata.copyFailureToast.includes('手動コピー') &&
+  appSupportMetadata.copyFailureFocus === 'supportDiagnosticsText' &&
+  appSupportMetadata.copyFailureSelection &&
+  appSupportMetadata.copyFailureSelection.start === 0 &&
+  appSupportMetadata.copyFailureSelection.end === appSupportMetadata.copyFailureSelection.length,
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報は診断コピー失敗を内容なしで報告する',
+  appSupportMetadata.diagnostics &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastMessage === 'string' &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last message:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Support diagnostics copy failure last kind:') &&
+  appSupportMetadata.copied.includes('Support diagnostics copy failure last at:') &&
+  appSupportMetadata.copyFailureDiagnostics &&
+  Number.isFinite(Date.parse(appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastAt)) &&
+  appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastKind === 'unsupported' &&
+  appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastName === 'ClipboardUnavailable' &&
+  appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastMessage.includes('writeText unavailable') &&
+  appSupportMetadata.copyFailureDiagnosticsText.includes('Support diagnostics copy failure last kind: unsupported') &&
+  appSupportMetadata.copyFailureDiagnosticsUiText.includes('Support diagnostics copy failure last name: ClipboardUnavailable') &&
+  !appSupportMetadata.copyFailureDiagnosticsText.includes('simplecad.autosave.v1'),
+  JSON.stringify(appSupportMetadata));
+const supportDiagnosticsDownload = await page.evaluate(async () => {
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const blobs = [];
+  const revoked = [];
+  try {
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({
+      id: 'supportSecret1',
+      type: 'text',
+      x: 0,
+      y: 0,
+      fontSize: 12,
+      text: 'support-private-drawing-secret',
+      stroke: '#000',
+      fill: null,
+    });
+    URL.createObjectURL = blob => { blobs.push(blob); return 'blob:support-diagnostics'; };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    const result = window.SimpleCAD.downloadSupportDiagnostics();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const blob = blobs[0] || null;
+    const text = blob && typeof blob.text === 'function' ? await blob.text() : '';
+    const diagnosticsId = (text.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+    const type = blob?.type || '';
+    const toastText = document.getElementById('toast')?.textContent || '';
+    const anchors = document.querySelectorAll('a[download]').length;
+    window.SimpleCAD.clearAll();
+    return { result, downloads, revoked, type, text, diagnosticsId, toastText, anchors };
+  } finally {
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('サポート診断情報は図面データを含めずテキスト保存できる',
+  supportDiagnosticsDownload.result === true &&
+  supportDiagnosticsDownload.downloads.length === 1 &&
+  SUPPORT_DIAGNOSTICS_FILENAME_RE.test(supportDiagnosticsDownload.downloads[0].name) &&
+  supportDiagnosticsDownload.diagnosticsId &&
+  supportDiagnosticsDownload.downloads[0].name === `simplecad-${supportDiagnosticsDownload.diagnosticsId}-support.txt` &&
+  supportDiagnosticsDownload.type.includes('text/plain') &&
+  supportDiagnosticsDownload.text.includes('SimpleCAD support diagnostics') &&
+  supportDiagnosticsDownload.text.includes('Diagnostics schema version: 1') &&
+  /Diagnostics ID: scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}/.test(supportDiagnosticsDownload.text) &&
+  supportDiagnosticsDownload.text.includes('Drawing data included: no') &&
+  supportDiagnosticsDownload.toastText.includes('診断情報を保存') &&
+  supportDiagnosticsDownload.toastText.includes(`ID: ${supportDiagnosticsDownload.diagnosticsId}`) &&
+  JSON.stringify(supportDiagnosticsDownload.revoked) === '["blob:support-diagnostics"]' &&
+  supportDiagnosticsDownload.anchors === 0 &&
+  !supportDiagnosticsDownload.text.includes('support-private-drawing-secret') &&
+  !supportDiagnosticsDownload.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsDownload));
+const supportDiagnosticsJsonDownload = await page.evaluate(async () => {
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const blobs = [];
+  const revoked = [];
+  try {
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({
+      id: 'supportSecretJson1',
+      type: 'text',
+      x: 0,
+      y: 0,
+      fontSize: 12,
+      text: 'support-private-drawing-secret-json',
+      stroke: '#000',
+      fill: null,
+    });
+    URL.createObjectURL = blob => { blobs.push(blob); return 'blob:support-diagnostics-json'; };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    const result = window.SimpleCAD.downloadSupportDiagnosticsJson();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const blob = blobs[0] || null;
+    const text = blob && typeof blob.text === 'function' ? await blob.text() : '';
+    const type = blob?.type || '';
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (e) {}
+    const toastText = document.getElementById('toast')?.textContent || '';
+    const anchors = document.querySelectorAll('a[download]').length;
+    window.SimpleCAD.clearAll();
+    return { result, downloads, revoked, type, text, parsed, toastText, anchors };
+  } finally {
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('サポート診断JSONは図面データを含めず保存できる',
+  supportDiagnosticsJsonDownload.result === true &&
+  supportDiagnosticsJsonDownload.downloads.length === 1 &&
+  SUPPORT_DIAGNOSTICS_JSON_FILENAME_RE.test(supportDiagnosticsJsonDownload.downloads[0].name) &&
+  supportDiagnosticsJsonDownload.type.includes('application/json') &&
+  supportDiagnosticsJsonDownload.parsed &&
+  supportDiagnosticsJsonDownload.downloads[0].name === `simplecad-${supportDiagnosticsJsonDownload.parsed.diagnosticsId}-support.json` &&
+  supportDiagnosticsJsonDownload.parsed.diagnosticsFormat === 'simplecad.support-diagnostics' &&
+  supportDiagnosticsJsonDownload.parsed.diagnosticsSchemaVersion === 1 &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsJsonDownload.parsed.diagnosticsId) &&
+  supportDiagnosticsJsonDownload.parsed.drawingDataIncluded === false &&
+  typeof supportDiagnosticsJsonDownload.parsed.serviceWorkerControlled === 'boolean' &&
+  supportDiagnosticsJsonDownload.toastText.includes('診断JSONを保存') &&
+  supportDiagnosticsJsonDownload.toastText.includes(`ID: ${supportDiagnosticsJsonDownload.parsed.diagnosticsId}`) &&
+  JSON.stringify(supportDiagnosticsJsonDownload.revoked) === '["blob:support-diagnostics-json"]' &&
+  supportDiagnosticsJsonDownload.anchors === 0 &&
+  !supportDiagnosticsJsonDownload.text.includes('support-private-drawing-secret-json') &&
+  !supportDiagnosticsJsonDownload.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsJsonDownload));
+const supportDiagnosticsMalformedInput = await page.evaluate(() => {
+  const broken = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: 1,
+    drawingDataIncluded: false,
+    storageUsageBytes: 123n,
+  };
+  broken.self = broken;
+  Object.defineProperty(broken, 'diagnosticsId', {
+    get() { throw new Error('support-private-diagnostics-id-secret'); },
+  });
+  Object.defineProperty(broken, 'userAgent', {
+    get() { throw new Error('support-private-user-agent-secret'); },
+  });
+  broken.publicUrl = {
+    toString() { throw new Error('support-private-url-secret'); },
+  };
+  const result = {};
+  try {
+    result.text = window.SimpleCAD.supportDiagnosticsText(broken);
+  } catch (e) {
+    result.textError = String(e && e.message || e);
+  }
+  try {
+    result.json = window.SimpleCAD.supportDiagnosticsJson(broken);
+    result.parsed = JSON.parse(result.json);
+  } catch (e) {
+    result.jsonError = String(e && e.message || e);
+  }
+  return result;
+});
+check('サポート診断APIは壊れた診断スナップショットでも安全にテキスト/JSONを生成する',
+  !supportDiagnosticsMalformedInput.textError &&
+  !supportDiagnosticsMalformedInput.jsonError &&
+  supportDiagnosticsMalformedInput.text.includes('SimpleCAD support diagnostics') &&
+  supportDiagnosticsMalformedInput.text.includes('Diagnostics format: simplecad.support-diagnostics') &&
+  supportDiagnosticsMalformedInput.text.includes('User agent: (unavailable)') &&
+  supportDiagnosticsMalformedInput.text.includes('Public URL: https://machaniconico.github.io/simple-cad/') &&
+  supportDiagnosticsMalformedInput.parsed &&
+  supportDiagnosticsMalformedInput.parsed.diagnosticsFormat === 'simplecad.support-diagnostics' &&
+  supportDiagnosticsMalformedInput.parsed.diagnosticsSchemaVersion === 1 &&
+  supportDiagnosticsMalformedInput.parsed.storageUsageBytes === '123' &&
+  supportDiagnosticsMalformedInput.parsed.drawingDataIncluded === false &&
+  !supportDiagnosticsMalformedInput.text.includes('support-private') &&
+  !supportDiagnosticsMalformedInput.json.includes('support-private') &&
+  !supportDiagnosticsMalformedInput.json.includes('"self"'),
+  JSON.stringify(supportDiagnosticsMalformedInput));
+const supportDiagnosticsUnknownFields = await page.evaluate(() => {
+  const diagnostics = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: 1,
+    diagnosticsId: 'scd-20260102-030405-006-abc1234',
+    diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    drawingDataIncluded: false,
+    storageUsageBytes: 42,
+    supportPrivateUnknownField: 'support-private-unknown-secret',
+    nested: { token: 'support-private-nested-secret' },
+    shapes: [{ text: 'support-private-drawing-secret' }],
+  };
+  const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+  const parsed = JSON.parse(json);
+  return { json, parsed };
+});
+check('サポート診断JSONは外部スナップショットの未知フィールドを保存しない',
+  supportDiagnosticsUnknownFields.parsed &&
+  supportDiagnosticsUnknownFields.parsed.diagnosticsId === 'scd-20260102-030405-006-abc1234' &&
+  supportDiagnosticsUnknownFields.parsed.storageUsageBytes === 42 &&
+  supportDiagnosticsUnknownFields.parsed.drawingDataIncluded === false &&
+  !Object.prototype.hasOwnProperty.call(supportDiagnosticsUnknownFields.parsed, 'supportPrivateUnknownField') &&
+  !Object.prototype.hasOwnProperty.call(supportDiagnosticsUnknownFields.parsed, 'nested') &&
+  !Object.prototype.hasOwnProperty.call(supportDiagnosticsUnknownFields.parsed, 'shapes') &&
+  !supportDiagnosticsUnknownFields.json.includes('support-private'),
+  JSON.stringify(supportDiagnosticsUnknownFields));
+  check('サポート診断情報は取得時刻と表示環境を報告する',
+    appSupportMetadata.diagnostics &&
+  Number.isFinite(Date.parse(appSupportMetadata.diagnostics.diagnosticsGeneratedAt)) &&
+  typeof appSupportMetadata.diagnostics.timeZone === 'string' &&
+  /^[a-z][a-z0-9+.-]*:$/.test(appSupportMetadata.diagnostics.appProtocol) &&
+  typeof appSupportMetadata.diagnostics.secureContext === 'boolean' &&
+  Number.isFinite(appSupportMetadata.diagnostics.devicePixelRatio) &&
+  appSupportMetadata.diagnostics.devicePixelRatio > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.viewportWidth) &&
+  appSupportMetadata.diagnostics.viewportWidth > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.viewportHeight) &&
+  appSupportMetadata.diagnostics.viewportHeight > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasCssWidth) &&
+  appSupportMetadata.diagnostics.canvasCssWidth > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasCssHeight) &&
+  appSupportMetadata.diagnostics.canvasCssHeight > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasPixelWidth) &&
+  appSupportMetadata.diagnostics.canvasPixelWidth > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasPixelHeight) &&
+  appSupportMetadata.diagnostics.canvasPixelHeight > 0 &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerControlled === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerControllerState === 'string' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerUpdatePending === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationQueued === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationInFlight === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationFailureLastMessage === 'string' &&
+  appSupportMetadata.diagnosticsText.includes('Generated at:') &&
+  appSupportMetadata.diagnosticsText.includes(`App URL protocol: ${appSupportMetadata.diagnostics.appProtocol}`) &&
+  appSupportMetadata.diagnosticsText.includes('Secure context:') &&
+  appSupportMetadata.diagnosticsText.includes('Device pixel ratio:') &&
+  appSupportMetadata.diagnosticsText.includes('Viewport:') &&
+  appSupportMetadata.diagnosticsText.includes('Canvas CSS size:') &&
+  appSupportMetadata.diagnosticsText.includes('Canvas bitmap size:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker controlled:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker controller state:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker update pending:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration queued:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration in flight:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration failure last message:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Generated at:') &&
+  appSupportMetadata.diagnosticsUiText.includes('App URL protocol:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Service Worker registration failure last name:') &&
+  appSupportMetadata.copied.includes('Canvas bitmap size:') &&
+  appSupportMetadata.copied.includes('App URL protocol:') &&
+  appSupportMetadata.copied.includes('Service Worker controlled:') &&
+  appSupportMetadata.copied.includes('Service Worker registration failure last at:') &&
+  !appSupportMetadata.diagnosticsText.includes('file:///'),
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報は自動保存状態を内容なしで報告する',
+  appSupportMetadata.diagnostics &&
+  typeof appSupportMetadata.diagnostics.localStorageAvailable === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.printFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.printFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.printFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.localStorageWritable === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.localStorageProbeStatus === 'string' &&
+  ['ok', 'unavailable', 'api_unavailable', 'write_failed', 'read_failed', 'readback_mismatch', 'remove_failed'].includes(appSupportMetadata.diagnostics.localStorageProbeStatus) &&
+  typeof appSupportMetadata.diagnostics.localStorageProbeName === 'string' &&
+  typeof appSupportMetadata.diagnostics.localStorageProbeMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateAvailable === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.storageUsageBytes) &&
+  appSupportMetadata.diagnostics.storageUsageBytes >= 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.storageQuotaBytes) &&
+  appSupportMetadata.diagnostics.storageQuotaBytes >= 0 &&
+  Number.isFinite(appSupportMetadata.diagnostics.storageUsageRatioPercent) &&
+  appSupportMetadata.diagnostics.storageUsageRatioPercent >= 0 &&
+  typeof appSupportMetadata.diagnostics.storageEstimateUpdatedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceRequestSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceAvailable === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersisted === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceUpdatedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastMessage === 'string' &&
+  Number.isInteger(appSupportMetadata.diagnostics.simpleCadStorageKeyCount) &&
+  appSupportMetadata.diagnostics.simpleCadStorageKeyCount >= 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.simpleCadStorageSizeChars) &&
+  appSupportMetadata.diagnostics.simpleCadStorageSizeChars >= 0 &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosavePresent === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveSizeChars) &&
+  appSupportMetadata.diagnostics.autosaveSizeChars >= 0 &&
+  typeof appSupportMetadata.diagnostics.autosaveSavedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveMetadataValid === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveBackupCount) &&
+  appSupportMetadata.diagnostics.autosaveBackupCount >= 0 &&
+  appSupportMetadata.diagnostics.autosaveBackupCount <= 3 &&
+  typeof appSupportMetadata.diagnostics.autosaveLatestBackupSavedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailurePending === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptPresent === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptReason === 'string' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveCorruptRawLength) &&
+  appSupportMetadata.diagnostics.autosaveCorruptRawLength >= 0 &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptTruncated === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveCorruptBackupCount) &&
+  appSupportMetadata.diagnostics.autosaveCorruptBackupCount >= 0 &&
+  appSupportMetadata.diagnostics.autosaveCorruptBackupCount <= 3 &&
+  appSupportMetadata.diagnosticsText.includes('Local storage available:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Print failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Print failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Print failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage writable:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage probe status:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage probe name:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage probe message:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate supported:') &&
+  appSupportMetadata.diagnosticsText.includes('Browser storage usage:') &&
+  appSupportMetadata.diagnosticsText.includes('Browser storage quota:') &&
+  appSupportMetadata.diagnosticsText.includes('Browser storage usage ratio:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence supported:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence request supported:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence granted:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage keys:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage size:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave present:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave size:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave saved at:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave metadata valid:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave backups:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave latest backup saved at:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure pending:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave corrupt snapshot:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave corrupt raw length:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Download failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('File operation failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Print failure last name:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Fullscreen failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Storage estimate failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Storage persistence failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Local storage writable:') &&
+  appSupportMetadata.diagnosticsUiText.includes('SimpleCAD storage keys:') &&
+  appSupportMetadata.diagnosticsUiText.includes('SimpleCAD storage scan failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Autosave backups:') &&
+  appSupportMetadata.copied.includes('SimpleCAD storage size:') &&
+  appSupportMetadata.copied.includes('SimpleCAD storage scan failure last at:') &&
+  appSupportMetadata.copied.includes('Download failure last at:') &&
+  appSupportMetadata.copied.includes('File operation failure last at:') &&
+  appSupportMetadata.copied.includes('Print failure last at:') &&
+  appSupportMetadata.copied.includes('Fullscreen failure last at:') &&
+  appSupportMetadata.copied.includes('Storage estimate failure last at:') &&
+  appSupportMetadata.copied.includes('Storage persistence failure last at:') &&
+  appSupportMetadata.copied.includes('Autosave failure pending:') &&
+  !appSupportMetadata.diagnosticsText.includes('simplecad.autosave.v1'),
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報はブラウザ保存容量見積もりを報告する',
+  typeof appSupportMetadata.storageEstimateRefreshResult === 'boolean' &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateAvailable === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageBytes) &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageBytes >= 0 &&
+  Number.isInteger(appSupportMetadata.diagnosticsAfterStorageEstimate.storageQuotaBytes) &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate.storageQuotaBytes >= 0 &&
+  Number.isFinite(appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageRatioPercent) &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageRatioPercent >= 0 &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastMessage === 'string' &&
+  (!appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateAvailable ||
+    Number.isFinite(Date.parse(appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateUpdatedAt))) &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate supported:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate available:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Browser storage usage:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Browser storage quota:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate updated at:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate failure last name:') &&
+  appSupportMetadata.diagnosticsUiTextAfterStorageEstimate.includes('Browser storage usage:'),
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報は永続ストレージ状態を報告する',
+  typeof appSupportMetadata.storagePersistenceRefreshResult === 'boolean' &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceRequestSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceAvailable === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersisted === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceUpdatedAt === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastMessage === 'string' &&
+  (!appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceAvailable ||
+    Number.isFinite(Date.parse(appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceUpdatedAt))) &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence supported:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence request supported:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence available:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence granted:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence updated at:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence failure last name:') &&
+  appSupportMetadata.diagnosticsUiTextAfterStorageEstimate.includes('Storage persistence granted:'),
+  JSON.stringify(appSupportMetadata));
+const supportDiagnosticsStorageEstimate = await page.evaluate(async () => {
+  if (window.SimpleCAD.refreshSupportStorageEstimate) await window.SimpleCAD.refreshSupportStorageEstimate();
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let calls = 0;
+  const storageMock = { estimate() { calls++; return Promise.resolve({ usage: 4096.9, quota: 16384.2 }); } };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const refreshed = await window.SimpleCAD.refreshSupportStorageEstimate();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { installed: true, refreshed, calls, diagnostics, text };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は保存容量見積もり値を内容なしで表示する',
+  supportDiagnosticsStorageEstimate.installed === true &&
+  supportDiagnosticsStorageEstimate.refreshed === true &&
+  supportDiagnosticsStorageEstimate.calls === 1 &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageEstimateSupported === true &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageEstimateAvailable === true &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageUsageBytes === 4096 &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageQuotaBytes === 16384 &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageUsageRatioPercent === 25 &&
+  Number.isFinite(Date.parse(supportDiagnosticsStorageEstimate.diagnostics.storageEstimateUpdatedAt)) &&
+  supportDiagnosticsStorageEstimate.text.includes('Browser storage usage: 4096 bytes') &&
+  supportDiagnosticsStorageEstimate.text.includes('Browser storage quota: 16384 bytes') &&
+  supportDiagnosticsStorageEstimate.text.includes('Browser storage usage ratio: 25%') &&
+  !supportDiagnosticsStorageEstimate.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStorageEstimate.text.includes('4096.9') &&
+  !supportDiagnosticsStorageEstimate.text.includes('16384.2'),
+  JSON.stringify(supportDiagnosticsStorageEstimate));
+const supportDiagnosticsStorageEstimateFailure = await page.evaluate(async () => {
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let calls = 0;
+  const storageMock = {
+    estimate() {
+      calls++;
+      return Promise.reject({ name: 'QuotaUnavailableError', message: 'quota estimate blocked' });
+    },
+  };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    if (document.getElementById('help')?.getAttribute('aria-hidden') !== 'true') {
+      document.getElementById('helpClose')?.click();
+    }
+    document.getElementById('btnHelp')?.click();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    const uiText = document.getElementById('supportDiagnosticsText')?.value || '';
+    return { installed: true, refreshed: calls > 0, calls, diagnostics, text, uiText };
+  } finally {
+    try {
+      if (document.getElementById('help')?.getAttribute('aria-hidden') !== 'true') {
+        document.getElementById('helpClose')?.click();
+      }
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は保存容量見積もり失敗を内容なしで報告する',
+  supportDiagnosticsStorageEstimateFailure.installed === true &&
+  supportDiagnosticsStorageEstimateFailure.refreshed === true &&
+  supportDiagnosticsStorageEstimateFailure.calls === 1 &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateSupported === true &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateAvailable === false &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageUsageBytes === 0 &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageQuotaBytes === 0 &&
+  Number.isFinite(Date.parse(supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastAt)) &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastKind === 'estimate' &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastName === 'QuotaUnavailableError' &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastMessage.includes('quota estimate blocked') &&
+  supportDiagnosticsStorageEstimateFailure.text.includes('Storage estimate failure last kind: estimate') &&
+  supportDiagnosticsStorageEstimateFailure.uiText.includes('Storage estimate failure last name: QuotaUnavailableError') &&
+  !supportDiagnosticsStorageEstimateFailure.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsStorageEstimateFailure));
+const supportDiagnosticsStoragePersistence = await page.evaluate(async () => {
+  if (window.SimpleCAD.refreshSupportStoragePersistence) await window.SimpleCAD.refreshSupportStoragePersistence();
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let calls = 0;
+  const storageMock = { persisted() { calls++; return Promise.resolve(true); } };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const refreshed = await window.SimpleCAD.refreshSupportStoragePersistence();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { installed: true, refreshed, calls, diagnostics, text };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は永続ストレージ状態を内容なしで表示する',
+  supportDiagnosticsStoragePersistence.installed === true &&
+  supportDiagnosticsStoragePersistence.refreshed === true &&
+  supportDiagnosticsStoragePersistence.calls === 1 &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceSupported === true &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceRequestSupported === false &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceAvailable === true &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersisted === true &&
+  Number.isFinite(Date.parse(supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceUpdatedAt)) &&
+  supportDiagnosticsStoragePersistence.text.includes('Storage persistence supported: yes') &&
+  supportDiagnosticsStoragePersistence.text.includes('Storage persistence available: yes') &&
+  supportDiagnosticsStoragePersistence.text.includes('Storage persistence granted: yes') &&
+  !supportDiagnosticsStoragePersistence.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStoragePersistence.text.includes('true'),
+  JSON.stringify(supportDiagnosticsStoragePersistence));
+const supportDiagnosticsStoragePersistenceRequest = await page.evaluate(async () => {
+  if (window.SimpleCAD.refreshSupportStoragePersistence) await window.SimpleCAD.refreshSupportStoragePersistence();
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let persistCalls = 0;
+  let persistedCalls = 0;
+  const storageMock = {
+    persisted() { persistedCalls++; return Promise.resolve(false); },
+    persist() { persistCalls++; return Promise.resolve(true); },
+  };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const requested = await window.SimpleCAD.requestSupportStoragePersistence();
+      const diagnostics = window.SimpleCAD.supportDiagnostics();
+      const text = window.SimpleCAD.supportDiagnosticsText();
+      const uiText = document.getElementById('supportDiagnosticsText')?.value || '';
+      const toastText = document.getElementById('toast')?.textContent || '';
+      const button = document.getElementById('requestPersistentStorage');
+      const buttonText = button?.textContent || '';
+      const buttonDisabled = button ? button.disabled === true : null;
+      const buttonAriaDisabled = button?.getAttribute('aria-disabled') || '';
+      const buttonTitle = button?.getAttribute('title') || '';
+      return { installed: true, requested, persistCalls, persistedCalls, diagnostics, text, uiText, toastText, buttonText, buttonDisabled, buttonAriaDisabled, buttonTitle };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は永続保存リクエスト結果を内容なしで反映する',
+  supportDiagnosticsStoragePersistenceRequest.installed === true &&
+  supportDiagnosticsStoragePersistenceRequest.requested === true &&
+  supportDiagnosticsStoragePersistenceRequest.persistCalls === 1 &&
+  supportDiagnosticsStoragePersistenceRequest.persistedCalls === 0 &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceSupported === true &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceRequestSupported === true &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceAvailable === true &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersisted === true &&
+  Number.isFinite(Date.parse(supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceUpdatedAt)) &&
+  supportDiagnosticsStoragePersistenceRequest.text.includes('Storage persistence request supported: yes') &&
+  supportDiagnosticsStoragePersistenceRequest.text.includes('Storage persistence granted: yes') &&
+    supportDiagnosticsStoragePersistenceRequest.uiText.includes('Storage persistence granted: yes') &&
+    supportDiagnosticsStoragePersistenceRequest.toastText.includes('保存領域の保持') &&
+    supportDiagnosticsStoragePersistenceRequest.buttonText === '保存領域は保持済み' &&
+    supportDiagnosticsStoragePersistenceRequest.buttonDisabled === true &&
+    supportDiagnosticsStoragePersistenceRequest.buttonAriaDisabled === 'true' &&
+    supportDiagnosticsStoragePersistenceRequest.buttonTitle.includes('有効') &&
+    !supportDiagnosticsStoragePersistenceRequest.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStoragePersistenceRequest.text.includes('true'),
+  JSON.stringify(supportDiagnosticsStoragePersistenceRequest));
+const supportDiagnosticsStoragePersistenceFailure = await page.evaluate(async () => {
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let persistCalls = 0;
+  let persistedCalls = 0;
+  const storageMock = {
+    persisted() { persistedCalls++; return Promise.resolve(false); },
+    persist() {
+      persistCalls++;
+      return Promise.reject({ name: 'NotAllowedError', message: 'persist blocked by policy' });
+    },
+  };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const requested = await window.SimpleCAD.requestSupportStoragePersistence();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    const uiText = document.getElementById('supportDiagnosticsText')?.value || '';
+    const toastText = document.getElementById('toast')?.textContent || '';
+    const button = document.getElementById('requestPersistentStorage');
+    const buttonText = button?.textContent || '';
+    const buttonDisabled = button ? button.disabled === true : null;
+    const buttonAriaDisabled = button?.getAttribute('aria-disabled') || '';
+    return { installed: true, requested, persistCalls, persistedCalls, diagnostics, text, uiText, toastText, buttonText, buttonDisabled, buttonAriaDisabled };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は永続保存リクエスト失敗を内容なしで報告する',
+  supportDiagnosticsStoragePersistenceFailure.installed === true &&
+  supportDiagnosticsStoragePersistenceFailure.requested === false &&
+  supportDiagnosticsStoragePersistenceFailure.persistCalls === 1 &&
+  supportDiagnosticsStoragePersistenceFailure.persistedCalls === 0 &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceSupported === true &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceRequestSupported === true &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceAvailable === false &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersisted === false &&
+  Number.isFinite(Date.parse(supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastAt)) &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastKind === 'request' &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastName === 'NotAllowedError' &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastMessage.includes('persist blocked') &&
+  supportDiagnosticsStoragePersistenceFailure.text.includes('Storage persistence failure last kind: request') &&
+  supportDiagnosticsStoragePersistenceFailure.uiText.includes('Storage persistence failure last name: NotAllowedError') &&
+  supportDiagnosticsStoragePersistenceFailure.toastText.includes('保持リクエストに失敗') &&
+  supportDiagnosticsStoragePersistenceFailure.buttonText === '保存領域の保持をリクエスト' &&
+  supportDiagnosticsStoragePersistenceFailure.buttonDisabled === false &&
+  supportDiagnosticsStoragePersistenceFailure.buttonAriaDisabled === 'false' &&
+  !supportDiagnosticsStoragePersistenceFailure.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsStoragePersistenceFailure));
+const supportDiagnosticsStorageFootprint = await page.evaluate(() => {
+  const simpleCadKeys = [
+    'simplecad.autosave.v1',
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+    'simplecad.autosave.corrupt.v1',
+  ];
+  const unrelatedKey = 'unrelated.analytics';
+  const keys = simpleCadKeys.concat([unrelatedKey]);
+  const previous = keys.map(key => [key, localStorage.getItem(key)]);
+  const restore = () => {
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    for (const key of simpleCadKeys) localStorage.removeItem(key);
+    localStorage.removeItem(unrelatedKey);
+    const simpleCadValues = [
+      ['simplecad.autosave.v1', 'abc'],
+      ['simplecad.autosave.meta.v1', 'defgh'],
+    ];
+    for (const [key, value] of simpleCadValues) localStorage.setItem(key, value);
+    localStorage.setItem(unrelatedKey, 'support-private-token');
+    const expectedSize = simpleCadValues.reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text, expectedSize };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報はSimpleCAD保存フットプリントを内容なしで報告する',
+  supportDiagnosticsStorageFootprint.diagnostics.simpleCadStorageKeyCount === 2 &&
+  supportDiagnosticsStorageFootprint.diagnostics.simpleCadStorageSizeChars === supportDiagnosticsStorageFootprint.expectedSize &&
+  supportDiagnosticsStorageFootprint.text.includes('SimpleCAD storage keys: 2') &&
+  supportDiagnosticsStorageFootprint.text.includes(`SimpleCAD storage size: ${supportDiagnosticsStorageFootprint.expectedSize} chars`) &&
+  supportDiagnosticsStorageFootprint.text.includes('SimpleCAD storage scan failure last at:') &&
+  !supportDiagnosticsStorageFootprint.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStorageFootprint.text.includes('simplecad.autosave.meta.v1') &&
+  !supportDiagnosticsStorageFootprint.text.includes('unrelated.analytics') &&
+  !supportDiagnosticsStorageFootprint.text.includes('support-private-token') &&
+  !supportDiagnosticsStorageFootprint.text.includes('abc') &&
+  !supportDiagnosticsStorageFootprint.text.includes('defgh'),
+  JSON.stringify(supportDiagnosticsStorageFootprint));
+const supportDiagnosticsStorageFootprintFailure = await page.evaluate(() => {
+  const failKey = 'simplecad.autosave.v1';
+  const healthyKey = 'simplecad.autosave.meta.v1';
+  const unrelatedKey = 'unrelated.analytics';
+  const keys = [failKey, healthyKey, unrelatedKey];
+  const originalGetItem = Storage.prototype.getItem;
+  const previous = keys.map(key => [key, originalGetItem.call(localStorage, key)]);
+  const restore = () => {
+    Storage.prototype.getItem = originalGetItem;
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    for (const key of keys) localStorage.removeItem(key);
+    localStorage.setItem(failKey, 'support-private-token');
+    localStorage.setItem(healthyKey, 'safe-meta');
+    localStorage.setItem(unrelatedKey, 'unrelated-private-token');
+    const expectedSize = failKey.length + healthyKey.length + 'safe-meta'.length;
+    Storage.prototype.getItem = function getItemWithFootprintFailure(key) {
+      if (key === failKey) {
+        const error = new Error('footprint read blocked');
+        error.name = 'FootprintReadBlocked';
+        throw error;
+      }
+      return originalGetItem.call(this, key);
+    };
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text, expectedSize };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報はSimpleCAD保存フットプリント計測失敗を内容なしで報告する',
+  supportDiagnosticsStorageFootprintFailure.diagnostics.simpleCadStorageKeyCount === 2 &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.simpleCadStorageSizeChars === supportDiagnosticsStorageFootprintFailure.expectedSize &&
+  Number.isFinite(Date.parse(supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastAt)) &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastKind === 'value' &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastName === 'FootprintReadBlocked' &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastMessage.includes('footprint read blocked') &&
+  supportDiagnosticsStorageFootprintFailure.text.includes('SimpleCAD storage scan failure last kind: value') &&
+  supportDiagnosticsStorageFootprintFailure.text.includes('SimpleCAD storage scan failure last name: FootprintReadBlocked') &&
+  supportDiagnosticsStorageFootprintFailure.text.includes('SimpleCAD storage scan failure last message: footprint read blocked') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('simplecad.autosave.meta.v1') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('unrelated.analytics') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('support-private-token') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('unrelated-private-token') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('safe-meta'),
+  JSON.stringify(supportDiagnosticsStorageFootprintFailure));
+const supportDiagnosticsAutosaveTimestamps = await page.evaluate(() => {
+  const keys = [
+    'simplecad.autosave.v1',
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+  ];
+  const previous = keys.map(key => [key, localStorage.getItem(key)]);
+  const restore = () => {
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    const raw = JSON.stringify({
+      format: 'simplecad.project',
+      version: 1,
+      units: 'mm',
+      shapes: [{ id: 'supportPrimary', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+      layers: [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false }],
+      activeLayer: 'L1',
+    });
+    const backupRaw = JSON.stringify({
+      format: 'simplecad.project',
+      version: 1,
+      units: 'mm',
+      shapes: [{ id: 'supportBackup', type: 'circle', x: 5, y: 6, r: 7, stroke: '#000000', strokeWidth: 1, fill: null }],
+      layers: [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false }],
+      activeLayer: 'L1',
+    });
+    localStorage.setItem('simplecad.autosave.v1', raw);
+    localStorage.setItem('simplecad.autosave.meta.v1', JSON.stringify({ savedAt: '2026-01-02T03:04:05.000Z', bytes: raw.length }));
+    localStorage.setItem('simplecad.autosave.backup.v1', backupRaw);
+    localStorage.setItem('simplecad.autosave.backup.meta.v1', JSON.stringify({ savedAt: '2026-01-01T01:02:03.000Z', bytes: backupRaw.length }));
+    localStorage.removeItem('simplecad.autosave.backup.2.v1');
+    localStorage.removeItem('simplecad.autosave.backup.2.meta.v1');
+    localStorage.removeItem('simplecad.autosave.backup.3.v1');
+    localStorage.removeItem('simplecad.autosave.backup.3.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報は自動保存時刻を内容なしで報告する',
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosavePresent === true &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveSizeChars > 0 &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveSavedAt === '2026-01-02T03:04:05.000Z' &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveMetadataValid === true &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveBackupCount === 1 &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveLatestBackupSavedAt === '2026-01-01T01:02:03.000Z' &&
+  supportDiagnosticsAutosaveTimestamps.text.includes('Autosave saved at: 2026-01-02T03:04:05.000Z') &&
+  supportDiagnosticsAutosaveTimestamps.text.includes('Autosave latest backup saved at: 2026-01-01T01:02:03.000Z') &&
+  !supportDiagnosticsAutosaveTimestamps.text.includes('supportPrimary') &&
+  !supportDiagnosticsAutosaveTimestamps.text.includes('supportBackup'),
+  JSON.stringify(supportDiagnosticsAutosaveTimestamps));
+const supportDiagnosticsCorruptAutosave = await page.evaluate(() => {
+  const keys = [
+    'simplecad.autosave.v1',
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+    'simplecad.autosave.corrupt.v1',
+  ];
+  const previous = keys.map(key => [key, localStorage.getItem(key)]);
+  const restore = () => {
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    const raw = '{"secretShapeId":"supportCorruptPrimary","shapes":';
+    const backupRaw = '{"secretShapeId":"supportCorruptBackup","shapes":';
+    localStorage.setItem('simplecad.autosave.corrupt.v1', JSON.stringify({
+      at: '2026-01-03T04:05:06.000Z',
+      reason: 'SyntaxError: test corrupt primary',
+      raw,
+      rawLength: raw.length,
+      truncated: true,
+      backupAt: '2026-01-03T04:06:07.000Z',
+      backupReason: 'SyntaxError: test corrupt backup',
+      backupRaw,
+      backupRawLength: backupRaw.length,
+      backupTruncated: false,
+    }));
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報は隔離された自動保存を内容なしで報告する',
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptPresent === true &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptAt === '2026-01-03T04:05:06.000Z' &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptReason === 'SyntaxError: test corrupt primary' &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptRawLength > 0 &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptTruncated === true &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptBackupCount === 1 &&
+  supportDiagnosticsCorruptAutosave.text.includes('Autosave corrupt snapshot: yes') &&
+  supportDiagnosticsCorruptAutosave.text.includes('Autosave corrupt captured at: 2026-01-03T04:05:06.000Z') &&
+  supportDiagnosticsCorruptAutosave.text.includes('Autosave corrupt backup entries: 1') &&
+  !supportDiagnosticsCorruptAutosave.text.includes('supportCorruptPrimary') &&
+  !supportDiagnosticsCorruptAutosave.text.includes('supportCorruptBackup') &&
+  !supportDiagnosticsCorruptAutosave.text.includes('secretShapeId'),
+  JSON.stringify(supportDiagnosticsCorruptAutosave));
 const startupSchemaArrayIteratorPage = await browser.newPage({ viewport: { width: 600, height: 420 } });
 const startupSchemaArrayIteratorErrors = [];
 startupSchemaArrayIteratorPage.on('console', m => { if (m.type() === 'error') startupSchemaArrayIteratorErrors.push(m.text()); });
@@ -1235,6 +2394,10 @@ const projectVersionGuard = await page.evaluate(() => {
     format: before.format,
     units: before.units,
     version: before.version,
+    appName: before.appName,
+    appVersion: before.appVersion,
+    appUrl: before.appUrl,
+    savedAt: before.savedAt,
     futureRejected,
     futureMessage,
     preservedIds: afterFuture.shapes.map(s => s.id),
@@ -1259,10 +2422,15 @@ const projectVersionGuard = await page.evaluate(() => {
     emptyVersion,
   };
 });
-check('保存JSONは形式識別子・単位・バージョンを持ち、識別子/単位なし旧データも読める',
+check('保存JSONは形式識別子・単位・バージョン・出所・保存時刻を持ち、識別子/単位なし旧データも読める',
   projectVersionGuard.format === 'simplecad.project' &&
   projectVersionGuard.units === 'mm' &&
   projectVersionGuard.version === 1 &&
+  projectVersionGuard.appName === 'SimpleCAD' &&
+  projectVersionGuard.appVersion === '1.0.0' &&
+  projectVersionGuard.appUrl === 'https://machaniconico.github.io/simple-cad/' &&
+  typeof projectVersionGuard.savedAt === 'string' &&
+  Number.isFinite(Date.parse(projectVersionGuard.savedAt)) &&
   projectVersionGuard.legacyOk === true &&
   projectVersionGuard.legacyFormat === 'simplecad.project' &&
   projectVersionGuard.legacyUnits === 'mm' &&
@@ -1308,6 +2476,14 @@ check('SVGに<line要素', svg.includes('<line'));
 check('SVGに<rect図形要素', (svg.match(/<rect/g) || []).length >= 2); // 背景+図形
 check('SVGに<circle要素', svg.includes('<circle'));
 check('SVG寸法がNaNでない', !svg.includes('NaN'), svg.slice(0, 120));
+check('SVG書き出しは出所メタデータを含む',
+  svg.includes('<metadata>') &&
+  svg.includes('simplecad:provenance') &&
+  svg.includes('appName="SimpleCAD"') &&
+  svg.includes('appVersion="1.0.0"') &&
+  svg.includes('appUrl="https://machaniconico.github.io/simple-cad/"') &&
+  /savedAt="[^"]+"/.test(svg),
+  svg.slice(0, 260));
 const svgBuildOptions = await page.evaluate(() => {
   const sized = window.SimpleCAD.buildSVGString({ pixelWidth: 320.4, pixelHeight: 180.2 });
   const brokenOptions = {};
@@ -1388,6 +2564,9 @@ const exportShapeIteratorRecovery = await page.evaluate(() => {
       dxfHasLine: dxf.includes('LINE'),
       dxfHasPolyline: dxf.includes('LWPOLYLINE'),
       dxfHasLayer: dxf.includes('ITER_EXPORT_LAYER'),
+      dxfHasProvenance: dxf.includes('999\r\nGenerated by SimpleCAD 1.0.0') &&
+        dxf.includes('999\r\nPublic URL: https://machaniconico.github.io/simple-cad/') &&
+        /999\r\nSaved at: \d{4}-\d{2}-\d{2}T/.test(dxf),
       drawRendered,
       viewChanged: afterView.scale !== beforeView.scale || afterView.offsetX !== beforeView.offsetX || afterView.offsetY !== beforeView.offsetY,
     };
@@ -1408,6 +2587,7 @@ check('SVG/DXF書き出しとfitViewは図形/レイヤー配列iterator破損�
   exportShapeIteratorRecovery.dxfHasLine === true &&
   exportShapeIteratorRecovery.dxfHasPolyline === true &&
   exportShapeIteratorRecovery.dxfHasLayer === true &&
+  exportShapeIteratorRecovery.dxfHasProvenance === true &&
   exportShapeIteratorRecovery.drawRendered === true &&
   exportShapeIteratorRecovery.viewChanged === true &&
   exportShapeIteratorRecoveryErrors.length === 0,
@@ -3529,13 +4709,31 @@ const pdfInfo = await page.evaluate(async () => {
   const head = new TextDecoder('latin1').decode(buf.slice(0, 8));
   const tail = new TextDecoder('latin1').decode(buf.slice(-8));
   const full = new TextDecoder('latin1').decode(buf);
-  return { size: buf.length, head, tail, hasEOF: full.includes('%%EOF'), hasXref: full.includes('xref'), hasImage: full.includes('/Image'), hasFlate: full.includes('/FlateDecode'), type: blob.type };
+  return {
+    size: buf.length,
+    head,
+    tail,
+    hasEOF: full.includes('%%EOF'),
+    hasXref: full.includes('xref'),
+    hasImage: full.includes('/Image'),
+    hasFlate: full.includes('/FlateDecode'),
+    hasInfo: full.includes('/Info 6 0 R'),
+    hasProducer: full.includes('/Producer (SimpleCAD 1.0.0)'),
+    hasCreator: full.includes('/Creator (SimpleCAD)'),
+    hasPublicUrl: full.includes('https://machaniconico.github.io/simple-cad/'),
+    hasCreationDate: /\/CreationDate \(D:\d{14}Z\)/.test(full),
+    type: blob.type,
+  };
 });
 check('PDF Blobが生成される', pdfInfo && pdfInfo.size > 1000, 'size=' + (pdfInfo && pdfInfo.size));
 check('PDFヘッダが%PDF', pdfInfo && pdfInfo.head.startsWith('%PDF-'), 'head=' + (pdfInfo && pdfInfo.head));
 check('PDFに%%EOFがある', pdfInfo && pdfInfo.hasEOF);
 check('PDFにxrefがある', pdfInfo && pdfInfo.hasXref);
 check('PDFに画像XObjectが埋め込まれる', pdfInfo && pdfInfo.hasImage);
+check('PDF書き出しはInfo辞書に出所メタデータを含む',
+  pdfInfo && pdfInfo.hasInfo && pdfInfo.hasProducer && pdfInfo.hasCreator &&
+  pdfInfo.hasPublicUrl && pdfInfo.hasCreationDate,
+  JSON.stringify(pdfInfo));
 check('PDF MIMEがapplication/pdf', pdfInfo && pdfInfo.type === 'application/pdf');
 const pdfChunkIteratorRecoveryErrorsBefore = consoleErrors.length;
 const pdfChunkIteratorRecovery = await page.evaluate(async () => {
@@ -7946,6 +9144,11 @@ const jsonLoadAtomicSafety = await page.evaluate(() => {
   const afterInvalid = window.SimpleCAD.dumpJSON();
   return { before, afterOptional, afterInvalid, optionalOk, optionalError, invalidThrew, invalidError };
 });
+const projectWithoutDynamicMeta = value => {
+  const copy = { ...(value || {}) };
+  delete copy.savedAt;
+  return copy;
+};
 check('JSON読込は壊れた任意プロパティを無視し必須不正時は既存プロジェクトを保つ',
   jsonLoadAtomicSafety.optionalOk === true &&
   jsonLoadAtomicSafety.afterOptional.shapes.length === 1 &&
@@ -7957,7 +9160,7 @@ check('JSON読込は壊れた任意プロパティを無視し必須不正時は
   JSON.stringify(jsonLoadAtomicSafety.afterOptional.style) === JSON.stringify(jsonLoadAtomicSafety.before.style) &&
   JSON.stringify(jsonLoadAtomicSafety.afterOptional.ui) === JSON.stringify(jsonLoadAtomicSafety.before.ui) &&
   jsonLoadAtomicSafety.invalidThrew === true &&
-  JSON.stringify(jsonLoadAtomicSafety.afterInvalid) === JSON.stringify(jsonLoadAtomicSafety.afterOptional),
+  JSON.stringify(projectWithoutDynamicMeta(jsonLoadAtomicSafety.afterInvalid)) === JSON.stringify(projectWithoutDynamicMeta(jsonLoadAtomicSafety.afterOptional)),
   JSON.stringify(jsonLoadAtomicSafety));
 
 // --- X: 設定(グリッド/スタイル)の永続化 ---
@@ -8315,10 +9518,13 @@ const autosaveFailure = await page.evaluate(() => {
     HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download, href: this.href }); };
     document.getElementById('autosaveDownload').click();
     const second = window.SimpleCAD.saveNow();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
     Storage.prototype.setItem = original;
     document.getElementById('autosaveRetry').click();
     const recoveredHidden = notice.hidden === true && notice.getAttribute('aria-hidden') === 'true';
-    return { first, second, recoveredHidden, failMsg, recoverMsg: toastEl.textContent, attempts, noticeState, downloads, revoked };
+    const recoveredDiagnostics = window.SimpleCAD.supportDiagnostics();
+    return { first, second, recoveredHidden, failMsg, recoverMsg: toastEl.textContent, attempts, noticeState, downloads, revoked, diagnostics, diagnosticsText, recoveredDiagnostics };
   } finally {
     Storage.prototype.setItem = original;
     HTMLAnchorElement.prototype.click = originalClick;
@@ -8335,16 +9541,33 @@ check('自動保存失敗時はfalseを返して退避通知を常駐表示す�
   autosaveFailure.noticeState.live === 'assertive' &&
   autosaveFailure.noticeState.text.includes('JSON保存') &&
   autosaveFailure.noticeState.downloadText === 'JSON保存' &&
-  autosaveFailure.noticeState.retryText === '再試行',
+  autosaveFailure.noticeState.retryText === '再試行' &&
+  autosaveFailure.diagnostics.localStorageWritable === false &&
+  autosaveFailure.diagnostics.localStorageProbeStatus === 'write_failed' &&
+  autosaveFailure.diagnostics.localStorageProbeName === 'QuotaExceededError' &&
+  autosaveFailure.diagnostics.localStorageProbeMessage.includes('quota exceeded') &&
+  autosaveFailure.diagnostics.autosaveFailurePending === true &&
+  Number.isFinite(Date.parse(autosaveFailure.diagnostics.autosaveFailureLastAt)) &&
+  autosaveFailure.diagnostics.autosaveFailureLastName === 'QuotaExceededError' &&
+  autosaveFailure.diagnostics.autosaveFailureLastMessage.includes('quota exceeded') &&
+  autosaveFailure.diagnosticsText.includes('Local storage probe status: write_failed') &&
+  autosaveFailure.diagnosticsText.includes('Local storage probe name: QuotaExceededError') &&
+  autosaveFailure.diagnosticsText.includes('Autosave failure last name: QuotaExceededError') &&
+  autosaveFailure.diagnosticsText.includes('Autosave failure last message: quota exceeded'),
   JSON.stringify(autosaveFailure));
 check('自動保存失敗通知からJSON退避を開始できる',
   autosaveFailure.downloads.length === 1 &&
-  autosaveFailure.downloads[0].name === 'drawing.json' &&
+  PROJECT_JSON_FILENAME_RE.test(autosaveFailure.downloads[0].name) &&
   autosaveFailure.downloads[0].href === 'blob:autosave-json' &&
   autosaveFailure.revoked.length === 0,
   JSON.stringify(autosaveFailure));
 check('自動保存が復旧すると再開を通知して退避通知を閉じる',
-  autosaveFailure.recoveredHidden === true && autosaveFailure.recoverMsg.includes('自動保存を再開'),
+  autosaveFailure.recoveredHidden === true &&
+  autosaveFailure.recoverMsg.includes('自動保存を再開') &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailurePending === false &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailureLastAt === '' &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailureLastName === '' &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailureLastMessage === '',
   JSON.stringify(autosaveFailure));
 const saveNowCommitsOpenText = await page.evaluate(() => {
   const key = 'simplecad.autosave.v1';
@@ -8551,16 +9774,36 @@ const fileReadFailures = await page.evaluate(() => {
     const importMsg = toastEl.textContent;
     document.getElementById('imgInput').onchange({ target: fakeTarget(new File(['x'], 'bad.png', { type: 'image/png' })) });
     const imageMsg = toastEl.textContent;
+    const imageDiagnostics = window.SimpleCAD.supportDiagnostics();
+    const imageDiagnosticsText = window.SimpleCAD.supportDiagnosticsText(imageDiagnostics);
     window.FileReader = makeReader('abort');
     document.getElementById('fileInput').onchange({ target: fakeTarget(new File(['x'], 'abort.json', { type: 'application/json' })) });
     const abortMsg = toastEl.textContent;
-    return { jsonMsg, importMsg, imageMsg, abortMsg };
+    const abortDiagnostics = window.SimpleCAD.supportDiagnostics();
+    const abortDiagnosticsText = window.SimpleCAD.supportDiagnosticsText(abortDiagnostics);
+    return { jsonMsg, importMsg, imageMsg, abortMsg, imageDiagnostics, imageDiagnosticsText, abortDiagnostics, abortDiagnosticsText };
   } finally {
     window.FileReader = RealFileReader;
   }
 });
-check('ファイル読込失敗は用途別に通知される', fileReadFailures.jsonMsg.includes('読み込み失敗') && fileReadFailures.importMsg.includes('取り込み失敗') && fileReadFailures.imageMsg.includes('画像ファイルの読み取りに失敗'), JSON.stringify(fileReadFailures));
-check('ファイル読込中止も通知される', fileReadFailures.abortMsg.includes('読み込みを中止'), JSON.stringify(fileReadFailures));
+check('ファイル読込失敗は用途別に通知され診断へ直近失敗を残す',
+  fileReadFailures.jsonMsg.includes('読み込み失敗') &&
+  fileReadFailures.importMsg.includes('取り込み失敗') &&
+  fileReadFailures.imageMsg.includes('画像ファイルの読み取りに失敗') &&
+  Number.isFinite(Date.parse(fileReadFailures.imageDiagnostics.fileOperationFailureLastAt)) &&
+  fileReadFailures.imageDiagnostics.fileOperationFailureLastKind === 'image-import' &&
+  fileReadFailures.imageDiagnostics.fileOperationFailureLastName === 'FileReadError' &&
+  fileReadFailures.imageDiagnostics.fileOperationFailureLastMessage.includes('画像ファイルの読み取りに失敗') &&
+  fileReadFailures.imageDiagnosticsText.includes('File operation failure last kind: image-import'),
+  JSON.stringify(fileReadFailures));
+check('ファイル読込中止も通知され診断へ直近中止を残す',
+  fileReadFailures.abortMsg.includes('読み込みを中止') &&
+  Number.isFinite(Date.parse(fileReadFailures.abortDiagnostics.fileOperationFailureLastAt)) &&
+  fileReadFailures.abortDiagnostics.fileOperationFailureLastKind === 'json-load' &&
+  fileReadFailures.abortDiagnostics.fileOperationFailureLastName === 'FileReadAborted' &&
+  fileReadFailures.abortDiagnostics.fileOperationFailureLastMessage.includes('読み込みを中止') &&
+  fileReadFailures.abortDiagnosticsText.includes('File operation failure last kind: json-load'),
+  JSON.stringify(fileReadFailures));
 const fileReadBrokenErrorMessage = await page.evaluate(() => {
   const RealFileReader = window.FileReader;
   const toastEl = document.getElementById('toast');
@@ -9128,11 +10371,159 @@ check('JSON保存ボタンは未確定テキストを確定して保存内容へ
   jsonSaveButtonDataCapture.displayAfter === 'none' &&
   jsonSaveButtonDataCapture.text === 'JSON保存ボタン直前の未確定テキスト' &&
   jsonSaveButtonDataCapture.downloads.length === 1 &&
-  jsonSaveButtonDataCapture.downloads[0].name === 'drawing.json' &&
+  PROJECT_JSON_FILENAME_RE.test(jsonSaveButtonDataCapture.downloads[0].name) &&
   jsonSaveButtonDataCapture.downloads[0].href === 'blob:json-save-button-data-capture' &&
   jsonSaveButtonDataCapture.blobType === 'application/json' &&
   JSON.stringify(jsonSaveButtonDataCapture.revoked) === '["blob:json-save-button-data-capture"]',
   JSON.stringify(jsonSaveButtonDataCapture));
+const exportDownloadFilenames = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  window.SimpleCAD.addShape({ id: 'exportNameRect', type: 'rect', x: 0, y: 0, w: 32, h: 18, stroke: '#000', strokeWidth: 1, fill: null });
+  window.SimpleCAD.draw();
+  const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  let counter = 0;
+  try {
+    URL.createObjectURL = blob => {
+      counter++;
+      return `blob:export-download-name-${counter}-${blob && blob.type || 'unknown'}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    };
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    window.SimpleCAD.exportPNG();
+    document.querySelector('#exportMenu button[data-exp=dxf]').click();
+    document.querySelector('#exportMenu button[data-exp=pdf]').click();
+    for (let i = 0; i < 80 && (downloads.length < 4 || revoked.length < 4); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return { downloads, revoked };
+  } finally {
+    HTMLCanvasElement.prototype.toBlob = originalToBlob;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+const exportDownloadNames = exportDownloadFilenames.downloads.map(item => item.name);
+check('SVG/PNG/DXF/PDF書き出しは日時付きファイル名で保存する',
+  exportDownloadFilenames.downloads.length === 4 &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('svg').test(name)) &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('png').test(name)) &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('dxf').test(name)) &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('pdf').test(name)) &&
+  exportDownloadFilenames.revoked.length === 4,
+  JSON.stringify(exportDownloadFilenames));
+const sameSecondExportFilenames = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  window.SimpleCAD.addShape({ id: 'sameSecondRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+  const RealDate = window.Date;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  let tick = 0;
+  function FakeDate(...args) {
+    if (new.target) {
+      if (args.length) return new RealDate(...args);
+      return new RealDate(2026, 0, 2, 3, 4, 5, tick++);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(FakeDate, RealDate);
+  FakeDate.prototype = RealDate.prototype;
+  FakeDate.now = () => new RealDate(2026, 0, 2, 3, 4, 5, tick++).getTime();
+  FakeDate.parse = RealDate.parse;
+  FakeDate.UTC = RealDate.UTC;
+  try {
+    window.Date = FakeDate;
+    URL.createObjectURL = () => `blob:same-second-export-${downloads.length + 1}`;
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 2 || revoked.length < 2); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return { downloads, revoked };
+  } finally {
+    window.Date = RealDate;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('同じ秒内の連続書き出しでもミリ秒付きファイル名で衝突しない',
+  sameSecondExportFilenames.downloads.length === 2 &&
+  sameSecondExportFilenames.downloads.every(item => /^simplecad-20260102-030405-\d{3}\.svg$/.test(item.name)) &&
+  sameSecondExportFilenames.downloads[0].name !== sameSecondExportFilenames.downloads[1].name &&
+  sameSecondExportFilenames.revoked.length === 2,
+  JSON.stringify(sameSecondExportFilenames));
+const pngExportProvenance = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  window.SimpleCAD.addShape({ id: 'pngProvenanceRect', type: 'rect', x: 0, y: 0, w: 28, h: 18, stroke: '#000', strokeWidth: 1, fill: null });
+  window.SimpleCAD.draw();
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const blobs = [];
+  const revoked = [];
+  try {
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return 'blob:png-export-provenance';
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.exportPNG();
+    for (let i = 0; i < 80 && (downloads.length < 1 || revoked.length < 1); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const blob = blobs[0];
+    const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
+    const text = new TextDecoder('latin1').decode(bytes);
+    return {
+      downloads,
+      revoked,
+      type: blob && blob.type,
+      size: blob && blob.size,
+      hasPngSignature: bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71,
+      hasSoftware: text.includes('Software\0SimpleCAD 1.0.0'),
+      hasSource: text.includes('Source\0https://machaniconico.github.io/simple-cad/'),
+      hasCreationTime: /Creation Time\0\d{4}-\d{2}-\d{2}T/.test(text),
+    };
+  } finally {
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('PNG書き出しはtEXtチャンクに出所メタデータを含む',
+  pngExportProvenance.downloads.length === 1 &&
+  EXPORT_FILENAME_RE('png').test(pngExportProvenance.downloads[0].name) &&
+  pngExportProvenance.revoked.length === 1 &&
+  pngExportProvenance.type === 'image/png' &&
+  pngExportProvenance.size > 100 &&
+  pngExportProvenance.hasPngSignature === true &&
+  pngExportProvenance.hasSoftware === true &&
+  pngExportProvenance.hasSource === true &&
+  pngExportProvenance.hasCreationTime === true,
+  JSON.stringify(pngExportProvenance));
 const typedTextExportDataCapture = await page.evaluate(async () => {
   const cv = document.getElementById('cv');
   const r = cv.getBoundingClientRect();
@@ -10321,6 +11712,76 @@ check('本文長が一致しないバックアップメタデータは復旧時�
   autosaveBackupRejectsStaleMetaBytes.msg.includes('直前の自動保存バックアップ') &&
   !autosaveBackupRejectsStaleMetaBytes.msg.includes('1999'),
   JSON.stringify(autosaveBackupRejectsStaleMetaBytes));
+
+const autosaveBackupGenerationRecovery = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKeys = [
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.3.v1',
+  ];
+  const backupMetaKeys = [
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+  ];
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const clean = () => {
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    backupKeys.forEach(k => localStorage.removeItem(k));
+    backupMetaKeys.forEach(k => localStorage.removeItem(k));
+    localStorage.removeItem(corruptKey);
+  };
+  const loadOne = id => {
+    window.SimpleCAD.loadJSON({
+      shapes: [{ id, type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+      layers: [{ id: 'L1', name: 'レイヤー1' }],
+      activeLayer: 'L1',
+    });
+    return window.SimpleCAD.saveNow();
+  };
+  clean();
+  const saves = [loadOne('gen1'), loadOne('gen2'), loadOne('gen3'), loadOne('gen4')];
+  const before = backupKeys.map(k => {
+    const raw = localStorage.getItem(k);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed.shapes && parsed.shapes[0] && parsed.shapes[0].id;
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.setItem(backupKeys[0], '{"shapes":');
+  localStorage.removeItem(backupMetaKeys[1]);
+  const restored = window.SimpleCAD.reloadFromStore();
+  const active = JSON.parse(localStorage.getItem(key) || '{}');
+  const corrupt = JSON.parse(localStorage.getItem(corruptKey) || '{}');
+  const result = {
+    saves,
+    before,
+    restored,
+    activeId: active.shapes && active.shapes[0] && active.shapes[0].id,
+    count: window.SimpleCAD.shapeCount(),
+    backup1Active: localStorage.getItem(backupKeys[0]),
+    backup2StillStored: !!localStorage.getItem(backupKeys[1]),
+    corruptPrimaryRaw: corrupt.raw,
+    corruptBackupRaw: corrupt.backupRaw,
+    msg: document.getElementById('toast').textContent,
+  };
+  clean();
+  return result;
+});
+check('自動保存バックアップは最大3世代を保持し直前世代が壊れても古い正常世代から復旧する',
+  autosaveBackupGenerationRecovery.saves.every(Boolean) &&
+  JSON.stringify(autosaveBackupGenerationRecovery.before) === JSON.stringify(['gen3', 'gen2', 'gen1']) &&
+  autosaveBackupGenerationRecovery.restored === true &&
+  autosaveBackupGenerationRecovery.activeId === 'gen2' &&
+  autosaveBackupGenerationRecovery.count === 1 &&
+  autosaveBackupGenerationRecovery.backup1Active === null &&
+  autosaveBackupGenerationRecovery.backup2StillStored === true &&
+  autosaveBackupGenerationRecovery.corruptPrimaryRaw === '{"shapes":' &&
+  autosaveBackupGenerationRecovery.corruptBackupRaw === '{"shapes":' &&
+  autosaveBackupGenerationRecovery.msg.includes('2世代前の自動保存バックアップ'),
+  JSON.stringify(autosaveBackupGenerationRecovery));
 
 const autosaveBackupPromotionFailure = await page.evaluate(() => {
   const key = 'simplecad.autosave.v1';
@@ -16125,10 +17586,14 @@ const pngTimeoutFailureMsg = await page.evaluate(() => new Promise(resolve => {
     URL.revokeObjectURL = url => { revoked.push(url); };
     HTMLAnchorElement.prototype.click = function () { throw new Error('click failed'); };
     document.querySelector('#exportMenu button[data-exp=svg]').click();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
     return {
       msg: document.getElementById('toast').textContent,
       revoked,
       anchors: document.querySelectorAll('a[download]').length,
+      diagnostics,
+      diagnosticsText,
     };
   } finally {
     HTMLAnchorElement.prototype.click = originalClick;
@@ -16139,7 +17604,13 @@ const pngTimeoutFailureMsg = await page.evaluate(() => new Promise(resolve => {
 check('ダウンロード開始失敗時は通知し生成済みURLとアンカーを後始末する',
   downloadClickFailure.msg.includes('書き出しに失敗') &&
   JSON.stringify(downloadClickFailure.revoked) === '["blob:test-download-failure"]' &&
-  downloadClickFailure.anchors === 0,
+  downloadClickFailure.anchors === 0 &&
+  Number.isFinite(Date.parse(downloadClickFailure.diagnostics.downloadFailureLastAt)) &&
+  downloadClickFailure.diagnostics.downloadFailureLastKind === 'svg' &&
+  downloadClickFailure.diagnostics.downloadFailureLastName === 'Error' &&
+  downloadClickFailure.diagnostics.downloadFailureLastMessage.includes('click failed') &&
+  downloadClickFailure.diagnosticsText.includes('Download failure last kind: svg') &&
+  downloadClickFailure.diagnosticsText.includes('Download failure last message: click failed'),
   JSON.stringify(downloadClickFailure));
 const saveDownloadClickFailure = await page.evaluate(() => {
   window.SimpleCAD.clearAll();
@@ -16153,10 +17624,14 @@ const saveDownloadClickFailure = await page.evaluate(() => {
     URL.revokeObjectURL = url => { revoked.push(url); };
     HTMLAnchorElement.prototype.click = function () { throw new Error('click failed'); };
     document.getElementById('btnSave').click();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
     return {
       msg: document.getElementById('toast').textContent,
       revoked,
       anchors: document.querySelectorAll('a[download]').length,
+      diagnostics,
+      diagnosticsText,
     };
   } finally {
     HTMLAnchorElement.prototype.click = originalClick;
@@ -16167,7 +17642,13 @@ const saveDownloadClickFailure = await page.evaluate(() => {
 check('JSON保存のダウンロード開始失敗は保存用メッセージで通知する',
   saveDownloadClickFailure.msg.includes('保存に失敗') &&
   JSON.stringify(saveDownloadClickFailure.revoked) === '["blob:test-save-download-failure"]' &&
-  saveDownloadClickFailure.anchors === 0,
+  saveDownloadClickFailure.anchors === 0 &&
+  Number.isFinite(Date.parse(saveDownloadClickFailure.diagnostics.downloadFailureLastAt)) &&
+  saveDownloadClickFailure.diagnostics.downloadFailureLastKind === 'project-json' &&
+  saveDownloadClickFailure.diagnostics.downloadFailureLastName === 'Error' &&
+  saveDownloadClickFailure.diagnostics.downloadFailureLastMessage.includes('click failed') &&
+  saveDownloadClickFailure.diagnosticsText.includes('Download failure last kind: project-json') &&
+  saveDownloadClickFailure.diagnosticsText.includes('Download failure last message: click failed'),
   JSON.stringify(saveDownloadClickFailure));
 const downloadUrlCreationFailure = await page.evaluate(() => {
   const originalClick = HTMLAnchorElement.prototype.click;
@@ -17172,8 +18653,10 @@ const fullscreenFailureNotifications = await page.evaluate(async () => {
     btn.click();
     await new Promise(resolve => setTimeout(resolve, 20));
     const rejectedExit = toastEl.textContent;
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
 
-    return { syncRequest, unsupportedRequest, rejectedExit };
+    return { syncRequest, unsupportedRequest, rejectedExit, diagnostics, diagnosticsText };
   } finally {
     while (restore.length) restore.pop()();
   }
@@ -17184,6 +18667,11 @@ check('全画面API失敗/非対応時は落とさず用途別に通知する',
   fullscreenFailureNotifications.syncRequest.includes('全画面表示に失敗') &&
   fullscreenFailureNotifications.unsupportedRequest.includes('全画面表示に対応') &&
   fullscreenFailureNotifications.rejectedExit.includes('全画面解除に失敗') &&
+  Number.isFinite(Date.parse(fullscreenFailureNotifications.diagnostics.fullscreenFailureLastAt)) &&
+  fullscreenFailureNotifications.diagnostics.fullscreenFailureLastKind === 'exit' &&
+  fullscreenFailureNotifications.diagnostics.fullscreenFailureLastName === 'Error' &&
+  fullscreenFailureNotifications.diagnostics.fullscreenFailureLastMessage.includes('exit failed') &&
+  fullscreenFailureNotifications.diagnosticsText.includes('Fullscreen failure last kind: exit') &&
   fullscreenFailureErrors.length === 0,
   JSON.stringify({ fullscreenFailureNotifications, fullscreenFailureErrors }));
 const asyncSchedulerCallbackFailureErrorsBefore = consoleErrors.length;
@@ -22814,6 +24302,43 @@ check('印刷: printDrawingはiframeを生成し印刷後に後始末する(図�
   printResult.emptyRet === false &&
   printErrors.length === 0,
   JSON.stringify({ printResult, printErrors }));
+const printPreparationFailure = await page.evaluate(() => {
+  const originalCreateElement = document.createElement;
+  const toastEl = document.getElementById('toast');
+  try {
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'printFailRect', type: 'rect', x: 0, y: 0, w: 20, h: 10, stroke: '#000', strokeWidth: 1, fill: null });
+    toastEl.textContent = '';
+    document.createElement = function (tagName, options) {
+      if (String(tagName).toLowerCase() === 'iframe') throw new Error('iframe creation blocked');
+      return originalCreateElement.call(this, tagName, options);
+    };
+    const ret = window.SimpleCAD.printDrawing();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    return {
+      ret,
+      msg: toastEl.textContent,
+      printFailureLastAt: diagnostics.printFailureLastAt,
+      printFailureLastName: diagnostics.printFailureLastName,
+      printFailureLastMessage: diagnostics.printFailureLastMessage,
+      diagnosticsText,
+      frameCount: document.querySelectorAll('iframe').length,
+    };
+  } finally {
+    document.createElement = originalCreateElement;
+    document.querySelectorAll('iframe').forEach(frame => frame.remove());
+  }
+});
+check('印刷準備失敗は通知され診断へ直近失敗を残す',
+  printPreparationFailure.ret === false &&
+  printPreparationFailure.msg.includes('印刷の準備に失敗') &&
+  Number.isFinite(Date.parse(printPreparationFailure.printFailureLastAt)) &&
+  printPreparationFailure.printFailureLastName === 'Error' &&
+  printPreparationFailure.printFailureLastMessage.includes('PRINT_FRAME_CREATE_FAILED') &&
+  printPreparationFailure.diagnosticsText.includes('Print failure last name: Error') &&
+  printPreparationFailure.frameCount === 0,
+  JSON.stringify(printPreparationFailure));
 
 // --- 等角(アイソメ)スナップ: resolvePointが等角格子点を返す ---
 const isoSnap = await page.evaluate(() => {
