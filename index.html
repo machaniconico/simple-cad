@@ -533,6 +533,8 @@ const APP_SUPPORT_URL = 'https://github.com/machaniconico/simple-cad/blob/main/S
 const APP_SECURITY_URL = 'https://github.com/machaniconico/simple-cad/security/advisories/new';
 const SUPPORT_DIAGNOSTICS_FORMAT = 'simplecad.support-diagnostics';
 const SUPPORT_DIAGNOSTICS_SCHEMA_VERSION = 1;
+const SUPPORT_DIAGNOSTICS_FALLBACK_ISO = '1970-01-01T00:00:00.000Z';
+const SUPPORT_DIAGNOSTICS_HAS_OWN = Object.prototype.hasOwnProperty;
 let downloadFailureLastAt = '';
 let downloadFailureLastKind = '';
 let downloadFailureLastName = '';
@@ -604,15 +606,242 @@ function runtimeIntegerValue(getter, fallback = 0) {
   const value = runtimeNumberValue(getter, fallback);
   return Number.isFinite(value) ? Math.max(0, Math.round(value)) : fallback;
 }
+function safeHasOwn(obj, key) {
+  try {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return false;
+    if (SUPPORT_DIAGNOSTICS_HAS_OWN && typeof SUPPORT_DIAGNOSTICS_HAS_OWN.call === 'function') {
+      return SUPPORT_DIAGNOSTICS_HAS_OWN.call(obj, key) === true;
+    }
+  } catch (e) {}
+  try {
+    return !!Object.getOwnPropertyDescriptor(obj, key);
+  } catch (e) {
+    return false;
+  }
+}
+function supportDiagnosticsIsoParts(value) {
+  try {
+    const text = safeString(value, '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3})\d*)?Z$/i.exec(text);
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    const hour = Number(m[4]);
+    const minute = Number(m[5]);
+    const second = Number(m[6]);
+    const ms = Number((m[7] || '0').padEnd(3, '0'));
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (
+      !Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day) ||
+      !Number.isFinite(hour) || !Number.isFinite(minute) || !Number.isFinite(second) ||
+      !Number.isFinite(ms) ||
+      month < 1 || month > 12 || day < 1 || day > days[month - 1] ||
+      hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 ||
+      ms < 0 || ms > 999
+    ) {
+      return null;
+    }
+    return { year, month, day, hour, minute, second, ms };
+  } catch (e) {
+    return null;
+  }
+}
+function supportDiagnosticsIsoPartsToTimestamp(parts) {
+  try {
+    if (!parts) return '';
+    const pad = (n, width = 2) => String(n).padStart(width, '0');
+    return `${String(parts.year).padStart(4, '0')}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}:${pad(parts.second)}.${pad(parts.ms, 3)}Z`;
+  } catch (e) {
+    return '';
+  }
+}
+function supportDiagnosticsCanonicalIsoTimestamp(value) {
+  return supportDiagnosticsIsoPartsToTimestamp(supportDiagnosticsIsoParts(value));
+}
+function supportDiagnosticsDateObjectIsoTimestamp(value) {
+  try {
+    if (!value || (typeof value !== 'object' && typeof value !== 'function') || typeof value.toISOString !== 'function') return '';
+    return supportDiagnosticsCanonicalIsoTimestamp(value.toISOString());
+  } catch (e) {
+    return '';
+  }
+}
+function supportDiagnosticsUtcPartsFromDate(date) {
+  try {
+    if (!date) return null;
+    const parts = {
+      year: Number(date.getUTCFullYear()),
+      month: Number(date.getUTCMonth()) + 1,
+      day: Number(date.getUTCDate()),
+      hour: Number(date.getUTCHours()),
+      minute: Number(date.getUTCMinutes()),
+      second: Number(date.getUTCSeconds()),
+      ms: Number(date.getUTCMilliseconds()),
+    };
+    const canonical = supportDiagnosticsIsoPartsToTimestamp(parts);
+    const parsed = supportDiagnosticsIsoParts(canonical);
+    if (!parsed) return null;
+    if (
+      parsed.year !== parts.year || parsed.month !== parts.month || parsed.day !== parts.day ||
+      parsed.hour !== parts.hour || parsed.minute !== parts.minute || parsed.second !== parts.second ||
+      parsed.ms !== parts.ms
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch (e) {
+    return null;
+  }
+}
+function supportDiagnosticsLocalPartsFromDate(date) {
+  try {
+    if (!date) return null;
+    const parts = {
+      year: Number(date.getFullYear()),
+      month: Number(date.getMonth()) + 1,
+      day: Number(date.getDate()),
+      hour: Number(date.getHours()),
+      minute: Number(date.getMinutes()),
+      second: Number(date.getSeconds()),
+      ms: Number(date.getMilliseconds()),
+    };
+    const canonical = supportDiagnosticsIsoPartsToTimestamp(parts);
+    const parsed = supportDiagnosticsIsoParts(canonical);
+    if (!parsed) return null;
+    if (
+      parsed.year !== parts.year || parsed.month !== parts.month || parsed.day !== parts.day ||
+      parsed.hour !== parts.hour || parsed.minute !== parts.minute || parsed.second !== parts.second ||
+      parsed.ms !== parts.ms
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch (e) {
+    return null;
+  }
+}
+function supportDiagnosticsDateMatchesIsoParts(date, parts) {
+  try {
+    return !!date && !!parts &&
+      date.getUTCFullYear() === parts.year &&
+      date.getUTCMonth() + 1 === parts.month &&
+      date.getUTCDate() === parts.day &&
+      date.getUTCHours() === parts.hour &&
+      date.getUTCMinutes() === parts.minute &&
+      date.getUTCSeconds() === parts.second &&
+      date.getUTCMilliseconds() === parts.ms;
+  } catch (e) {
+    return false;
+  }
+}
+function supportDiagnosticsDateFromIso(value) {
+  const parts = supportDiagnosticsIsoParts(value);
+  if (!parts) return null;
+  try {
+    if (typeof Date.UTC !== 'function') return null;
+    const time = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second, parts.ms);
+    const date = new Date(time);
+    if (!supportDiagnosticsDateMatchesIsoParts(date, parts)) return null;
+    return date;
+  } catch (e) {
+    return null;
+  }
+}
+function supportDiagnosticsPdfDateFromIso(value) {
+  const parts = supportDiagnosticsIsoParts(value);
+  if (!parts) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `D:${String(parts.year).padStart(4, '0')}${pad(parts.month)}${pad(parts.day)}${pad(parts.hour)}${pad(parts.minute)}${pad(parts.second)}Z`;
+}
+function supportDiagnosticsUsableDate(date) {
+  return !!date && (!!supportDiagnosticsDateObjectIsoTimestamp(date) || !!supportDiagnosticsUtcPartsFromDate(date));
+}
+function supportDiagnosticsDate(value) {
+  try {
+    const hasValue = value !== undefined && value !== null && value !== '';
+    if (hasValue) {
+      const isoDate = supportDiagnosticsDateFromIso(value);
+      if (isoDate) return isoDate;
+    }
+    const date = hasValue ? new Date(value) : new Date();
+    if (Number.isFinite(date.getTime())) return date;
+    if (hasValue) return null;
+  } catch (e) {}
+  if (value !== undefined && value !== null && value !== '') return null;
+  try {
+    const now = typeof Date.now === 'function' ? Date.now() : NaN;
+    if (Number.isFinite(now)) {
+      const date = new Date(now);
+      if (Number.isFinite(date.getTime())) return date;
+    }
+  } catch (e) {}
+  try {
+    const date = new Date();
+    if (supportDiagnosticsUsableDate(date)) return date;
+  } catch (e) {}
+  try {
+    const fallbackDate = new Date(0);
+    return supportDiagnosticsUsableDate(fallbackDate) ? fallbackDate : null;
+  } catch (e) {
+    return null;
+  }
+}
+function supportDiagnosticsIsoTimestamp(value) {
+  const useFallbackNow = value === undefined || value === null || value === '';
+  const canonicalIso = supportDiagnosticsCanonicalIsoTimestamp(value);
+  if (canonicalIso) return canonicalIso;
+  const dateObjectIso = supportDiagnosticsDateObjectIsoTimestamp(value);
+  if (dateObjectIso) return dateObjectIso;
+  const date = supportDiagnosticsDate(value);
+  try {
+    if (date && typeof date.toISOString === 'function') {
+      const iso = date.toISOString();
+      const canonical = supportDiagnosticsCanonicalIsoTimestamp(iso);
+      if (canonical) return canonical;
+    }
+  } catch (e) {}
+  try {
+    if (date) {
+      const iso = supportDiagnosticsIsoPartsToTimestamp(supportDiagnosticsUtcPartsFromDate(date));
+      if (iso) return iso;
+    }
+  } catch (e) {}
+  return useFallbackNow ? SUPPORT_DIAGNOSTICS_FALLBACK_ISO : '';
+}
+function supportDiagnosticsNowIso() {
+  return supportDiagnosticsIsoTimestamp(null) || SUPPORT_DIAGNOSTICS_FALLBACK_ISO;
+}
+function supportDiagnosticsTimestampTokenFromParts(parts) {
+  try {
+    if (!parts) return '00000000-000000-000';
+    const pad = n => String(n).padStart(2, '0');
+    const ms = String(parts.ms).padStart(3, '0');
+    return `${parts.year}${pad(parts.month)}${pad(parts.day)}-${pad(parts.hour)}${pad(parts.minute)}${pad(parts.second)}-${ms}`;
+  } catch (e) {
+    return '00000000-000000-000';
+  }
+}
 function supportDiagnosticsTimestampToken(value) {
   try {
-    const date = value ? new Date(value) : new Date();
-    if (!Number.isFinite(date.getTime())) return 'unknown-time';
-    const pad = n => String(n).padStart(2, '0');
-    const ms = String(date.getMilliseconds()).padStart(3, '0');
-    return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}-${ms}`;
+    const canonicalIso = supportDiagnosticsCanonicalIsoTimestamp(value);
+    const isoParts = canonicalIso ? supportDiagnosticsIsoParts(canonicalIso) : null;
+    if (isoParts) return supportDiagnosticsTimestampTokenFromParts(isoParts);
+    const date = supportDiagnosticsDate(value);
+    if (!date) return '00000000-000000-000';
+    return supportDiagnosticsTimestampTokenFromParts(supportDiagnosticsUtcPartsFromDate(date));
   } catch (e) {
-    return 'unknown-time';
+    return '00000000-000000-000';
+  }
+}
+function supportDiagnosticsRandomTokenFromInteger(value) {
+  try {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > 0xffffffff) return '';
+    return Math.floor(n).toString(36).padStart(7, '0').slice(-7).toLowerCase();
+  } catch (e) {
+    return '';
   }
 }
 function supportDiagnosticsRandomToken() {
@@ -621,17 +850,24 @@ function supportDiagnosticsRandomToken() {
     if (cryptoApi && typeof cryptoApi.getRandomValues === 'function' && typeof Uint32Array === 'function') {
       const values = new Uint32Array(1);
       cryptoApi.getRandomValues(values);
-      return values[0].toString(36).padStart(7, '0').slice(-7);
+      const token = supportDiagnosticsRandomTokenFromInteger(values[0]);
+      if (token) return token;
     }
   } catch (e) {}
   try {
-    return Math.floor(Math.random() * 0xffffffff).toString(36).padStart(7, '0').slice(-7);
+    const random = Math.random();
+    if (!Number.isFinite(random) || random < 0 || random >= 1) return '0000000';
+    return supportDiagnosticsRandomTokenFromInteger(Math.floor(random * 0x100000000)) || '0000000';
   } catch (e) {
     return '0000000';
   }
 }
 function supportDiagnosticsId(generatedAt) {
   return `scd-${supportDiagnosticsTimestampToken(generatedAt)}-${supportDiagnosticsRandomToken()}`;
+}
+function supportDiagnosticsValidId(value) {
+  const id = supportDiagnosticsField(value, 120).toLowerCase();
+  return /^scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}$/.test(id) ? id : '';
 }
 function supportDiagnosticsField(value, limit = 160) {
   return safeString(value, '').replace(/\s+/g, ' ').trim().slice(0, limit);
@@ -654,7 +890,7 @@ function downloadFailureKind(name, failMessage = '') {
   return 'download';
 }
 function rememberDownloadFailure(name, error, failMessage = '') {
-  downloadFailureLastAt = new Date().toISOString();
+  downloadFailureLastAt = supportDiagnosticsNowIso();
   downloadFailureLastKind = downloadFailureKind(name, failMessage);
   downloadFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'DownloadFailure';
   downloadFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
@@ -678,7 +914,7 @@ function rememberFileOperationFailure(message, error = null) {
   const cleanMessage = supportDiagnosticsField(message, 160);
   const errorName = supportDiagnosticsField(safeProp(error, 'name', ''), 80);
   const errorText = supportDiagnosticsField(errorMessage(error, cleanMessage), 160);
-  fileOperationFailureLastAt = new Date().toISOString();
+  fileOperationFailureLastAt = supportDiagnosticsNowIso();
   fileOperationFailureLastKind = fileOperationFailureKind(cleanMessage);
   fileOperationFailureLastName = errorName || 'FileOperationFailure';
   fileOperationFailureLastMessage = errorText || cleanMessage;
@@ -692,7 +928,7 @@ function appSupportFileOperationDiagnostics() {
   };
 }
 function rememberPrintFailure(error = null, failMessage = '印刷に失敗しました') {
-  printFailureLastAt = new Date().toISOString();
+  printFailureLastAt = supportDiagnosticsNowIso();
   printFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'PrintFailure';
   printFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
 }
@@ -710,7 +946,7 @@ function fullscreenFailureKind(message = '') {
   return 'fullscreen';
 }
 function rememberFullscreenFailure(error = null, failMessage = '全画面操作に失敗しました') {
-  fullscreenFailureLastAt = new Date().toISOString();
+  fullscreenFailureLastAt = supportDiagnosticsNowIso();
   fullscreenFailureLastKind = fullscreenFailureKind(failMessage);
   fullscreenFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'FullscreenFailure';
   fullscreenFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
@@ -724,7 +960,7 @@ function appSupportFullscreenDiagnostics() {
   };
 }
 function rememberSupportDiagnosticsCopyFailure(error = null, kind = 'copy', failMessage = '診断情報をコピーできませんでした') {
-  supportDiagnosticsCopyFailureLastAt = new Date().toISOString();
+  supportDiagnosticsCopyFailureLastAt = supportDiagnosticsNowIso();
   supportDiagnosticsCopyFailureLastKind = supportDiagnosticsField(kind, 80) || 'copy';
   supportDiagnosticsCopyFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'ClipboardFailure';
   supportDiagnosticsCopyFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
@@ -738,14 +974,13 @@ function appSupportDiagnosticsCopyDiagnostics() {
   };
 }
 function rememberServiceWorkerRegistrationFailure(error = null, failMessage = 'Service Worker registration failed') {
-  serviceWorkerRegistrationFailureLastAt = new Date().toISOString();
+  serviceWorkerRegistrationFailureLastAt = supportDiagnosticsNowIso();
   serviceWorkerRegistrationFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'ServiceWorkerRegistrationFailure';
   serviceWorkerRegistrationFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
 }
 function supportDiagnosticsFilenameId(diagnostics) {
   try {
-    const id = safeString(diagnostics && diagnostics.diagnosticsId, '').toLowerCase();
-    return /^scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}$/.test(id) ? id : '';
+    return supportDiagnosticsValidId(safeProp(diagnostics, 'diagnosticsId', ''));
   } catch (e) {
     return '';
   }
@@ -793,19 +1028,19 @@ function appSupportStoragePersistenceRequestApi() {
   }
 }
 function rememberStorageEstimateFailure(error = null, kind = 'estimate', failMessage = 'ブラウザ保存容量見積もりを取得できませんでした') {
-  storageEstimateFailureLastAt = new Date().toISOString();
+  storageEstimateFailureLastAt = supportDiagnosticsNowIso();
   storageEstimateFailureLastKind = supportDiagnosticsField(kind, 80) || 'estimate';
   storageEstimateFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'StorageEstimateFailure';
   storageEstimateFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
 }
 function rememberStoragePersistenceFailure(error = null, kind = 'request', failMessage = '保存領域の保持リクエストに失敗しました') {
-  storagePersistenceFailureLastAt = new Date().toISOString();
+  storagePersistenceFailureLastAt = supportDiagnosticsNowIso();
   storagePersistenceFailureLastKind = supportDiagnosticsField(kind, 80) || 'request';
   storagePersistenceFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'StoragePersistenceFailure';
   storagePersistenceFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
 }
 function rememberStorageFootprintFailure(error = null, kind = 'scan', failMessage = 'SimpleCAD保存フットプリントを計測できませんでした') {
-  storageFootprintFailureLastAt = new Date().toISOString();
+  storageFootprintFailureLastAt = supportDiagnosticsNowIso();
   storageFootprintFailureLastKind = supportDiagnosticsField(kind, 80) || 'scan';
   storageFootprintFailureLastName = supportDiagnosticsField(safeProp(error, 'name', ''), 80) || 'StorageFootprintFailure';
   storageFootprintFailureLastMessage = supportDiagnosticsField(errorMessage(error, failMessage), 160) || supportDiagnosticsField(failMessage, 160);
@@ -871,7 +1106,7 @@ function refreshSupportStorageEstimate() {
         storageUsageBytes: usage,
         storageQuotaBytes: quota,
         storageUsageRatioPercent: quota > 0 ? Math.round((usage / quota) * 1000) / 10 : 0,
-        storageEstimateUpdatedAt: new Date().toISOString(),
+        storageEstimateUpdatedAt: supportDiagnosticsNowIso(),
       };
       return true;
     }, error => {
@@ -911,7 +1146,7 @@ function refreshSupportStoragePersistence() {
       supportStoragePersistenceCache = {
         storagePersistenceAvailable: true,
         storagePersisted: persisted === true,
-        storagePersistenceUpdatedAt: new Date().toISOString(),
+        storagePersistenceUpdatedAt: supportDiagnosticsNowIso(),
       };
       return true;
     }, error => {
@@ -947,7 +1182,7 @@ function requestSupportStoragePersistence() {
       supportStoragePersistenceCache = {
         storagePersistenceAvailable: true,
         storagePersisted: granted === true,
-        storagePersistenceUpdatedAt: new Date().toISOString(),
+        storagePersistenceUpdatedAt: supportDiagnosticsNowIso(),
       };
       syncSupportDiagnosticsUI();
       if (granted !== true) {
@@ -991,7 +1226,7 @@ function appSupportDisplayDiagnostics() {
     rect = null;
   }
   return {
-    diagnosticsGeneratedAt: runtimeStringValue(() => new Date().toISOString()),
+    diagnosticsGeneratedAt: supportDiagnosticsNowIso(),
     timeZone: runtimeStringValue(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
     appProtocol: runtimeStringValue(() => safeLocationProtocol()),
     secureContext: runtimeBooleanValue(() => window.isSecureContext),
@@ -1175,7 +1410,7 @@ function appSupportStorageDiagnostics() {
     if (corruptRecord) {
       for (let i = 0; i < corruptLabels.length; i++) {
         const label = corruptLabels[i];
-        if (Object.prototype.hasOwnProperty.call(corruptRecord, `${label}RawLength`)) autosaveCorruptBackupCount++;
+        if (safeHasOwn(corruptRecord, `${label}RawLength`)) autosaveCorruptBackupCount++;
       }
     }
     const corruptReason = corruptRecord ? safeString(corruptRecord.reason, '') : '';
@@ -1369,7 +1604,106 @@ const SUPPORT_DIAGNOSTICS_SNAPSHOT_FIELDS = [
   'projectVersion',
   'drawingDataIncluded',
 ];
+const SUPPORT_DIAGNOSTICS_BOOLEAN_FIELDS = {
+  secureContext: true,
+  online: true,
+  serviceWorkerSupported: true,
+  serviceWorkerControlled: true,
+  serviceWorkerUpdatePending: true,
+  serviceWorkerRegistrationQueued: true,
+  serviceWorkerRegistrationInFlight: true,
+  displayModeStandalone: true,
+  localStorageAvailable: true,
+  storageEstimateSupported: true,
+  storageEstimateAvailable: true,
+  storagePersistenceSupported: true,
+  storagePersistenceRequestSupported: true,
+  storagePersistenceAvailable: true,
+  storagePersisted: true,
+  localStorageWritable: true,
+  autosavePresent: true,
+  autosaveMetadataValid: true,
+  autosaveFailurePending: true,
+  autosaveCorruptPresent: true,
+  autosaveCorruptTruncated: true,
+  drawingDataIncluded: true,
+};
+const SUPPORT_DIAGNOSTICS_INTEGER_FIELDS = {
+  diagnosticsSchemaVersion: true,
+  viewportWidth: true,
+  viewportHeight: true,
+  canvasCssWidth: true,
+  canvasCssHeight: true,
+  canvasPixelWidth: true,
+  canvasPixelHeight: true,
+  storageUsageBytes: true,
+  storageQuotaBytes: true,
+  simpleCadStorageKeyCount: true,
+  simpleCadStorageSizeChars: true,
+  autosaveSizeChars: true,
+  autosaveBackupCount: true,
+  autosaveCorruptRawLength: true,
+  autosaveCorruptBackupCount: true,
+};
+const SUPPORT_DIAGNOSTICS_NUMBER_FIELDS = {
+  devicePixelRatio: true,
+  storageUsageRatioPercent: true,
+};
+const SUPPORT_DIAGNOSTICS_STRING_FIELD_LIMITS = {
+  name: 80,
+  version: 80,
+  publicUrl: 240,
+  supportUrl: 240,
+  securityUrl: 240,
+  reportChecklist: 240,
+  diagnosticsFormat: 120,
+  diagnosticsId: 120,
+  diagnosticsGeneratedAt: 80,
+  userAgent: 240,
+  language: 80,
+  platform: 120,
+  timeZone: 120,
+  appProtocol: 40,
+  serviceWorkerControllerState: 40,
+  projectFormat: 120,
+  projectVersion: 40,
+  autosaveCorruptReason: 200,
+};
+const SUPPORT_DIAGNOSTICS_MAX_SAFE_NUMBER = 9007199254740991;
+function supportDiagnosticsHasOwn(obj, key) {
+  return safeHasOwn(obj, key);
+}
+function supportDiagnosticsOwnField(map, key) {
+  return supportDiagnosticsHasOwn(map, key);
+}
+function supportDiagnosticsSnapshotStringLimit(key) {
+  const limit = supportDiagnosticsOwnField(SUPPORT_DIAGNOSTICS_STRING_FIELD_LIMITS, key)
+    ? Number(SUPPORT_DIAGNOSTICS_STRING_FIELD_LIMITS[key])
+    : 160;
+  return Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 160;
+}
+function supportDiagnosticsSnapshotNumber(value, fallback = 0, integer = false) {
+  let n = fallback;
+  if (typeof value === 'bigint') {
+    if (value < 0n) return fallback;
+    const max = BigInt(SUPPORT_DIAGNOSTICS_MAX_SAFE_NUMBER);
+    n = Number(value > max ? max : value);
+  } else {
+    n = Number(value);
+  }
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  const bounded = Math.min(n, SUPPORT_DIAGNOSTICS_MAX_SAFE_NUMBER);
+  return integer ? Math.floor(bounded) : bounded;
+}
+function supportDiagnosticsSnapshotNormalizeField(key, value) {
+  if (supportDiagnosticsOwnField(SUPPORT_DIAGNOSTICS_BOOLEAN_FIELDS, key)) return boolValue(value, false);
+  if (supportDiagnosticsOwnField(SUPPORT_DIAGNOSTICS_INTEGER_FIELDS, key)) return supportDiagnosticsSnapshotNumber(value, 0, true);
+  if (supportDiagnosticsOwnField(SUPPORT_DIAGNOSTICS_NUMBER_FIELDS, key)) return supportDiagnosticsSnapshotNumber(value, 0, false);
+  if (value == null) return '';
+  return supportDiagnosticsField(value, supportDiagnosticsSnapshotStringLimit(key));
+}
 function supportDiagnosticsSnapshotValue(source, key) {
+  if (!supportDiagnosticsHasOwn(source, key)) return undefined;
   const value = safeProp(source, key, undefined);
   if (value == null) return value;
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
@@ -1383,10 +1717,10 @@ function supportDiagnosticsSnapshot(diagnostics = null, generateIfMissing = true
     try { source = appSupportDiagnostics(); } catch (e) { source = {}; }
   }
   if (!source) source = {};
-  const snapshot = {};
+  const snapshot = Object.create(null);
   for (let i = 0; i < SUPPORT_DIAGNOSTICS_SNAPSHOT_FIELDS.length; i++) {
     const field = SUPPORT_DIAGNOSTICS_SNAPSHOT_FIELDS[i];
-    snapshot[field] = supportDiagnosticsSnapshotValue(source, field);
+    snapshot[field] = supportDiagnosticsSnapshotNormalizeField(field, supportDiagnosticsSnapshotValue(source, field));
   }
   snapshot.name = supportDiagnosticsField(snapshot.name, 80) || APP_NAME;
   snapshot.version = supportDiagnosticsField(snapshot.version, 80) || APP_VERSION;
@@ -1394,11 +1728,11 @@ function supportDiagnosticsSnapshot(diagnostics = null, generateIfMissing = true
   snapshot.supportUrl = supportDiagnosticsField(snapshot.supportUrl, 240) || APP_SUPPORT_URL;
   snapshot.securityUrl = supportDiagnosticsField(snapshot.securityUrl, 240) || APP_SECURITY_URL;
   snapshot.diagnosticsFormat = supportDiagnosticsField(snapshot.diagnosticsFormat, 120) || SUPPORT_DIAGNOSTICS_FORMAT;
-  snapshot.diagnosticsSchemaVersion = Number.isFinite(Number(snapshot.diagnosticsSchemaVersion))
-    ? Number(snapshot.diagnosticsSchemaVersion)
+  snapshot.diagnosticsSchemaVersion = Number.isFinite(Number(snapshot.diagnosticsSchemaVersion)) && Number(snapshot.diagnosticsSchemaVersion) > 0
+    ? Math.floor(Number(snapshot.diagnosticsSchemaVersion))
     : SUPPORT_DIAGNOSTICS_SCHEMA_VERSION;
-  snapshot.diagnosticsGeneratedAt = supportDiagnosticsField(snapshot.diagnosticsGeneratedAt, 80) || runtimeStringValue(() => new Date().toISOString());
-  snapshot.diagnosticsId = supportDiagnosticsField(snapshot.diagnosticsId, 120) || supportDiagnosticsId(snapshot.diagnosticsGeneratedAt);
+  snapshot.diagnosticsGeneratedAt = supportDiagnosticsIsoTimestamp(snapshot.diagnosticsGeneratedAt) || supportDiagnosticsNowIso();
+  snapshot.diagnosticsId = supportDiagnosticsValidId(snapshot.diagnosticsId) || supportDiagnosticsId(snapshot.diagnosticsGeneratedAt);
   snapshot.projectFormat = supportDiagnosticsField(snapshot.projectFormat, 120) || PROJECT_FORMAT;
   snapshot.projectVersion = supportDiagnosticsField(snapshot.projectVersion, 40) || PROJECT_VERSION;
   snapshot.drawingDataIncluded = false;
@@ -1736,10 +2070,10 @@ function arrayNeedsPlainData(arr) {
   if (!Array.isArray(arr)) return true;
   try {
     if (Object.getPrototypeOf(arr) !== Array.prototype) return true;
-    if (Object.prototype.hasOwnProperty.call(arr, Symbol.iterator)) return true;
-    if (Object.prototype.hasOwnProperty.call(arr, 'toJSON')) return true;
+    if (safeHasOwn(arr, Symbol.iterator)) return true;
+    if (safeHasOwn(arr, 'toJSON')) return true;
     for (let i = 0; i < ARRAY_METHOD_KEYS.length; i++) {
-      if (Object.prototype.hasOwnProperty.call(arr, ARRAY_METHOD_KEYS[i])) return true;
+      if (safeHasOwn(arr, ARRAY_METHOD_KEYS[i])) return true;
     }
     return false;
   } catch (e) {
@@ -1751,7 +2085,7 @@ function recordNeedsPlainData(obj) {
   try {
     const proto = Object.getPrototypeOf(obj);
     return (proto !== Object.prototype && proto !== null) ||
-      Object.prototype.hasOwnProperty.call(obj, 'toJSON');
+      safeHasOwn(obj, 'toJSON');
   } catch (e) {
     return true;
   }
@@ -1811,9 +2145,9 @@ function selectionSetNeedsSanitize(sel) {
     if (Object.getPrototypeOf(sel) !== Set.prototype) return true;
     const keys = ['add', 'delete', 'clear', 'has', 'size'];
     for (let i = 0; i < keys.length; i++) {
-      if (Object.prototype.hasOwnProperty.call(sel, keys[i])) return true;
+      if (safeHasOwn(sel, keys[i])) return true;
     }
-    if (Object.prototype.hasOwnProperty.call(sel, Symbol.iterator)) return true;
+    if (safeHasOwn(sel, Symbol.iterator)) return true;
     Set.prototype.forEach.call(sel, () => {});
     return false;
   } catch (e) {
@@ -2031,7 +2365,7 @@ function safeOwnKeys(obj, max = MAX_ARRAY_ITEMS) {
   try {
     for (const key in obj) {
       let own = false;
-      try { own = Object.prototype.hasOwnProperty.call(obj, key); } catch (e) { own = false; }
+      try { own = safeHasOwn(obj, key); } catch (e) { own = false; }
       if (own && !safeListIncludes(out, key)) out[out.length] = key;
       if (out.length >= limit) break;
     }
@@ -4479,15 +4813,14 @@ function safeCounter(v, fallback) {
 const PROJECT_FORMAT = 'simplecad.project';
 const PROJECT_UNITS = 'mm';
 const PROJECT_VERSION = 1;
-function projectSavedAt(date = new Date()) {
+function projectSavedAt(date = null) {
   try {
-    const d = date instanceof Date ? date : new Date(date);
-    return Number.isFinite(d.getTime()) ? d.toISOString() : '';
+    return supportDiagnosticsIsoTimestamp(date);
   } catch (e) {
     return '';
   }
 }
-function exportProvenance(date = new Date()) {
+function exportProvenance(date = null) {
   return {
     appName: APP_NAME,
     appVersion: APP_VERSION,
@@ -4514,15 +4847,22 @@ function pdfLiteralString(value) {
     .replace(/[\r\n\t]+/g, ' ') + ')';
 }
 function pdfDateString(iso) {
-  const d = new Date(safeString(iso, ''));
-  if (!Number.isFinite(d.getTime())) return '';
-  const pad = n => String(n).padStart(2, '0');
-  return `D:${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+  try {
+    const pdfDate = supportDiagnosticsPdfDateFromIso(iso);
+    if (pdfDate) return pdfDate;
+    const d = supportDiagnosticsDate(safeString(iso, ''));
+    const parts = supportDiagnosticsUtcPartsFromDate(d);
+    if (!parts) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return `D:${String(parts.year).padStart(4, '0')}${pad(parts.month)}${pad(parts.day)}${pad(parts.hour)}${pad(parts.minute)}${pad(parts.second)}Z`;
+  } catch (e) {
+    return '';
+  }
 }
 function projectMetaProp(obj, key) {
   if (!obj || typeof obj !== 'object') return MISSING_PROP;
   try {
-    if (!Object.prototype.hasOwnProperty.call(obj, key)) return MISSING_PROP;
+    if (!safeHasOwn(obj, key)) return MISSING_PROP;
   } catch (e) {
     return null;
   }
@@ -5892,7 +6232,7 @@ function replaceShapeData(target, source) {
     const targetKeys = safeOwnKeys(target);
     for (let i = 0; i < targetKeys.length; i++) {
       const key = targetKeys[i];
-      if (!Object.prototype.hasOwnProperty.call(fresh, key)) delete target[key];
+      if (!safeHasOwn(fresh, key)) delete target[key];
     }
     Object.assign(target, fresh);
     let applied = true;
@@ -6780,7 +7120,7 @@ function setShapePropsSafely(shape, props) {
       for (let i = 0; i < list.length; i++) delete shape[list[i]];
       let removed = true;
       for (let i = 0; i < list.length; i++) {
-        if (Object.prototype.hasOwnProperty.call(shape, list[i])) { removed = false; break; }
+        if (safeHasOwn(shape, list[i])) { removed = false; break; }
       }
       if (removed) return true;
     } catch (e) {}
@@ -7053,7 +7393,7 @@ function layerPropKeysFromProps(props) {
   const keys = [];
   for (let i = 0; i < candidates.length; i++) {
     const key = candidates[i];
-    if (Object.prototype.hasOwnProperty.call(props, key) && LAYER_KEYS.has(key)) keys[keys.length] = key;
+    if (safeHasOwn(props, key) && LAYER_KEYS.has(key)) keys[keys.length] = key;
   }
   return keys;
 }
@@ -7385,12 +7725,12 @@ function copySupportDiagnostics() {
     return false;
   }
 }
-function supportDiagnosticsFilename(diagnostics = null, date = new Date()) {
+function supportDiagnosticsFilename(diagnostics = null, date = null) {
   const id = supportDiagnosticsFilenameId(diagnostics);
   if (id) return `simplecad-${id}-support.txt`;
   return timestampedFilename('txt', date).replace(/\.txt$/i, '-support.txt');
 }
-function supportDiagnosticsJsonFilename(diagnostics = null, date = new Date()) {
+function supportDiagnosticsJsonFilename(diagnostics = null, date = null) {
   const id = supportDiagnosticsFilenameId(diagnostics);
   if (id) return `simplecad-${id}-support.json`;
   return timestampedFilename('json', date).replace(/\.json$/i, '-support.json');
@@ -7504,23 +7844,26 @@ safeSetHandlerById('btnNew', 'onclick', () => {
 safeSetHandlerById('btnFit', 'onclick', fitView);
 
 // 保存/読込
-function timestampedFilename(extension, date = new Date()) {
+function timestampedFilename(extension, date = null) {
   const ext = safeString(extension, '').replace(/^\.+/, '').toLowerCase();
   if (!ext) return 'simplecad-project';
   try {
-    const d = date instanceof Date ? date : new Date(date);
-    if (!Number.isFinite(d.getTime())) return `simplecad-project.${ext}`;
+    const d = supportDiagnosticsDate(date);
+    const parts = supportDiagnosticsLocalPartsFromDate(d);
+    const fallbackParts = d ? null : supportDiagnosticsIsoParts(supportDiagnosticsIsoTimestamp(date));
+    const timeParts = parts || fallbackParts;
+    if (!timeParts) return `simplecad-project.${ext}`;
     const pad = n => String(n).padStart(2, '0');
-    const ms = String(d.getMilliseconds()).padStart(3, '0');
-    return `simplecad-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${ms}.${ext}`;
+    const ms = String(timeParts.ms).padStart(3, '0');
+    return `simplecad-${String(timeParts.year).padStart(4, '0')}${pad(timeParts.month)}${pad(timeParts.day)}-${pad(timeParts.hour)}${pad(timeParts.minute)}${pad(timeParts.second)}-${ms}.${ext}`;
   } catch (e) {
     return `simplecad-project.${ext}`;
   }
 }
-function projectJsonFilename(date = new Date()) {
+function projectJsonFilename(date = null) {
   return timestampedFilename('json', date);
 }
-function exportFilename(extension, date = new Date()) {
+function exportFilename(extension, date = null) {
   return timestampedFilename(extension, date);
 }
 function downloadProjectJSON() {
@@ -13491,7 +13834,7 @@ function clearStorageSetFailure() {
   storageSetFailureMessage = '';
 }
 function rememberAutosaveFailure(error, fallbackMessage = '') {
-  autosaveFailureLastAt = new Date().toISOString();
+  autosaveFailureLastAt = projectSavedAt();
   autosaveFailureLastName = storageErrorName(error, 'AutosaveFailure');
   autosaveFailureLastMessage = storageErrorMessage(error, fallbackMessage);
 }
@@ -13586,26 +13929,42 @@ function parseAutosaveMeta(raw, expectedRaw) {
     if (!raw) return null;
     const meta = safeParse(raw);
     if (!meta || typeof meta !== 'object' || typeof meta.savedAt !== 'string') return null;
-    const time = Date.parse(meta.savedAt);
-    if (!Number.isFinite(time)) return null;
-    if (expectedRaw != null && Object.prototype.hasOwnProperty.call(meta, 'bytes')) {
+    const savedAt = supportDiagnosticsCanonicalIsoTimestamp(meta.savedAt);
+    if (!savedAt || savedAt !== meta.savedAt) return null;
+    if (expectedRaw != null && safeHasOwn(meta, 'bytes')) {
       const bytes = Number(meta.bytes);
       const expectedBytes = safeString(expectedRaw, '').length;
       if (!Number.isFinite(bytes) || Math.floor(bytes) !== bytes || bytes !== expectedBytes) return null;
     }
-    return { savedAt: meta.savedAt };
+    return { savedAt };
   } catch (e) {
     return null;
   }
 }
 function writeAutosaveMeta(key, savedAt, raw) {
-  return safeStorageSet(key, autosaveMeta(savedAt, raw));
+  const canonicalSavedAt = supportDiagnosticsCanonicalIsoTimestamp(savedAt);
+  if (!canonicalSavedAt || canonicalSavedAt !== savedAt) return false;
+  return safeStorageSet(key, autosaveMeta(canonicalSavedAt, raw));
 }
 function formatAutosaveTime(iso) {
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return '';
-  const pad = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  try {
+    const pad = n => String(n).padStart(2, '0');
+    const display = parts => `${String(parts.year).padStart(4, '0')}/${pad(parts.month)}/${pad(parts.day)} ${pad(parts.hour)}:${pad(parts.minute)}`;
+    const parts = supportDiagnosticsIsoParts(iso);
+    if (parts) {
+      const d = supportDiagnosticsDateFromIso(iso);
+      const localParts = d ? supportDiagnosticsLocalPartsFromDate(d) : null;
+      return display(localParts || parts);
+    }
+    const d = supportDiagnosticsDate(iso);
+    const localParts = supportDiagnosticsLocalPartsFromDate(d);
+    return localParts ? display(localParts) : '';
+  } catch (e) {
+    const parts = supportDiagnosticsIsoParts(iso);
+    if (!parts) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return `${String(parts.year).padStart(4, '0')}/${pad(parts.month)}/${pad(parts.day)} ${pad(parts.hour)}:${pad(parts.minute)}`;
+  }
 }
 function autosaveBackupSlot(index) {
   return LS_BACKUP_SLOTS[Math.max(0, Math.min(LS_BACKUP_SLOTS.length - 1, Math.floor(index || 0)))];
@@ -13649,7 +14008,7 @@ function cacheAutosaveBackup(raw, metaRaw) {
       return;
     }
     const meta = parseAutosaveMeta(metaRaw, raw);
-    const savedAt = meta ? meta.savedAt : new Date().toISOString();
+    const savedAt = meta ? meta.savedAt : projectSavedAt();
     if (!writeAutosaveMeta(slot.metaKey, savedAt, raw)) safeStorageRemove(slot.metaKey);
   } catch (e) {}
 }
@@ -13662,7 +14021,7 @@ function saveNow() {
     const prevMeta = safeStorageGet(LS_META_KEY);
     cacheAutosaveBackup(prev, prevMeta);
     if (!safeStorageSet(LS_KEY, next)) throw new Error('AUTOSAVE_WRITE_FAILED');
-    if (!writeAutosaveMeta(LS_META_KEY, new Date().toISOString(), next)) safeStorageRemove(LS_META_KEY);
+    if (!writeAutosaveMeta(LS_META_KEY, projectSavedAt(), next)) safeStorageRemove(LS_META_KEY);
     safeStorageRemove(LS_CORRUPT_KEY);
     if (autosaveFailed) {
       notifyAutosaveRecovery();
@@ -13723,7 +14082,7 @@ function quarantineAutosave(raw, reason) {
   if (raw != null) {
     try {
       safeStorageSet(LS_CORRUPT_KEY, JSON.stringify({
-        at: new Date().toISOString(),
+        at: projectSavedAt(),
         ...autosaveCorruptSnapshot(raw, reason),
       }));
     } catch (e) {}
@@ -13741,9 +14100,9 @@ function quarantineAutosaveBackup(raw, reason, generation) {
         if (parsed && typeof parsed === 'object') record = parsed;
       } catch (e) {}
       const snapshot = autosaveCorruptSnapshot(raw, reason);
-      if (!record) record = { at: new Date().toISOString() };
+      if (!record) record = { at: projectSavedAt() };
       const slotLabel = generation > 0 ? `backup${generation + 1}` : 'backup';
-      record[`${slotLabel}At`] = new Date().toISOString();
+      record[`${slotLabel}At`] = projectSavedAt();
       record[`${slotLabel}Reason`] = snapshot.reason;
       record[`${slotLabel}Raw`] = snapshot.raw;
       record[`${slotLabel}RawLength`] = snapshot.rawLength;

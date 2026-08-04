@@ -399,7 +399,7 @@ check('サポート診断APIは壊れた診断スナップショットでも安�
   supportDiagnosticsMalformedInput.parsed &&
   supportDiagnosticsMalformedInput.parsed.diagnosticsFormat === 'simplecad.support-diagnostics' &&
   supportDiagnosticsMalformedInput.parsed.diagnosticsSchemaVersion === 1 &&
-  supportDiagnosticsMalformedInput.parsed.storageUsageBytes === '123' &&
+  supportDiagnosticsMalformedInput.parsed.storageUsageBytes === 123 &&
   supportDiagnosticsMalformedInput.parsed.drawingDataIncluded === false &&
   !supportDiagnosticsMalformedInput.text.includes('support-private') &&
   !supportDiagnosticsMalformedInput.json.includes('support-private') &&
@@ -433,8 +433,643 @@ check('サポート診断JSONは外部スナップショットの未知フィー
   !Object.prototype.hasOwnProperty.call(supportDiagnosticsUnknownFields.parsed, 'shapes') &&
   !supportDiagnosticsUnknownFields.json.includes('support-private'),
   JSON.stringify(supportDiagnosticsUnknownFields));
-  check('サポート診断情報は取得時刻と表示環境を報告する',
-    appSupportMetadata.diagnostics &&
+const supportDiagnosticsFieldNormalization = await page.evaluate(() => {
+  const diagnostics = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: '2.9',
+    diagnosticsId: 'scd-20260102-030405-006-def5678',
+    diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    userAgent: 'ua-' + 'x'.repeat(400),
+    downloadFailureLastMessage: 'download-' + 'y'.repeat(400),
+    secureContext: 'false',
+    online: 'yes',
+    serviceWorkerControlled: 'true',
+    devicePixelRatio: '2.25',
+    viewportWidth: '320.8',
+    storageUsageBytes: '123.9',
+    storageQuotaBytes: -50,
+    storageUsageRatioPercent: '12.5',
+    autosaveCorruptRawLength: 999999999999999999999999999999999999n,
+  };
+  const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+  const parsed = JSON.parse(json);
+  return { json, parsed };
+});
+check('サポート診断JSONは既知フィールドの型と長さを正規化する',
+  supportDiagnosticsFieldNormalization.parsed &&
+  supportDiagnosticsFieldNormalization.parsed.diagnosticsSchemaVersion === 2 &&
+  supportDiagnosticsFieldNormalization.parsed.userAgent.length === 240 &&
+  supportDiagnosticsFieldNormalization.parsed.downloadFailureLastMessage.length === 160 &&
+  supportDiagnosticsFieldNormalization.parsed.secureContext === false &&
+  supportDiagnosticsFieldNormalization.parsed.online === true &&
+  supportDiagnosticsFieldNormalization.parsed.serviceWorkerControlled === true &&
+  supportDiagnosticsFieldNormalization.parsed.devicePixelRatio === 2.25 &&
+  supportDiagnosticsFieldNormalization.parsed.viewportWidth === 320 &&
+  supportDiagnosticsFieldNormalization.parsed.storageUsageBytes === 123 &&
+  supportDiagnosticsFieldNormalization.parsed.storageQuotaBytes === 0 &&
+  supportDiagnosticsFieldNormalization.parsed.storageUsageRatioPercent === 12.5 &&
+  supportDiagnosticsFieldNormalization.parsed.autosaveCorruptRawLength === Number.MAX_SAFE_INTEGER &&
+  !supportDiagnosticsFieldNormalization.json.includes('y'.repeat(200)),
+  JSON.stringify(supportDiagnosticsFieldNormalization));
+const supportDiagnosticsPrototypePollutedFieldMaps = await page.evaluate(() => {
+  const pollutedKeys = ['userAgent', 'downloadFailureLastMessage', 'projectFormat'];
+  const descriptors = {};
+  for (let i = 0; i < pollutedKeys.length; i++) {
+    const key = pollutedKeys[i];
+    descriptors[key] = Object.getOwnPropertyDescriptor(Object.prototype, key);
+  }
+  try {
+    for (let i = 0; i < pollutedKeys.length; i++) {
+      Object.defineProperty(Object.prototype, pollutedKeys[i], { configurable: true, value: true });
+    }
+    const diagnostics = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: 1,
+      diagnosticsId: 'scd-20260102-030405-006-ghi9012',
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+      userAgent: 'ua-' + 'u'.repeat(400),
+      downloadFailureLastMessage: 'download-' + 'd'.repeat(400),
+      projectFormat: 'custom.project',
+    };
+    const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+    const parsed = JSON.parse(json);
+    return { json, parsed };
+  } finally {
+    for (let i = 0; i < pollutedKeys.length; i++) {
+      const key = pollutedKeys[i];
+      if (descriptors[key]) Object.defineProperty(Object.prototype, key, descriptors[key]);
+      else delete Object.prototype[key];
+    }
+  }
+});
+check('サポート診断JSONはObject.prototype汚染下でもフィールド分類を崩さない',
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.userAgent.length === 240 &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.userAgent.startsWith('ua-') &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.downloadFailureLastMessage.length === 160 &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.downloadFailureLastMessage.startsWith('download-') &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.projectFormat === 'custom.project' &&
+  !supportDiagnosticsPrototypePollutedFieldMaps.json.includes('d'.repeat(200)),
+  JSON.stringify(supportDiagnosticsPrototypePollutedFieldMaps));
+const supportDiagnosticsInheritedKnownFields = await page.evaluate(() => {
+  const pollutedKeys = ['diagnosticsId', 'userAgent', 'downloadFailureLastMessage', 'storageUsageBytes'];
+  const descriptors = {};
+  for (let i = 0; i < pollutedKeys.length; i++) {
+    const key = pollutedKeys[i];
+    descriptors[key] = Object.getOwnPropertyDescriptor(Object.prototype, key);
+  }
+  try {
+    Object.defineProperty(Object.prototype, 'diagnosticsId', { configurable: true, value: 'scd-20260102-030405-006-leakse7' });
+    Object.defineProperty(Object.prototype, 'userAgent', { configurable: true, value: 'support-private-inherited-user-agent' });
+    Object.defineProperty(Object.prototype, 'downloadFailureLastMessage', { configurable: true, value: 'support-private-inherited-download' });
+    Object.defineProperty(Object.prototype, 'storageUsageBytes', { configurable: true, value: 987654321 });
+    const source = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: 1,
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    };
+    const text = window.SimpleCAD.supportDiagnosticsText(source);
+    const json = window.SimpleCAD.supportDiagnosticsJson(source);
+    const parsed = JSON.parse(json);
+    return { text, json, parsed };
+  } finally {
+    for (let i = 0; i < pollutedKeys.length; i++) {
+      const key = pollutedKeys[i];
+      if (descriptors[key]) Object.defineProperty(Object.prototype, key, descriptors[key]);
+      else delete Object.prototype[key];
+    }
+  }
+});
+check('サポート診断JSONは継承由来の既知フィールドを保存しない',
+  supportDiagnosticsInheritedKnownFields.parsed &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsInheritedKnownFields.parsed.diagnosticsId) &&
+  supportDiagnosticsInheritedKnownFields.parsed.diagnosticsId !== 'scd-20260102-030405-006-leakse7' &&
+  supportDiagnosticsInheritedKnownFields.parsed.diagnosticsId.startsWith('scd-20260102-030405-006-') &&
+  supportDiagnosticsInheritedKnownFields.parsed.userAgent === '' &&
+  supportDiagnosticsInheritedKnownFields.parsed.downloadFailureLastMessage === '' &&
+  supportDiagnosticsInheritedKnownFields.parsed.storageUsageBytes === 0 &&
+  supportDiagnosticsInheritedKnownFields.text.includes('User agent: (unavailable)') &&
+  !supportDiagnosticsInheritedKnownFields.text.includes('support-private') &&
+  !supportDiagnosticsInheritedKnownFields.json.includes('support-private') &&
+  !supportDiagnosticsInheritedKnownFields.text.includes('987654321') &&
+  !supportDiagnosticsInheritedKnownFields.json.includes('987654321'),
+  JSON.stringify(supportDiagnosticsInheritedKnownFields));
+const supportDiagnosticsHasOwnPolluted = await page.evaluate(() => {
+  const hasOwnDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
+  const platformDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'platform');
+  const result = {};
+  try {
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+      configurable: true,
+      value() { throw new Error('support-private-has-own-secret'); },
+    });
+    Object.defineProperty(Object.prototype, 'platform', {
+      configurable: true,
+      value: 'support-private-inherited-platform',
+    });
+    const source = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: '2.9',
+      diagnosticsId: 'scd-20260102-030405-006-own0001',
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+      userAgent: 'ua-' + 'z'.repeat(400),
+      secureContext: 'true',
+      storageUsageBytes: '123.9',
+    };
+    const text = window.SimpleCAD.supportDiagnosticsText(source);
+    const json = window.SimpleCAD.supportDiagnosticsJson(source);
+    const parsed = JSON.parse(json);
+    result.text = text;
+    result.json = json;
+    result.parsed = parsed;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    try {
+      if (hasOwnDescriptor) Object.defineProperty(Object.prototype, 'hasOwnProperty', hasOwnDescriptor);
+      else delete Object.prototype.hasOwnProperty;
+    } catch (e) {}
+    try {
+      if (platformDescriptor) Object.defineProperty(Object.prototype, 'platform', platformDescriptor);
+      else delete Object.prototype.platform;
+    } catch (e) {}
+  }
+  return result;
+});
+check('サポート診断JSONはhasOwnProperty汚染下でもown判定と型分類を保つ',
+  !supportDiagnosticsHasOwnPolluted.error &&
+  supportDiagnosticsHasOwnPolluted.parsed &&
+  supportDiagnosticsHasOwnPolluted.parsed.diagnosticsId === 'scd-20260102-030405-006-own0001' &&
+  supportDiagnosticsHasOwnPolluted.parsed.diagnosticsSchemaVersion === 2 &&
+  supportDiagnosticsHasOwnPolluted.parsed.userAgent.length === 240 &&
+  supportDiagnosticsHasOwnPolluted.parsed.userAgent.startsWith('ua-') &&
+  supportDiagnosticsHasOwnPolluted.parsed.secureContext === true &&
+  supportDiagnosticsHasOwnPolluted.parsed.storageUsageBytes === 123 &&
+  supportDiagnosticsHasOwnPolluted.parsed.platform === '' &&
+  supportDiagnosticsHasOwnPolluted.text.includes('Platform: (unavailable)') &&
+  !supportDiagnosticsHasOwnPolluted.text.includes('support-private') &&
+  !supportDiagnosticsHasOwnPolluted.json.includes('support-private'),
+  JSON.stringify(supportDiagnosticsHasOwnPolluted));
+const startupSupportDiagnosticsHasOwnPollutedPage = await browser.newPage({ viewport: { width: 600, height: 420 } });
+const startupSupportDiagnosticsHasOwnPollutedErrors = [];
+startupSupportDiagnosticsHasOwnPollutedPage.on('pageerror', e => startupSupportDiagnosticsHasOwnPollutedErrors.push('pageerror: ' + e.message));
+startupSupportDiagnosticsHasOwnPollutedPage.on('console', m => { if (m.type() === 'error') startupSupportDiagnosticsHasOwnPollutedErrors.push(m.text()); });
+await startupSupportDiagnosticsHasOwnPollutedPage.addInitScript(() => {
+  Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+    configurable: true,
+    value() { throw new Error('support-private-startup-has-own-secret'); },
+  });
+  Object.defineProperty(Object.prototype, 'platform', {
+    configurable: true,
+    value: 'support-private-startup-inherited-platform',
+  });
+});
+await startupSupportDiagnosticsHasOwnPollutedPage.goto(url);
+await startupSupportDiagnosticsHasOwnPollutedPage.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.supportDiagnosticsJson === 'function', null, { timeout: 5000 });
+const startupSupportDiagnosticsHasOwnPolluted = await startupSupportDiagnosticsHasOwnPollutedPage.evaluate(() => {
+  const source = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: '2.9',
+    diagnosticsId: 'scd-20260102-030405-006-preown1',
+    diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    userAgent: 'startup-ua-' + 's'.repeat(400),
+    storageUsageBytes: '456.7',
+  };
+  const text = window.SimpleCAD.supportDiagnosticsText(source);
+  const json = window.SimpleCAD.supportDiagnosticsJson(source);
+  const parsed = JSON.parse(json);
+  return { text, json, parsed, apiReady: typeof window.SimpleCAD.supportDiagnosticsText === 'function' };
+});
+await startupSupportDiagnosticsHasOwnPollutedPage.close();
+check('起動前hasOwnProperty汚染下でもサポート診断のown判定と型分類を保つ',
+  startupSupportDiagnosticsHasOwnPollutedErrors.length === 0 &&
+  startupSupportDiagnosticsHasOwnPolluted.apiReady === true &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.diagnosticsId === 'scd-20260102-030405-006-preown1' &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.diagnosticsSchemaVersion === 2 &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.userAgent.length === 240 &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.userAgent.startsWith('startup-ua-') &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.storageUsageBytes === 456 &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.platform === '' &&
+  startupSupportDiagnosticsHasOwnPolluted.text.includes('Platform: (unavailable)') &&
+  !startupSupportDiagnosticsHasOwnPolluted.text.includes('support-private') &&
+  !startupSupportDiagnosticsHasOwnPolluted.json.includes('support-private'),
+  JSON.stringify({ startupSupportDiagnosticsHasOwnPolluted, startupSupportDiagnosticsHasOwnPollutedErrors }));
+const supportDiagnosticsInvalidIdAndTime = await page.evaluate(() => {
+  const diagnostics = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: 1,
+    diagnosticsId: 'support-private-invalid-id',
+    diagnosticsGeneratedAt: 'not-a-valid-date',
+    drawingDataIncluded: true,
+  };
+  const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+  const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+  const parsed = JSON.parse(json);
+  const textId = (text.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+  const textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+  return { text, json, parsed, textId, textGeneratedAt };
+});
+check('サポート診断JSONは不正なIDと生成時刻を安定形式へ置き換える',
+  supportDiagnosticsInvalidIdAndTime.parsed &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsInvalidIdAndTime.parsed.diagnosticsId) &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsInvalidIdAndTime.textId) &&
+  Number.isFinite(Date.parse(supportDiagnosticsInvalidIdAndTime.parsed.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportDiagnosticsInvalidIdAndTime.textGeneratedAt)) &&
+  supportDiagnosticsInvalidIdAndTime.parsed.drawingDataIncluded === false &&
+  !supportDiagnosticsInvalidIdAndTime.json.includes('support-private-invalid-id') &&
+  !supportDiagnosticsInvalidIdAndTime.text.includes('support-private-invalid-id') &&
+  !supportDiagnosticsInvalidIdAndTime.json.includes('not-a-valid-date') &&
+  !supportDiagnosticsInvalidIdAndTime.text.includes('not-a-valid-date'),
+  JSON.stringify(supportDiagnosticsInvalidIdAndTime));
+const supportDiagnosticsBrokenRandomApis = await page.evaluate(() => {
+  const originalRandom = Math.random;
+  const cryptoDescriptor = Object.getOwnPropertyDescriptor(window, 'crypto');
+  const result = {};
+  try {
+    Object.defineProperty(window, 'crypto', {
+      configurable: true,
+      value: {
+        getRandomValues() { throw new Error('support-private-crypto-random-secret'); },
+      },
+    });
+    Math.random = () => 'support-private-math-random-secret';
+    const diagnostics = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: 1,
+      diagnosticsId: 'support-private-random-id',
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    };
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+    const parsed = JSON.parse(json);
+    result.text = text;
+    result.json = json;
+    result.textId = (text.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+    result.parsedId = parsed.diagnosticsId || '';
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Math.random = originalRandom;
+    try {
+      if (cryptoDescriptor) Object.defineProperty(window, 'crypto', cryptoDescriptor);
+      else delete window.crypto;
+    } catch (e) {}
+  }
+  return result;
+});
+check('サポート診断IDは乱数APIが不正値でも安定形式へ落ちる',
+  !supportDiagnosticsBrokenRandomApis.error &&
+  supportDiagnosticsBrokenRandomApis.textId === 'scd-20260102-030405-006-0000000' &&
+  supportDiagnosticsBrokenRandomApis.parsedId === 'scd-20260102-030405-006-0000000' &&
+  !supportDiagnosticsBrokenRandomApis.text.includes('support-private') &&
+  !supportDiagnosticsBrokenRandomApis.json.includes('support-private') &&
+  !supportDiagnosticsBrokenRandomApis.text.includes('NaN') &&
+  !supportDiagnosticsBrokenRandomApis.json.includes('NaN'),
+  JSON.stringify(supportDiagnosticsBrokenRandomApis));
+const supportDiagnosticsBrokenDateSerialization = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { throw new Error('support-private-date-iso-secret'); };
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+    const parsed = JSON.parse(json);
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.text = text;
+    result.json = json;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+  }
+  return result;
+});
+check('サポート診断はDate.toISOString故障下でも有効な時刻を出す',
+  !supportDiagnosticsBrokenDateSerialization.error &&
+  Number.isFinite(Date.parse(supportDiagnosticsBrokenDateSerialization.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportDiagnosticsBrokenDateSerialization.textGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportDiagnosticsBrokenDateSerialization.parsedGeneratedAt)) &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsBrokenDateSerialization.parsedId) &&
+  !supportDiagnosticsBrokenDateSerialization.text.includes('support-private-date-iso-secret') &&
+  !supportDiagnosticsBrokenDateSerialization.json.includes('support-private-date-iso-secret'),
+  JSON.stringify(supportDiagnosticsBrokenDateSerialization));
+const supportAndSaveRejectBrokenDateIsoString = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { return 'support-private-date-iso-string-secret'; };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+  }
+  return result;
+});
+check('Date.toISOStringが不正文字列を返しても診断/保存時刻へ採用しない',
+  !supportAndSaveRejectBrokenDateIsoString.error &&
+  supportAndSaveRejectBrokenDateIsoString.saved === true &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.textGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.parsedGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.dumpSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.storedSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.metaSavedAt)) &&
+  !JSON.stringify(supportAndSaveRejectBrokenDateIsoString).includes('support-private-date-iso-string-secret'),
+  JSON.stringify(supportAndSaveRejectBrokenDateIsoString));
+const supportAndSaveRejectBrokenUtcGetter = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const originalGetUTCFullYear = Date.prototype.getUTCFullYear;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { return 'support-private-date-iso-string-secret'; };
+    Date.prototype.getUTCFullYear = function () { return 'support-private-date-getter-secret'; };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const storedRaw = localStorage.getItem('simplecad.autosave.v1') || '';
+    const metaRaw = localStorage.getItem('simplecad.autosave.meta.v1');
+    const stored = storedRaw ? JSON.parse(storedRaw) : {};
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.saved = saved;
+    result.metaRaw = metaRaw;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+    result.storedRaw = storedRaw;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+    Date.prototype.getUTCFullYear = originalGetUTCFullYear;
+  }
+  return result;
+});
+check('UTC Date getterが不正値を返しても診断/保存時刻へ採用しない',
+  !supportAndSaveRejectBrokenUtcGetter.error &&
+  supportAndSaveRejectBrokenUtcGetter.saved === true &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveRejectBrokenUtcGetter.parsedId) &&
+  supportAndSaveRejectBrokenUtcGetter.parsedId.startsWith('scd-19700101-000000-000-') &&
+  supportAndSaveRejectBrokenUtcGetter.dumpSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveRejectBrokenUtcGetter.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  typeof supportAndSaveRejectBrokenUtcGetter.metaRaw === 'string' &&
+  supportAndSaveRejectBrokenUtcGetter.metaRaw.includes('1970-01-01T00:00:00.000Z') &&
+  !JSON.stringify(supportAndSaveRejectBrokenUtcGetter).includes('support-private-date-iso-string-secret') &&
+  !JSON.stringify(supportAndSaveRejectBrokenUtcGetter).includes('support-private-date-getter-secret'),
+  JSON.stringify(supportAndSaveRejectBrokenUtcGetter));
+const supportAndSaveRejectBrokenGetTime = await page.evaluate(() => {
+  const originalGetTime = Date.prototype.getTime;
+  const result = {};
+  try {
+    Date.prototype.getTime = function () { return 'support-private-date-gettime-secret'; };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const storedRaw = localStorage.getItem('simplecad.autosave.v1') || '{}';
+    const metaRaw = localStorage.getItem('simplecad.autosave.meta.v1') || '{}';
+    const stored = JSON.parse(storedRaw);
+    const meta = JSON.parse(metaRaw);
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+    result.storedRaw = storedRaw;
+    result.metaRaw = metaRaw;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getTime = originalGetTime;
+  }
+  return result;
+});
+check('Date.getTimeが不正値を返しても診断/保存時刻へ採用しない',
+  !supportAndSaveRejectBrokenGetTime.error &&
+  supportAndSaveRejectBrokenGetTime.saved === true &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.textGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.parsedGeneratedAt)) &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveRejectBrokenGetTime.parsedId) &&
+  !supportAndSaveRejectBrokenGetTime.parsedId.startsWith('scd-00000000-000000-000-') &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.dumpSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.storedSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.metaSavedAt)) &&
+  !JSON.stringify(supportAndSaveRejectBrokenGetTime).includes('support-private-date-gettime-secret'),
+  JSON.stringify(supportAndSaveRejectBrokenGetTime));
+const supportAndSaveFallbackWhenClockUnavailable = await page.evaluate(() => {
+  const RealDate = window.Date;
+  const result = {};
+  function BrokenClockDate(...args) {
+    if (new.target) {
+      if (!args.length) throw new Error('support-private-date-now-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenClockDate, RealDate);
+  BrokenClockDate.prototype = RealDate.prototype;
+  BrokenClockDate.now = () => 'support-private-date-now-secret';
+  BrokenClockDate.parse = RealDate.parse;
+  BrokenClockDate.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenClockDate;
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('Date.nowと既定Dateコンストラクタが使えなくても診断/保存時刻は安全に決まる',
+  !supportAndSaveFallbackWhenClockUnavailable.error &&
+  supportAndSaveFallbackWhenClockUnavailable.saved === true &&
+  supportAndSaveFallbackWhenClockUnavailable.diagnosticsGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.textGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.parsedGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.dumpSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.metaSavedAt === '1970-01-01T00:00:00.000Z' &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveFallbackWhenClockUnavailable.parsedId) &&
+  supportAndSaveFallbackWhenClockUnavailable.parsedId.startsWith('scd-19700101-000000-000-') &&
+  !JSON.stringify(supportAndSaveFallbackWhenClockUnavailable).includes('support-private-date-now-secret'),
+  JSON.stringify(supportAndSaveFallbackWhenClockUnavailable));
+const supportAndSaveFallbackWhenDefaultDateInvalid = await page.evaluate(() => {
+  const RealDate = window.Date;
+  const result = {};
+  function InvalidDefaultDate(...args) {
+    if (new.target) {
+      if (!args.length) return new RealDate(NaN);
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(InvalidDefaultDate, RealDate);
+  InvalidDefaultDate.prototype = RealDate.prototype;
+  InvalidDefaultDate.now = () => 'support-private-invalid-date-now-secret';
+  InvalidDefaultDate.parse = RealDate.parse;
+  InvalidDefaultDate.UTC = RealDate.UTC;
+  try {
+    window.Date = InvalidDefaultDate;
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('既定DateコンストラクタがInvalid Dateを返しても診断/保存時刻は安全に決まる',
+  !supportAndSaveFallbackWhenDefaultDateInvalid.error &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.saved === true &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.diagnosticsGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.parsedGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.metaSavedAt === '1970-01-01T00:00:00.000Z' &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveFallbackWhenDefaultDateInvalid.parsedId) &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.parsedId.startsWith('scd-19700101-000000-000-') &&
+  !JSON.stringify(supportAndSaveFallbackWhenDefaultDateInvalid).includes('support-private-invalid-date-now-secret'),
+  JSON.stringify(supportAndSaveFallbackWhenDefaultDateInvalid));
+const supportAndSaveFallbackWhenDateConstructionUnavailable = await page.evaluate(() => {
+  const RealDate = window.Date;
+  const result = {};
+  function BrokenDateConstruction(...args) {
+    if (new.target) throw new Error('support-private-date-construction-secret');
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenDateConstruction, RealDate);
+  BrokenDateConstruction.prototype = RealDate.prototype;
+  BrokenDateConstruction.now = () => 'support-private-date-construction-now-secret';
+  BrokenDateConstruction.parse = RealDate.parse;
+  BrokenDateConstruction.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenDateConstruction;
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('Dateコンストラクタが全て使えなくても診断/保存時刻とIDは安全に決まる',
+  !supportAndSaveFallbackWhenDateConstructionUnavailable.error &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.saved === true &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.diagnosticsGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.textGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.parsedGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.dumpSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.metaSavedAt === '1970-01-01T00:00:00.000Z' &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveFallbackWhenDateConstructionUnavailable.parsedId) &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.parsedId.startsWith('scd-19700101-000000-000-') &&
+  !JSON.stringify(supportAndSaveFallbackWhenDateConstructionUnavailable).includes('support-private-date-construction-secret'),
+  JSON.stringify(supportAndSaveFallbackWhenDateConstructionUnavailable));
+check('サポート診断情報は取得時刻と表示環境を報告する',
+  appSupportMetadata.diagnostics &&
   Number.isFinite(Date.parse(appSupportMetadata.diagnostics.diagnosticsGeneratedAt)) &&
   typeof appSupportMetadata.diagnostics.timeZone === 'string' &&
   /^[a-z][a-z0-9+.-]*:$/.test(appSupportMetadata.diagnostics.appProtocol) &&
@@ -2468,6 +3103,69 @@ check('空メタデータJSONは現在図面を保持して拒否する',
   projectVersionGuard.emptyVersion.message.includes('未対応') &&
   JSON.stringify(projectVersionGuard.emptyVersion.ids) === JSON.stringify(projectVersionGuard.legacyIds),
   JSON.stringify(projectVersionGuard));
+const projectSavedAtBrokenDateSerialization = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { throw new Error('support-private-project-date-iso-secret'); };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.dumpSavedAt = dumped.savedAt;
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+  }
+  return result;
+});
+check('保存JSONと自動保存メタはDate.toISOString故障下でも有効な保存時刻を持つ',
+  !projectSavedAtBrokenDateSerialization.error &&
+  projectSavedAtBrokenDateSerialization.saved === true &&
+  Number.isFinite(Date.parse(projectSavedAtBrokenDateSerialization.dumpSavedAt)) &&
+  Number.isFinite(Date.parse(projectSavedAtBrokenDateSerialization.storedSavedAt)) &&
+  Number.isFinite(Date.parse(projectSavedAtBrokenDateSerialization.metaSavedAt)),
+  JSON.stringify(projectSavedAtBrokenDateSerialization));
+const autosaveFailureBrokenDateSerialization = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const originalSetItem = Storage.prototype.setItem;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { throw new Error('support-private-autosave-date-iso-secret'); };
+    Storage.prototype.setItem = function () { throw new DOMException('quota exceeded', 'QuotaExceededError'); };
+    result.saved = window.SimpleCAD.saveNow();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    result.failureAt = diagnostics.autosaveFailureLastAt;
+    result.failurePending = diagnostics.autosaveFailurePending;
+    result.failureName = diagnostics.autosaveFailureLastName;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Storage.prototype.setItem = originalSetItem;
+    Date.prototype.toISOString = originalToISOString;
+  }
+  try {
+    result.recovered = window.SimpleCAD.saveNow();
+  } catch (e) {
+    result.recoverError = String(e && e.message || e);
+  }
+  return result;
+});
+check('自動保存失敗診断はDate.toISOString故障下でも有効な失敗時刻を持つ',
+  !autosaveFailureBrokenDateSerialization.error &&
+  autosaveFailureBrokenDateSerialization.saved === false &&
+  autosaveFailureBrokenDateSerialization.failurePending === true &&
+  autosaveFailureBrokenDateSerialization.failureName === 'QuotaExceededError' &&
+  Number.isFinite(Date.parse(autosaveFailureBrokenDateSerialization.failureAt)) &&
+  autosaveFailureBrokenDateSerialization.recovered === true &&
+  !autosaveFailureBrokenDateSerialization.recoverError,
+  JSON.stringify(autosaveFailureBrokenDateSerialization));
 
 // --- G: SVG生成 ---
 const svg = await page.evaluate(() => window.SimpleCAD.buildSVGString());
@@ -4734,6 +5432,43 @@ check('PDF書き出しはInfo辞書に出所メタデータを含む',
   pdfInfo && pdfInfo.hasInfo && pdfInfo.hasProducer && pdfInfo.hasCreator &&
   pdfInfo.hasPublicUrl && pdfInfo.hasCreationDate,
   JSON.stringify(pdfInfo));
+const pdfInfoBrokenStringDate = await page.evaluate(async () => {
+  const RealDate = window.Date;
+  const result = {};
+  function BrokenStringDate(...args) {
+    if (new.target) {
+      if (typeof args[0] === 'string') throw new Error('support-private-date-string-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenStringDate, RealDate);
+  BrokenStringDate.prototype = RealDate.prototype;
+  BrokenStringDate.now = RealDate.now.bind(RealDate);
+  BrokenStringDate.parse = RealDate.parse;
+  BrokenStringDate.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenStringDate;
+    const blob = await window.SimpleCAD.buildPDFBlob();
+    const buf = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
+    const full = new TextDecoder('latin1').decode(buf);
+    result.hasCreationDate = /\/CreationDate \(D:\d{14}Z\)/.test(full);
+    result.hasModDate = /\/ModDate \(D:\d{14}Z\)/.test(full);
+    result.size = buf.length;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('PDF書き出しは文字列Dateコンストラクタ故障下でもInfo日付を生成する',
+  !pdfInfoBrokenStringDate.error &&
+  pdfInfoBrokenStringDate.size > 1000 &&
+  pdfInfoBrokenStringDate.hasCreationDate &&
+  pdfInfoBrokenStringDate.hasModDate &&
+  !JSON.stringify(pdfInfoBrokenStringDate).includes('support-private-date-string-secret'),
+  JSON.stringify(pdfInfoBrokenStringDate));
 check('PDF MIMEがapplication/pdf', pdfInfo && pdfInfo.type === 'application/pdf');
 const pdfChunkIteratorRecoveryErrorsBefore = consoleErrors.length;
 const pdfChunkIteratorRecovery = await page.evaluate(async () => {
@@ -10471,6 +11206,250 @@ check('同じ秒内の連続書き出しでもミリ秒付きファイル名で�
   sameSecondExportFilenames.downloads[0].name !== sameSecondExportFilenames.downloads[1].name &&
   sameSecondExportFilenames.revoked.length === 2,
   JSON.stringify(sameSecondExportFilenames));
+const filenameDateConstructorFailure = await page.evaluate(async () => {
+  const RealDate = window.Date;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  function BrokenDefaultDate(...args) {
+    if (new.target) {
+      if (!args.length) throw new Error('support-private-date-constructor-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenDefaultDate, RealDate);
+  BrokenDefaultDate.prototype = RealDate.prototype;
+  BrokenDefaultDate.now = RealDate.now.bind(RealDate);
+  BrokenDefaultDate.parse = RealDate.parse;
+  BrokenDefaultDate.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenDefaultDate;
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:date-constructor-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'brokenDateFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    const supportTextOk = window.SimpleCAD.downloadSupportDiagnostics();
+    const supportJsonOk = window.SimpleCAD.downloadSupportDiagnosticsJson();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 4 || revoked.length < 4); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.supportTextOk = supportTextOk;
+    result.supportJsonOk = supportJsonOk;
+    result.savedAt = saveJson.savedAt;
+    result.blobTypes = blobs.map(blob => blob && blob.type);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+const filenameDateConstructorFailureNames = filenameDateConstructorFailure.downloads.map(item => item.name);
+check('保存/診断/書き出しファイル名はDateコンストラクタ故障下でも安全に決まる',
+  !filenameDateConstructorFailure.error &&
+  filenameDateConstructorFailure.supportTextOk === true &&
+  filenameDateConstructorFailure.supportJsonOk === true &&
+  filenameDateConstructorFailure.downloads.length === 4 &&
+  filenameDateConstructorFailureNames.some(name => PROJECT_JSON_FILENAME_RE.test(name)) &&
+  filenameDateConstructorFailureNames.some(name => SUPPORT_DIAGNOSTICS_FILENAME_RE.test(name)) &&
+  filenameDateConstructorFailureNames.some(name => SUPPORT_DIAGNOSTICS_JSON_FILENAME_RE.test(name)) &&
+  filenameDateConstructorFailureNames.some(name => EXPORT_FILENAME_RE('svg').test(name)) &&
+  Number.isFinite(Date.parse(filenameDateConstructorFailure.savedAt)) &&
+  filenameDateConstructorFailure.revoked.length === 4 &&
+  !JSON.stringify(filenameDateConstructorFailure).includes('support-private-date-constructor-secret'),
+  JSON.stringify(filenameDateConstructorFailure));
+const filenameFullDateConstructionFailure = await page.evaluate(async () => {
+  const RealDate = window.Date;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  function BrokenDateConstruction(...args) {
+    if (new.target) throw new Error('support-private-date-construction-filename-secret');
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenDateConstruction, RealDate);
+  BrokenDateConstruction.prototype = RealDate.prototype;
+  BrokenDateConstruction.now = () => 'support-private-date-construction-filename-now-secret';
+  BrokenDateConstruction.parse = RealDate.parse;
+  BrokenDateConstruction.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenDateConstruction;
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:full-date-construction-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'fullDateBrokenFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    const supportTextOk = window.SimpleCAD.downloadSupportDiagnostics();
+    const supportJsonOk = window.SimpleCAD.downloadSupportDiagnosticsJson();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 4 || revoked.length < 4); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.supportTextOk = supportTextOk;
+    result.supportJsonOk = supportJsonOk;
+    result.savedAt = saveJson.savedAt || '';
+    result.blobTypes = blobs.map(blob => blob && blob.type);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+const filenameFullDateConstructionFailureNames = filenameFullDateConstructionFailure.downloads.map(item => item.name);
+check('Dateコンストラクタが全て使えなくても保存/診断/書き出しファイル名は安定時刻へ落ちる',
+  !filenameFullDateConstructionFailure.error &&
+  filenameFullDateConstructionFailure.supportTextOk === true &&
+  filenameFullDateConstructionFailure.supportJsonOk === true &&
+  filenameFullDateConstructionFailure.downloads.length === 4 &&
+  filenameFullDateConstructionFailureNames.includes('simplecad-19700101-000000-000.json') &&
+  filenameFullDateConstructionFailureNames.includes('simplecad-19700101-000000-000.svg') &&
+  filenameFullDateConstructionFailureNames.some(name => /^simplecad-scd-19700101-000000-000-[a-z0-9]{7}-support\.txt$/.test(name)) &&
+  filenameFullDateConstructionFailureNames.some(name => /^simplecad-scd-19700101-000000-000-[a-z0-9]{7}-support\.json$/.test(name)) &&
+  filenameFullDateConstructionFailure.savedAt === '1970-01-01T00:00:00.000Z' &&
+  filenameFullDateConstructionFailure.revoked.length === 4 &&
+  !JSON.stringify(filenameFullDateConstructionFailure).includes('support-private-date-construction-filename-secret') &&
+  !JSON.stringify(filenameFullDateConstructionFailure).includes('support-private-date-construction-filename-now-secret'),
+  JSON.stringify(filenameFullDateConstructionFailure));
+const filenameLocalDateGetterFailure = await page.evaluate(async () => {
+  const originalGetFullYear = Date.prototype.getFullYear;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  try {
+    Date.prototype.getFullYear = function () { return 'support-private-local-date-getter-secret'; };
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:local-date-getter-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'brokenLocalGetterFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 2 || revoked.length < 2); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.savedAt = saveJson.savedAt || '';
+    result.blobTypes = blobs.map(blob => blob && blob.type);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getFullYear = originalGetFullYear;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+check('ローカルDate getterが不正値を返しても保存/書き出しファイル名へ採用しない',
+  !filenameLocalDateGetterFailure.error &&
+  filenameLocalDateGetterFailure.downloads.length === 2 &&
+  filenameLocalDateGetterFailure.downloads.some(item => item.name === 'simplecad-project.json') &&
+  filenameLocalDateGetterFailure.downloads.some(item => item.name === 'simplecad-project.svg') &&
+  Number.isFinite(Date.parse(filenameLocalDateGetterFailure.savedAt)) &&
+  filenameLocalDateGetterFailure.revoked.length === 2 &&
+  !JSON.stringify(filenameLocalDateGetterFailure).includes('support-private-local-date-getter-secret'),
+  JSON.stringify(filenameLocalDateGetterFailure));
+const filenameGetTimeFailure = await page.evaluate(async () => {
+  const originalGetTime = Date.prototype.getTime;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  try {
+    Date.prototype.getTime = function () { return 'support-private-date-gettime-secret'; };
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:gettime-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'brokenGetTimeFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 2 || revoked.length < 2); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.savedAt = saveJson.savedAt || '';
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getTime = originalGetTime;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+check('Date.getTimeが不正値を返しても保存/書き出しファイル名は日時付きにできる',
+  !filenameGetTimeFailure.error &&
+  filenameGetTimeFailure.downloads.length === 2 &&
+  filenameGetTimeFailure.downloads.some(item => PROJECT_JSON_FILENAME_RE.test(item.name)) &&
+  filenameGetTimeFailure.downloads.some(item => EXPORT_FILENAME_RE('svg').test(item.name)) &&
+  filenameGetTimeFailure.downloads.every(item => !/^simplecad-project\./.test(item.name)) &&
+  Number.isFinite(Date.parse(filenameGetTimeFailure.savedAt)) &&
+  filenameGetTimeFailure.revoked.length === 2 &&
+  !JSON.stringify(filenameGetTimeFailure).includes('support-private-date-gettime-secret'),
+  JSON.stringify(filenameGetTimeFailure));
 const pngExportProvenance = await page.evaluate(async () => {
   window.SimpleCAD.clearAll();
   window.SimpleCAD.addShape({ id: 'pngProvenanceRect', type: 'rect', x: 0, y: 0, w: 28, h: 18, stroke: '#000', strokeWidth: 1, fill: null });
@@ -11662,6 +12641,385 @@ check('バックアップ復旧は保存時刻を通知し通常メタデータ�
   autosaveBackupRecovery.activeSavedAt === autosaveBackupRecovery.backupSavedAt &&
   /\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}/.test(autosaveBackupRecovery.msg),
   JSON.stringify(autosaveBackupRecovery));
+const autosaveBackupRecoveryBrokenDateParse = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalParse = Date.parse;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateParseBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  let restored = null;
+  const result = {};
+  try {
+    Date.parse = function () { throw new Error('support-private-date-parse-secret'); };
+    restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.restored = restored;
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.parse = originalParse;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はDate.parse故障下でも保存時刻メタデータを使える',
+  !autosaveBackupRecoveryBrokenDateParse.error &&
+  autosaveBackupRecoveryBrokenDateParse.restored === true &&
+  autosaveBackupRecoveryBrokenDateParse.activeId === 'dateParseBackup' &&
+  autosaveBackupRecoveryBrokenDateParse.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenDateParse.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenDateParse.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenDateParse).includes('support-private-date-parse-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenDateParse));
+const autosaveBackupRecoveryBrokenStringDate = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const RealDate = window.Date;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateStringBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  function BrokenStringDate(...args) {
+    if (new.target) {
+      if (typeof args[0] === 'string') throw new Error('support-private-date-string-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenStringDate, RealDate);
+  BrokenStringDate.prototype = RealDate.prototype;
+  BrokenStringDate.now = RealDate.now.bind(RealDate);
+  BrokenStringDate.parse = RealDate.parse;
+  BrokenStringDate.UTC = RealDate.UTC;
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    window.Date = BrokenStringDate;
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧は文字列Dateコンストラクタ故障下でも保存時刻メタデータを使える',
+  !autosaveBackupRecoveryBrokenStringDate.error &&
+  autosaveBackupRecoveryBrokenStringDate.restored === true &&
+  autosaveBackupRecoveryBrokenStringDate.activeId === 'dateStringBackup' &&
+  autosaveBackupRecoveryBrokenStringDate.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenStringDate.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenStringDate.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenStringDate).includes('support-private-date-string-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenStringDate));
+const autosaveBackupRecoveryBrokenDateUtc = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalUtc = Date.UTC;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateUtcBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    Date.UTC = function () { return 0; };
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.UTC = originalUtc;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はDate.UTC故障下でも保存時刻表示を誤らない',
+  !autosaveBackupRecoveryBrokenDateUtc.error &&
+  autosaveBackupRecoveryBrokenDateUtc.restored === true &&
+  autosaveBackupRecoveryBrokenDateUtc.activeId === 'dateUtcBackup' &&
+  autosaveBackupRecoveryBrokenDateUtc.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenDateUtc.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenDateUtc.msg.includes('自動保存バックアップから復元') &&
+  !autosaveBackupRecoveryBrokenDateUtc.msg.includes('1970') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenDateUtc).includes('support-private-date-utc-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenDateUtc));
+const autosaveBackupRecoveryBrokenGetTime = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalGetTime = Date.prototype.getTime;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateGetTimeBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    Date.prototype.getTime = function () { return 'support-private-date-gettime-secret'; };
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getTime = originalGetTime;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はDate.getTime故障下でも保存時刻表示を誤らない',
+  !autosaveBackupRecoveryBrokenGetTime.error &&
+  autosaveBackupRecoveryBrokenGetTime.restored === true &&
+  autosaveBackupRecoveryBrokenGetTime.activeId === 'dateGetTimeBackup' &&
+  autosaveBackupRecoveryBrokenGetTime.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenGetTime.msg.includes('2024/02/03') &&
+  /\d{2}:\d{2}/.test(autosaveBackupRecoveryBrokenGetTime.msg) &&
+  autosaveBackupRecoveryBrokenGetTime.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenGetTime).includes('support-private-date-gettime-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenGetTime));
+const autosaveBackupRecoveryBrokenLocalDateGetter = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalGetFullYear = Date.prototype.getFullYear;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'localGetterBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    Date.prototype.getFullYear = function () { return 'support-private-local-date-getter-secret'; };
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getFullYear = originalGetFullYear;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はローカルDate getter故障下でも保存時刻表示を誤らない',
+  !autosaveBackupRecoveryBrokenLocalDateGetter.error &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.restored === true &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.activeId === 'localGetterBackup' &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.msg.includes('04:05') &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenLocalDateGetter).includes('support-private-local-date-getter-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenLocalDateGetter));
+const autosaveBackupRejectsInvalidSavedAtBrokenStringDate = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const RealDate = window.Date;
+  const invalidSavedAt = 'support-private-invalid-date-string';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'invalidSavedAtBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  function BrokenStringDate(...args) {
+    if (new.target) {
+      if (typeof args[0] === 'string') throw new Error('support-private-date-string-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenStringDate, RealDate);
+  BrokenStringDate.prototype = RealDate.prototype;
+  BrokenStringDate.now = RealDate.now.bind(RealDate);
+  BrokenStringDate.parse = RealDate.parse;
+  BrokenStringDate.UTC = RealDate.UTC;
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt: invalidSavedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    window.Date = BrokenStringDate;
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeMetaRaw = localStorage.getItem(metaKey);
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('不正なバックアップ保存時刻はDate故障下でも現在時刻扱いで採用しない',
+  !autosaveBackupRejectsInvalidSavedAtBrokenStringDate.error &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.restored === true &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.activeId === 'invalidSavedAtBackup' &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.activeMetaRaw === null &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.msg.includes('直前の自動保存バックアップ') &&
+  !JSON.stringify(autosaveBackupRejectsInvalidSavedAtBrokenStringDate).includes('support-private-invalid-date-string') &&
+  !JSON.stringify(autosaveBackupRejectsInvalidSavedAtBrokenStringDate).includes('support-private-date-string-secret'),
+  JSON.stringify(autosaveBackupRejectsInvalidSavedAtBrokenStringDate));
+const autosaveBackupRejectsImpossibleSavedAt = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'impossibleSavedAtBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({
+    savedAt: '2024-02-30T04:05:06.000Z',
+    bytes: backupRaw.length,
+  }));
+  localStorage.removeItem(corruptKey);
+  const restored = window.SimpleCAD.reloadFromStore();
+  const active = JSON.parse(localStorage.getItem(key) || '{}');
+  const result = {
+    restored,
+    activeId: active.shapes && active.shapes[0] && active.shapes[0].id,
+    activeMetaRaw: localStorage.getItem(metaKey),
+    msg: document.getElementById('toast').textContent,
+  };
+  localStorage.removeItem(key);
+  localStorage.removeItem(metaKey);
+  localStorage.removeItem(backupKey);
+  localStorage.removeItem(backupMetaKey);
+  localStorage.removeItem(corruptKey);
+  return result;
+});
+check('不可能なバックアップ保存時刻はブラウザ日付丸めで採用しない',
+  autosaveBackupRejectsImpossibleSavedAt.restored === true &&
+  autosaveBackupRejectsImpossibleSavedAt.activeId === 'impossibleSavedAtBackup' &&
+  autosaveBackupRejectsImpossibleSavedAt.activeMetaRaw === null &&
+  autosaveBackupRejectsImpossibleSavedAt.msg.includes('直前の自動保存バックアップ') &&
+  !autosaveBackupRejectsImpossibleSavedAt.msg.includes('2024/03') &&
+  !JSON.stringify(autosaveBackupRejectsImpossibleSavedAt).includes('2024-02-30'),
+  JSON.stringify(autosaveBackupRejectsImpossibleSavedAt));
 check('バックアップ復旧後の正常保存は古い隔離記録を消す',
   autosaveBackupRecovery.savedAfterRestore === true &&
   autosaveBackupRecovery.corruptAfterSave === null,

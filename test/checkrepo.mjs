@@ -914,7 +914,7 @@ if (!existsSync('README.md')) {
     if (!markdownCommandLine(readme, command)) problems.push(`README.md: missing validation command ${command}`);
   }
   for (const item of [
-    { command: 'node test/verify.mjs', count: 744 },
+  { command: 'node test/verify.mjs', count: 772 },
     { command: 'node test/pwacheck.mjs', count: 31 },
     { command: 'node test/swunit.mjs', count: 44 },
     { command: 'node test/a11ycheck.mjs', count: 19 },

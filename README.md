@@ -123,7 +123,7 @@ npm install && npx playwright install chromium   # 初回のみ
 npm run ci                                   # 全検証 + リポジトリ衛生チェック
 npm run release:check                        # リリース前確認
 npm test                                     # 機能/PWA/PDF検証
-node test/verify.mjs                         # 機能テスト 744項目
+node test/verify.mjs                         # 機能テスト 772項目
 node test/pwacheck.mjs  # PWA(SW/オフライン) 31項目
 node test/pdfcheck.mjs  # 生成PDFのxrefオフセット構造検証
 node test/swunit.mjs   # Service Worker単体検証 44項目
