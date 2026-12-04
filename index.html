@@ -145,6 +145,10 @@
     font-size: 12px; color: var(--muted); white-space: nowrap; overflow-x: auto;
   }
   #status b { color: var(--text); font-weight: 600; }
+  #numBtn { font: 12px system-ui; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--accent); background: var(--panel2); color: var(--text); }
+  #numBox { position: absolute; z-index: 31; flex-direction: column; gap: 2px; }
+  #numBox input { width: 170px; padding: 4px 6px; background: rgba(15,23,42,.95); color: #fff; border: 1px solid var(--accent); border-radius: 6px; font: 13px system-ui; }
+  #numErr { color: #f87171; font-size: 11px; background: rgba(15,23,42,.9); }
 
   /* スマホ調整 */
   @media (max-width: 560px) {
@@ -292,6 +296,8 @@
     <!-- テキスト入力オーバーレイ -->
     <textarea id="textInput" rows="1" aria-label="文字入力" placeholder="文字を入力 (改行可 / Ctrl+Enterで確定)" style="display:none; position:absolute; z-index:30; background:rgba(15,23,42,.95); color:#fff; border:1px solid var(--accent); border-radius:6px; padding:4px 6px; font-size:14px; resize:both; min-width:120px; line-height:1.25; white-space:pre;"></textarea>
 
+    <div id="numBox" style="display:none"><input id="numIn" aria-label="座標・長さの数値入力" autocomplete="off" spellcheck="false" placeholder="長さ / 長さ&lt;角度 / @dx,dy / x,y"><span id="numErr" role="alert"></span></div>
+
     <!-- ツールパレット -->
     <div id="tools" role="toolbar" aria-label="作図ツール">
       <button class="tool active" data-tool="select" title="選択/移動">🖱<span class="lbl">選択</span></button>
@@ -326,6 +332,7 @@
         <label class="chk"><input type="checkbox" id="cGrid" checked> グリッド</label>
         <label class="chk"><input type="checkbox" id="cSnap" checked> グリッド吸着</label>
         <label class="chk"><input type="checkbox" id="cOsnap" checked> 端点スナップ</label>
+        <label class="chk"><input type="checkbox" id="cOrtho"> 直交モード (F8)</label>
         <label class="chk"><input type="checkbox" id="cIso"> 等角(アイソメ)グリッド</label>
         <label class="chk"><input type="checkbox" id="cLight" checked> 用紙(白)モード</label>
         <label>小数桁 <select id="gPrec">
@@ -349,6 +356,7 @@
           <button data-edit="extend" title="延長 (W)">⇥ 延長</button>
           <button data-edit="fillet" title="フィレット (N)">◠ 丸め</button>
           <button data-edit="chamfer" title="面取り (K)">◿ 面取</button>
+          <button data-edit="measure" title="測定 (Shift+M)">📏 測定</button>
         </div>
         <div id="numProps"></div>
         <div id="alignBox" style="display:none">
@@ -502,6 +510,9 @@
           <li><b>ミラー</b>(⇋ / <b>I</b>): 軸の2点をクリック(Shiftで45°刻み)。元を残すOFFで置換。文字は向きそのまま、画像は位置のみ反転</li>
           <li><b>オフセット</b>(⫽): 線・円・円弧・矩形・連線1つに距離を入力し作る側をクリック</li>
           <li><b>トリム</b>(✂ / <b>X</b>): 他の図形との交点で区切られた部分をクリックで削除。<b>延長</b>(⇥ / <b>W</b>): 線・開いた連線・円弧の端付近をクリックで次の図形まで延長。どちらもEscまで連続</li>
+          <li><b>作図中の数値入力</b>: 線・連線・矩形・円で数字を打つと入力欄が開きます。始点 <b>x,y</b>、線・連線の次点は <b>長さ</b>(カーソル方向)/ <b>長さ&lt;角度</b>(右=0°・上=90°の反時計回り)/ <b>@dx,dy</b>(相対)/ <b>x,y</b>(絶対)、矩形は <b>幅,高さ</b>(符号付き)、円は <b>半径</b>。Enterで確定(連線は続行、作図中の <b>c</b>→Enterで閉じる、空のEnterで終了。タッチはステータスバーの <b>123</b>)、Escで入力取消、もう一度Escで作図取消</li>
+          <li><b>直交モード</b>(<b>F8</b> / 右パネル): 線・連線・移動ドラッグを前の点から水平/垂直に拘束。Shiftを押している間は直交を外し、線は従来どおり45°刻み</li>
+          <li><b>測定</b>(📏 / <b>Shift+M</b>): 2点をクリック(スナップ有効)で距離・ΔX/ΔY・角度をステータスバーに表示(図形は作らない)。Escで終了</li>
           <li><b>フィレット</b>(◠ / <b>N</b>)・<b>面取り</b>(◿ / <b>K</b>): 半径/距離を入力し線を2本クリック(残す側をクリック、0で角に揃える)</li>
         </ul>
         <h3>ショートカット</h3>
@@ -542,6 +553,9 @@
     <span>グリッド <b id="sgrid">10mm</b></span>
     <span>図形 <b id="scount">0</b></span>
     <span>選択 <b id="ssel">0</b></span>
+    <span>直交 <b id="sortho">OFF</b></span>
+    <button id="numBtn" type="button" hidden aria-label="数値入力を開く" title="数値入力(座標・長さ)">123</button>
+    <span id="smeasW" hidden><b id="smeas"></b></span>
   </div>
 </div>
 
@@ -3546,7 +3560,7 @@ function setConfirmBarVisible(show) {
 function resetTransientState() {
   draft = null; polyPts = null; chainPts = null; arcDraft = null; angleDraft = null;
   dragMove = null; handleDrag = null; marquee = null; snapMarker = null; hoverScreen = null; mirrorPick = null; offsetPick = null; editPick = null;
-  setConfirmBarVisible(false);
+  setConfirmBarVisible(false); closeNumBox(false);
   const input = safeGetElementById('textInput');
   if (input) { safeSetDisplay(input, 'none'); safeSetValueByElement(input, ''); }
   textEditTarget = null;
@@ -5057,6 +5071,7 @@ function draw() {
     if (angleDraft) drawAngleDraft();
     if (marquee) drawMarquee();
     if (mirrorPick || offsetPick) drawPickPreview();
+    if (editPick && editPick.p1 && editPick.p2) drawMeasure();
     // クロスヘア(マウス操作・作図ツール時)
     if (hoverScreen && !coarsePointer && currentTool !== 'select' && currentTool !== 'erase') {
       ctx.save();
@@ -5576,6 +5591,7 @@ function drawPolyDraft() {
   const last = p[p.length - 1];
   let cw = snapMarker;
   if (!cw && hoverScreen) cw = { x: S2Wx(hoverScreen.x), y: S2Wy(hoverScreen.y) };
+  if (cw && last && orthoActive()) cw = orthoPt(last, cw);
   if (cw && last && (cw.x !== last.x || cw.y !== last.y)) {
     ctx.save();
     ctx.strokeStyle = 'rgba(125,211,252,.7)'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.lineDashOffset = 0;
@@ -6542,6 +6558,7 @@ function onToolDown(p) {
   const t = toolValue();
   if (mirrorPick || offsetPick || editPick) { pickPoint(p, true); return; }
   const w = resolvePoint(p.x, p.y);
+  if (draft && draft._kb) { onToolMove(p); return; } // 数値入力で保留した作図は次のクリックを終点にする
 
   if (t === 'select') {
     // 単一選択中はまず変形ハンドルを判定
@@ -6635,7 +6652,7 @@ function onToolDown(p) {
   else if (t === 'arc') { handleArcTap(w); }
   else if (t === 'angle') { handleAngleTap(w); }
   else if (t === 'chain') { handleChainTap(w); }
-  else if (t === 'polyline') { handlePolyTap(w); }
+  else if (t === 'polyline') { handlePolyTap(w, { x: S2Wx(p.x), y: S2Wy(p.y) }); }
   else if (t === 'text') { openTextEditor(w, null); }
   draw();
 }
@@ -6735,6 +6752,7 @@ function onToolMove(p) {
         }
       }
     }
+    if (orthoActive()) { if (Math.abs(wx - dragMove.startWorld.x) >= Math.abs(wy - dragMove.startWorld.y)) dy = 0; else dx = 0; }
     let anyMoved = false;
     for (let i = 0; i < entries.length; i++) {
       const pair = entries[i];
@@ -6771,7 +6789,7 @@ function onToolMove(p) {
         a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
       }
       ex = draft.x1 + len * Math.cos(a); ey = draft.y1 + len * Math.sin(a);
-    }
+    } else if (draft.type === 'line' && orthoEnabled()) ({ x: ex, y: ey } = orthoPt({ x: draft.x1, y: draft.y1 }, { x: ex, y: ey }));
     draft.x2 = ex; draft.y2 = ey;
   } else if (draft.type === 'rect') {
     let ex = w.x, ey = w.y;
@@ -6820,6 +6838,12 @@ function onToolUp(p) {
     dragMove = null; return;
   }
   if (!draft) return;
+  if (p && ['line', 'rect', 'circle'].includes(draft.type)) {
+    const box = safeGetElementById('numBox');
+    if (box && box.style.display === 'flex' && safeString(safeProp(safeGetElementById('numIn'), 'value', ''), '').trim()) {
+      draft._kb = 1; return; // 入力が残っている間は保留。Escで入力を消した後も始点を残す
+    }
+  }
   const s = draft; draft = null; snapMarker = null;
   const layerId = activeLayerForCreate();
   if (!layerId) { draw(); return; }
@@ -6849,11 +6873,14 @@ function onToolUp(p) {
 }
 
 // ---- ポリライン ----
-function handlePolyTap(w) {
+function handlePolyTap(w, raw) {
   if (!polyPts) { polyPts = [{ x: w.x, y: w.y }]; setConfirmBarVisible(true); return; }
-  // 始点近接で閉じて確定
+  // スナップ後の点が始点に近ければ閉じる。直交中は投影点と生のカーソル位置の両方を確認する
   const first = polyPts[0];
-  if (polyPts.length >= 2 && Math.hypot(w.x - first.x, w.y - first.y) * viewScale() < 12) {
+  const ortho = raw && orthoActive();
+  if (ortho) w = orthoPt(polyPts[polyPts.length - 1], w);
+  const nearStart = p => Math.hypot(p.x - first.x, p.y - first.y) * viewScale() < 12;
+  if (raw && polyPts.length >= 2 && nearStart(w) && (!ortho || nearStart(raw))) {
     commitPoly(true); return;
   }
   polyPts.push({ x: w.x, y: w.y });
@@ -6879,6 +6906,89 @@ function commitPoly(closed) {
   setConfirmBarVisible(false);
   draw();
 }
+// ---- 作図中の数値入力(線・連線・矩形・円)。座標とΔは画面表示のX/Y、角度は右=0°・上=90°の反時計回り ----
+function numBase() {
+  if (polyPts) return polyPts[polyPts.length - 1];
+  const d = draft, t = d && d.type;
+  return t === 'line' ? { x: d.x1, y: d.y1 } : t === 'rect' ? { x: d._ox, y: d._oy } : t === 'circle' ? { x: d.cx, y: d.cy } : null;
+}
+function openNumBox(ch) {
+  const b = safeGetElementById('numBox'), i = safeGetElementById('numIn'), h = hoverScreen || { x: 40, y: viewH - 90 };
+  if (!b || !i) return;
+  b.style.left = Math.max(0, Math.min(viewW - 180, h.x + 16)) + 'px'; b.style.top = Math.max(0, Math.min(viewH - 50, h.y + 16)) + 'px';
+  safeSetDisplay(b, 'flex'); safeSetValueByElement(i, ch); safeSetTextById('numErr', ''); focusElement(i);
+}
+function closeNumBox(refocus) {
+  const b = safeGetElementById('numBox');
+  if (!b || b.style.display === 'none') return;
+  safeSetDisplay(b, 'none'); safeSetValueByElement(safeGetElementById('numIn'), '');
+  if (refocus) focusElement(cv);
+}
+// 入力を適用。エラー文字列(成功時は'')を返す。図形は既存のマウス確定経路(onToolUp/handlePolyTap)で作るので取消は1回
+function numCommit(raw) {
+  const t = toolValue(), s = safeString(raw, '').normalize('NFKC').replace(/、/g, ',').trim().replace(/\s*([,<@])\s*/g, '$1'), base = numBase();
+  const N = '([-+]?(?:\\d+\\.?\\d*|\\.\\d+))', m = re => s.match(new RegExp('^' + re + '$')), r9 = v => Math.round(v * 1e9) / 1e9;
+  let k, pt = null;
+  if (!base) {
+    if (!(k = m(N + ',' + N))) return '始点を x,y で入力してください';
+    if (!activeLayerForCreate()) return 'レイヤーがロックされています';
+    const x = +k[1], y = +k[2];
+    if (t === 'polyline') handlePolyTap({ x, y });
+    else draft = t === 'line' ? { type: t, x1: x, y1: y, x2: x, y2: y, _kb: 1 } : t === 'rect' ? { type: t, x, y, w: 0, h: 0, _ox: x, _oy: y, _kb: 1 } : { type: 'circle', cx: x, cy: y, r: 0, _kb: 1 };
+    draw(); return '';
+  }
+  if (polyPts && /^c$/i.test(s)) { if (polyPts.length < 3) return '閉じるには3点以上が必要です'; commitPoly(true); return ''; }
+  if (t === 'circle') {
+    if (!(k = m(N)) || !(+k[1] >= 0.01)) return '半径(正の数)を入力してください';
+    draft.r = +k[1]; onToolUp(); return '';
+  }
+  if ((k = m((t === 'rect' ? '@?' : '@') + N + ',' + N))) pt = { x: base.x + +k[1], y: base.y + +k[2] };
+  else if (t === 'rect') return '幅,高さ を入力してください';
+  else if ((k = m(N + ',' + N))) pt = { x: +k[1], y: +k[2] };
+  else if ((k = m(N + '<' + N))) { const a = k[2] * Math.PI / 180; pt = { x: base.x + k[1] * Math.cos(a), y: base.y - k[1] * Math.sin(a) }; }
+  else if ((k = m(N))) {
+    let c = snapMarker || (hoverScreen && { x: S2Wx(hoverScreen.x), y: S2Wy(hoverScreen.y) });
+    if (c && orthoActive()) c = orthoPt(base, c); // 確定時点の直交設定で方向を決める
+    const dx = c ? c.x - base.x : 0, dy = c ? c.y - base.y : 0, l = Math.hypot(dx, dy);
+    pt = l > 1e-9 ? { x: base.x + k[1] * dx / l, y: base.y + k[1] * dy / l } : { x: base.x + +k[1], y: base.y }; // 方向未定なら+X
+  } else return '形式: 長さ / 長さ<角度 / @dx,dy / x,y';
+  pt = { x: r9(pt.x), y: r9(pt.y) };
+  if (!isFinite(pt.x) || !isFinite(pt.y)) return '数値が大きすぎます';
+  if (t === 'rect') {
+    if (Math.abs(pt.x - base.x) < 0.01 || Math.abs(pt.y - base.y) < 0.01) return '幅と高さは0にできません';
+    Object.assign(draft, { x: Math.min(base.x, pt.x), y: Math.min(base.y, pt.y), w: Math.abs(pt.x - base.x), h: Math.abs(pt.y - base.y) });
+    onToolUp(); return '';
+  }
+  if (Math.hypot(pt.x - base.x, pt.y - base.y) < 0.01) return '長さが0です';
+  if (polyPts) { handlePolyTap(pt); draw(); return ''; }
+  draft.x2 = pt.x; draft.y2 = pt.y; onToolUp(); return '';
+}
+{
+  const i = safeGetElementById('numIn');
+  safeAddEventListener(i, 'keydown', e => {
+    const k = keyEventKey(e);
+    if (keyEventFlag(e, 'isComposing') || safeProp(e, 'keyCode', 0) === 229) return; // IME変換中は確定/取消しない
+    if (k === 'Escape') { preventKeyDefault(e); stopKeyPropagation(e); closeNumBox(true); }
+    else if (k === 'Enter') {
+      preventKeyDefault(e);
+      const v = safeString(safeProp(i, 'value', ''), '').trim();
+      if (!v) { closeNumBox(true); if (polyPts) commitPoly(false); return; }
+      const err = numCommit(v);
+      if (err) safeSetTextById('numErr', err); else closeNumBox(true);
+    }
+  });
+  safeAddEventListener(i, 'blur', () => closeNumBox(false));
+  safeAddEventListener(safeGetElementById('numBtn'), 'click', () => { if (!(mirrorPick || offsetPick || editPick || isModalOpen())) openNumBox(''); }); // タッチ端末用(画面キーボードを出す)
+}
+// ---- 直交モード(F8)。端末ごとの設定としてlocalStorageに保存(図面データには含めない) ----
+const ORTHO_KEY = 'simplecad.ortho.v1';
+let orthoOn = null;
+function orthoEnabled() { if (orthoOn === null) orthoOn = safeStorageGet(ORTHO_KEY) === '1'; return orthoOn; }
+function orthoActive() { return orthoEnabled() && !shiftHeld; } // Shift中は直交を外す(線はShiftの45°拘束が優先)
+function orthoPt(b, p) { return Math.abs(p.x - b.x) >= Math.abs(p.y - b.y) ? { x: p.x, y: b.y } : { x: b.x, y: p.y }; }
+function syncOrtho() { safeSetTextById('sortho', orthoEnabled() ? 'ON' : 'OFF'); safeSetCheckedById('cOrtho', orthoEnabled()); }
+function setOrtho(on) { orthoOn = !!on; safeStorageSet(ORTHO_KEY, on ? '1' : '0'); syncOrtho(); toast('直交モード ' + (on ? 'ON' : 'OFF')); if (draft && hoverScreen) onToolMove(hoverScreen); draw(); }
+safeSetHandler(safeGetElementById('cOrtho'), 'onchange', e => setOrtho(controlChecked(e, safeGetElementById('cOrtho'), orthoEnabled())));
 // ---- 連続寸法(チェーン) ----
 function handleChainTap(w) {
   if (!chainPts) { chainPts = [{ x: w.x, y: w.y }]; setConfirmBarVisible(true); return; }
@@ -7128,6 +7238,7 @@ function applyToolButton(button) {
 function updateCursor() {
   const currentTool = toolValue();
   safeSetCursor(cv, currentTool === 'select' ? 'default' : currentTool === 'erase' ? 'pointer' : 'crosshair');
+  const nb = safeGetElementById('numBtn'); if (nb) nb.hidden = !['line', 'polyline', 'rect', 'circle'].includes(currentTool);
 }
 
 // プロパティ
@@ -8793,14 +8904,15 @@ function mirrorSelection(a, b, keep = true) {
   if (ch) pushHistory();
   draw(); return ch;
 }
+function dropDrafts() { draft = polyPts = chainPts = arcDraft = angleDraft = null; closeNumBox(false); setConfirmBarVisible(false); } // 点指定モード開始時は作図途中を確定せず取り消す
 function startMirror() {
   if (!mirrorTargets().length) return;
-  offsetPick = editPick = null; mirrorPick = {};
+  dropDrafts(); offsetPick = editPick = null; mirrorPick = {};
   toast('ミラー: 軸の2点をクリック(Shiftで45°刻み、Escで取消)'); draw();
 }
 function pickPoint(p, down) {
   const o = offsetPick, m = mirrorPick;
-  if (editPick) { if (down) editClick({ x: S2Wx(p.x), y: S2Wy(p.y) }); return; }
+  if (editPick) { if (editPick.m === 'measure') measurePick(p, down); else if (down) editClick({ x: S2Wx(p.x), y: S2Wy(p.y) }); return; }
   if (o) { // 側の判定なので吸着しない
     o.pt = { x: S2Wx(p.x), y: S2Wy(p.y) };
     if (down) { offsetPick = null; applyOffset(o.id, o.d, o.pt); } else scheduleDraw();
@@ -8818,6 +8930,24 @@ function pickPoint(p, down) {
   let keep = true; try { keep = !k || !!k.checked; } catch (e) {}
   mirrorPick = null; snapMarker = null;
   mirrorSelection(m.p1, q, keep);
+}
+// 測定: 2点(スナップ有効)の距離・ΔX/ΔY・角度(右=0°・上=90°)を表示。図形は作らず、次のクリックで測り直す
+function measurePick(p, down) {
+  const e = editPick, q = resolvePoint(p.x, p.y);
+  if (!e.p1 || e.done) { if (down) { e.p1 = q; e.p2 = null; e.done = 0; } scheduleDraw(); return; }
+  e.p2 = q;
+  if (down) {
+    const dx = q.x - e.p1.x, dy = q.y - e.p1.y, f = v => +v.toFixed(3);
+    const t = `距離 ${f(Math.hypot(dx, dy))} mm  ΔX ${f(dx)}  ΔY ${f(dy)}  角度 ${(((-Math.atan2(dy, dx) * 180 / Math.PI) % 360 + 360) % 360).toFixed(2)}°`;
+    e.done = 1; safeSetTextById('smeas', t); const w = safeGetElementById('smeasW'); if (w) w.hidden = false; toast(t);
+  }
+  scheduleDraw();
+}
+function drawMeasure() {
+  const e = editPick, a = e.p1, b = e.p2;
+  ctx.save(); ctx.strokeStyle = '#facc15'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.beginPath();
+  ctx.moveTo(W2Sx(a.x), W2Sy(a.y)); ctx.lineTo(W2Sx(b.x), W2Sy(b.y)); ctx.stroke(); ctx.restore();
+  showMeasure((W2Sx(a.x) + W2Sx(b.x)) / 2, (W2Sy(a.y) + W2Sy(b.y)) / 2 - 14, fmtLen(Math.hypot(b.x - a.x, b.y - a.y)) + ' mm');
 }
 function drawPickPreview() {
   const gs = [], m = mirrorPick, o = offsetPick;
@@ -8853,7 +8983,7 @@ function runOffset() {
   ofVals[m] = raw; closeOffsetDlg();
   if (m !== 'offset') { startEditPick(m, d); return; }
   if (!s) return;
-  mirrorPick = editPick = null; offsetPick = { id: s.id, d };
+  dropDrafts(); mirrorPick = editPick = null; offsetPick = { id: s.id, d };
   toast('オフセット: 作る側をクリック(Escで取消)'); draw();
 }
 // 新図形のプロパティか失敗理由。連線はマイター結合(マイター長>4dの鋭角は面取り)
@@ -9149,9 +9279,9 @@ function cornerLines(id1, p1, id2, p2, r, ch) {
   if (add) { const ns = sanitizeShape({ ...cloneShapeData(S[0]), ...add, id: uid(), group: null, rot: 0 }); if (ns) addShapeWithLimit(ns); }
   pushHistory(); draw(); return '';
 }
-const EDIT_TXT = { trim: 'トリム: 削除する部分をクリック', extend: '延長: 延ばす端の近くをクリック', fillet: 'フィレット: 線を2本クリック', chamfer: '面取り: 線を2本クリック' };
+const EDIT_TXT = { measure: '測定: 2点をクリック', trim: 'トリム: 削除する部分をクリック', extend: '延長: 延ばす端の近くをクリック', fillet: 'フィレット: 線を2本クリック', chamfer: '面取り: 線を2本クリック' };
 function startEditPick(m, d) {
-  mirrorPick = offsetPick = null; editPick = { m, d };
+  dropDrafts(); mirrorPick = offsetPick = null; editPick = { m, d };
   toast(EDIT_TXT[m] + '(Escで終了)'); draw();
 }
 function editClick(w) {
@@ -9521,6 +9651,10 @@ safeAddEventListener(window, 'keydown', e => {
     else if (mod && !alt && (keyLower === 's' || keyLower === 'o')) preventKeyDefault(e); // ブラウザ標準動作のみ抑止(保存/読込は実行しない)
     return;
   }
+  if (key === 'F8') { preventKeyDefault(e); setOrtho(!orthoEnabled()); return; }
+  // 線・連線・矩形・円ツールでは数字等の入力で数値入力欄を開く(選択ツール等のショートカットは奪わない)
+  const nk = safeString(key, '').normalize('NFKC');
+  if (!mod && !alt && !keyEventFlag(e, 'isComposing') && (/^[0-9.@+-]$/.test(nk) || (polyPts && /^c$/i.test(nk))) && ['line', 'polyline', 'rect', 'circle'].includes(toolValue()) && !(mirrorPick || offsetPick || editPick)) { preventKeyDefault(e); openNumBox(nk); return; }
   if (mod && !alt && keyLower === 's') { preventKeyDefault(e); downloadProjectJSON(); return; }
   if (mod && !alt && keyLower === 'o') { preventKeyDefault(e); openFilePicker('fileInput', '読み込み失敗: ファイル選択を開始できませんでした'); return; }
   if (mod && keyLower === 'z') { preventKeyDefault(e); shift ? redo() : undo(); }
@@ -9547,6 +9681,7 @@ safeAddEventListener(window, 'keydown', e => {
   if (key === '?') { preventKeyDefault(e); toggleHelp(); return; }
   if (!mod && (key === 'f' || key === 'F')) { preventKeyDefault(e); fitView(); return; }
   if (!mod && !alt && keyLower === 'i' && toolValue() === 'select') { preventKeyDefault(e); startMirror(); return; }
+  if (!mod && !alt && shift && keyLower === 'm') { preventKeyDefault(e); startEditPick('measure'); return; }
   const em = !mod && !alt && { x: 'trim', w: 'extend', n: 'fillet', k: 'chamfer' }[keyLower];
   if (em) { preventKeyDefault(e); editAction(em); return; }
   // ツール切替(単独キー)
@@ -14824,7 +14959,7 @@ function syncPrefsUI() {
   const style = normalizeStyle();
   safeSetCheckedById('cGrid', gridShowEnabled());
   safeSetCheckedById('cSnap', gridSnapEnabled());
-  safeSetCheckedById('cOsnap', gridOsnapEnabled());
+  safeSetCheckedById('cOsnap', gridOsnapEnabled()); syncOrtho();
   safeSetCheckedById('cIso', gridIsoEnabled());
   safeSetCheckedById('cLight', lightModeEnabled());
   safeSetValueById('gPrec', String(Number.isInteger(safeProp(ui, 'precision', 1)) ? safeProp(ui, 'precision', 1) : 1));

@@ -26816,6 +26816,196 @@ let escMenu = {};
 check('ミラー: 軸指定中に書出メニューを開いてもEsc1回でメニューと軸指定の両方を閉じる',
   escMenu.open === 'block' && escMenu.menu === 'none' && JSON.stringify(escMenu.xs) === '[[20,40]]', JSON.stringify(escMenu));
 await page.evaluate(() => window.SimpleCAD.clearAll());
+// --- 作図中の数値入力(D) / 直交モード F8(O) / 測定(M) ---
+{
+  const shp = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => { const r = v => Math.round(v * 1e6) / 1e6; return s.type === 'line' ? ['line', r(s.x1), r(s.y1), r(s.x2), r(s.y2)] : s.type === 'rect' ? ['rect', r(s.x), r(s.y), r(s.w), r(s.h)] : s.type === 'circle' ? ['circle', r(s.cx), r(s.cy), r(s.r)] : s.type === 'polyline' ? ['poly', s.points.map(q => [r(q.x), r(q.y)])] : [s.type]; }));
+  const setup = async (tool) => {
+    await page.evaluate((t) => { const S = window.SimpleCAD; S.clearAll(); S.setTool(t); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, tool);
+    const [cx, cy] = await w2c(-20, 20); await page.mouse.move(mbox.x + cx, mbox.y + cy); await page.focus('#cv');
+  };
+  const typeNum = async (t) => { await page.keyboard.type(t); await page.keyboard.press('Enter'); };
+  const boxShown = () => page.evaluate(() => { const b = document.getElementById('numBox'); return !!b && getComputedStyle(b).display !== 'none'; });
+  const clickW = async (x, y) => { const [cx, cy] = await w2c(x, y); await page.mouse.click(mbox.x + cx, mbox.y + cy); };
+  const ne = {};
+  await setup('line'); await typeNum('0,0'); await typeNum('100<0');
+  ne.polar0 = await shp(); ne.closed = !(await boxShown());
+  await page.keyboard.press('Control+z'); ne.undo = await shp();
+  await setup('line'); await typeNum('0,0'); await typeNum('@30,40'); ne.rel = await shp();
+  await setup('line'); await typeNum('0,0'); await typeNum('50<90'); ne.up = await shp();
+  ne.upScreen = await page.evaluate(() => { const S = window.SimpleCAD, s = S.dumpJSON().shapes[0], v = S.state.view; return s ? s.y2 * v.scale + v.offsetY < s.y1 * v.scale + v.offsetY : null; });
+  await setup('line'); await typeNum('10,10'); { const [cx, cy] = await w2c(10, 60); await page.mouse.move(mbox.x + cx, mbox.y + cy); } await typeNum('20'); ne.dir = await shp();
+  check('数値入力: 線 0,0 → 100<0 で(0,0)-(100,0)、入力欄は閉じ1回の取消で消える / @30,40 は相対(長さ50) / 50<90 は画面上向き / 長さのみはカーソル方向',
+    JSON.stringify(ne.polar0) === '[["line",0,0,100,0]]' && ne.closed && JSON.stringify(ne.undo) === '[]' &&
+    JSON.stringify(ne.rel) === '[["line",0,0,30,40]]' && JSON.stringify(ne.up) === '[["line",0,0,0,-50]]' && ne.upScreen === true &&
+    JSON.stringify(ne.dir) === '[["line",10,10,10,30]]', JSON.stringify(ne));
+  const np = {};
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await typeNum('@0,30'); np.mid = await shp(); await page.keyboard.press('Enter'); np.poly = await shp();
+  await page.keyboard.press('Control+z'); np.undo = await shp();
+  await setup('rect'); await typeNum('0,0'); await typeNum('40,-20'); np.rect = await shp();
+  await setup('circle'); await typeNum('10,10'); await typeNum('5'); np.circle = await shp();
+  check('数値入力: 連線は3点を入力しEnterで確定(1回の取消)、矩形は角+w,h(符号付き)、円は中心+半径',
+    JSON.stringify(np.mid) === '[]' && JSON.stringify(np.poly) === '[["poly",[[0,0],[50,0],[50,30]]]]' && JSON.stringify(np.undo) === '[]' &&
+    JSON.stringify(np.rect) === '[["rect",0,-20,40,20]]' && JSON.stringify(np.circle) === '[["circle",10,10,5]]', JSON.stringify(np));
+  const nv = {};
+  await setup('line'); await typeNum('0,0'); await page.keyboard.type('1'); await page.fill('#numIn', 'abc', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter');
+  nv.err = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); nv.open = await boxShown(); nv.shapes = await shp();
+  await page.keyboard.press('Escape'); nv.esc1 = await boxShown();
+  await page.keyboard.press('Escape'); await typeNum('30');
+  nv.err2 = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); await page.keyboard.press('Escape');
+  await clickW(70, 0); nv.after = await shp();
+  check('数値入力: 不正値 abc はインラインエラーで図形なし、Esc1回目で入力取消・2回目で作図取消(始点のない状態に戻る)',
+    nv.err.length > 0 && nv.open && JSON.stringify(nv.shapes) === '[]' && nv.esc1 === false && nv.err2.length > 0 && JSON.stringify(nv.after) === '[]', JSON.stringify(nv));
+  const ns = {};
+  await setup('select'); await page.evaluate((ST) => { const S = window.SimpleCAD; S.addShape({ id: 'nk', type: 'line', x1: 0, y1: 0, x2: 50, y2: 0, ...ST }); S.select('nk'); S.draw(); }, ST);
+  await page.keyboard.press('5'); ns.sel = await boxShown();
+  await page.keyboard.press('k'); ns.dlg = await page.evaluate(() => document.getElementById('offsetDlg').style.display); await page.keyboard.press('Escape');
+  await page.focus('#cv'); await page.keyboard.press('l'); ns.tool = await page.evaluate(() => window.SimpleCAD.state.tool);
+  await page.keyboard.press('?'); await page.keyboard.press('1'); ns.modal = await boxShown(); await page.keyboard.press('Escape');
+  await page.click('#pWidth'); await page.keyboard.press('2'); ns.otherInput = await boxShown(); await page.focus('#cv');
+  check('数値入力: 選択ツールでは数字で開かずK等の既存ショートカットが効く、モーダル表示中・他の入力欄では開かない',
+    ns.sel === false && ns.dlg === 'flex' && ns.tool === 'line' && ns.modal === false && ns.otherInput === false, JSON.stringify(ns));
+  const ni = {};
+  await setup('line'); await typeNum('0,0'); await page.keyboard.type('1'); await page.fill('#numIn', '１００＜９０', { timeout: 2000 }).catch(() => {});
+  await page.evaluate(() => document.getElementById('numIn')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true })));
+  ni.composing = await shp(); await page.keyboard.press('Enter'); ni.done = await shp();
+  check('数値入力: IME変換中のEnterでは確定せず、全角の「１００＜９０」も受け付ける',
+    JSON.stringify(ni.composing) === '[]' && JSON.stringify(ni.done) === '[["line",0,0,0,-100]]', JSON.stringify(ni));
+  // 直交モード
+  const no = {};
+  await setup('line'); await page.keyboard.press('F8');
+  no.on = await page.evaluate(() => [(document.getElementById('sortho') || {}).textContent, !!(document.getElementById('cOrtho') || {}).checked, localStorage.getItem('simplecad.ortho.v1')]);
+  { const [ax, ay] = await w2c(0, 0), [bx, by] = await w2c(100, 30); await drawDrag(page, mbox, ax, ay, bx, by); }
+  no.line = await shp();
+  await page.evaluate(() => { const S = window.SimpleCAD; S.setTool('polyline'); });
+  await clickW(0, 0); await clickW(50, 20); await page.keyboard.press('Enter'); no.poly = (await shp())[1];
+  await page.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'om', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' }); S.draw(); });
+  { const [ax, ay] = await w2c(50, 0), [bx, by] = await w2c(80, 12); await drawDrag(page, mbox, ax, ay, bx, by); }
+  no.move = await shp();
+  await page.keyboard.press('F8');
+  no.off = await page.evaluate(() => [(document.getElementById('sortho') || {}).textContent, localStorage.getItem('simplecad.ortho.v1')]);
+  check('直交モード: F8でON(ステータス・チェック・保存)、線は(0,0)→(100,30)が(100,0)に、連線の次点と移動ドラッグも水平/垂直に拘束、F8でOFF',
+    JSON.stringify(no.on) === '["ON",true,"1"]' && JSON.stringify(no.line) === '[["line",0,0,100,0]]' && JSON.stringify(no.poly) === '["poly",[[0,0],[50,0]]]' &&
+    JSON.stringify(no.move) === '[["line",30,0,130,0]]' && JSON.stringify(no.off) === '["OFF","0"]', JSON.stringify(no));
+  await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  // 測定
+  const nm = { btn: !!(await page.$('#editBox button[data-edit="measure"]')) };
+  await setup('select'); await page.keyboard.press('Shift+M');
+  nm.tool = await page.evaluate(() => window.SimpleCAD.state.tool);
+  await clickW(0, 0); await clickW(30, -40);
+  nm.text = await page.evaluate(() => (document.getElementById('smeas') || {}).textContent || '');
+  nm.toast = await page.evaluate(() => document.getElementById('toast').textContent);
+  nm.shapes = await shp();
+  await page.keyboard.press('Escape'); await clickW(0, 0); await clickW(10, 0);
+  nm.after = await page.evaluate(() => (document.getElementById('smeas') || {}).textContent || '');
+  nm.shapes2 = await shp();
+  check('測定: Shift+M→2点クリックで距離50・ΔX/ΔY・角度53.13°(画面上で反時計回り)を表示し図形は作らない、Escで終了',
+    nm.btn && nm.tool === 'select' && /距離 50 mm/.test(nm.text) && /ΔX 30/.test(nm.text) && /ΔY -40/.test(nm.text) && /53\.13°/.test(nm.text) && nm.toast === nm.text &&
+    JSON.stringify(nm.shapes) === '[]' && nm.after === nm.text && JSON.stringify(nm.shapes2) === '[]', JSON.stringify(nm));
+  // レビュー指摘(3a)
+  const rv = {};
+  await setup('line'); await typeNum('0,0'); { const [cx, cy] = await w2c(50, 10); await page.mouse.move(mbox.x + cx, mbox.y + cy); }
+  await page.keyboard.press('Shift+M'); await clickW(0, 0); rv.measureLine = await shp(); await page.keyboard.press('Escape');
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await page.click('#editBox button[data-edit="trim"]'); await page.keyboard.press('Escape'); await page.focus('#cv'); await page.keyboard.press('Enter'); rv.trimPoly = await shp();
+  check('数値入力: 作図途中に測定/トリム等の指定モードを始めると作図を取り消す(未完成の線・連線を確定しない)',
+    JSON.stringify(rv.measureLine) === '[]' && JSON.stringify(rv.trimPoly) === '[]', JSON.stringify(rv));
+  const rp = {};
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await typeNum('1,1'); await page.keyboard.press('Enter'); rp.near = await shp();
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await typeNum('50,30'); await typeNum('c'); rp.closed = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.closed, s.points.length]));
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await page.keyboard.type('1'); await page.fill('#numIn', 'C', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter');
+  rp.err = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); rp.two = await shp();
+  check('数値入力: 連線の入力点は始点の近くでも自動で閉じず、c で明示的に閉じる(2点ではエラー)',
+    JSON.stringify(rp.near) === '[["poly",[[0,0],[50,0],[1,1]]]]' && JSON.stringify(rp.closed) === '[[true,3]]' && rp.err.length > 0 && JSON.stringify(rp.two) === '[]', JSON.stringify(rp));
+  const ro = {};
+  await setup('line'); await typeNum('0,0'); { const [cx, cy] = await w2c(40, 30); await page.mouse.move(mbox.x + cx, mbox.y + cy); }
+  await page.keyboard.press('F8'); ro.preview = await page.evaluate(() => { const c = document.getElementById('cOrtho'); return c && c.checked; });
+  await typeNum('50'); ro.line = await shp(); await page.keyboard.press('F8'); await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  check('数値入力: F8で直交に切り替えた直後の長さ入力は現在の直交拘束でカーソル方向を決める',
+    ro.preview === true && JSON.stringify(ro.line) === '[["line",0,0,50,0]]', JSON.stringify(ro));
+  const rw = {};
+  await setup('rect'); await typeNum('0,0'); await page.keyboard.type('1'); await page.fill('#numIn', '10 20,5', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter');
+  rw.err = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); rw.bad = await shp();
+  await page.fill('#numIn', ' 10 , -5 ', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter'); rw.ok = await shp();
+  check('数値入力: 数値の途中の空白はエラー、区切りの前後の空白は許容',
+    rw.err.length > 0 && JSON.stringify(rw.bad) === '[]' && JSON.stringify(rw.ok) === '[["rect",0,-5,10,5]]', JSON.stringify(rw));
+  const rb = {};
+  await setup('select'); rb.sel = await page.evaluate(() => { const b = document.getElementById('numBtn'); return !!b && !b.hidden; });
+  await page.evaluate(() => window.SimpleCAD.setTool('circle')); rb.circle = await page.evaluate(() => { const b = document.getElementById('numBtn'); return !!b && !b.hidden; });
+  if (rb.circle) { await page.click('#numBtn'); rb.focus = await page.evaluate(() => document.activeElement && document.activeElement.id); await page.keyboard.type('5,5'); await page.keyboard.press('Enter'); await typeNum('3'); }
+  rb.shapes = await shp();
+  check('数値入力: 線・連線・矩形・円ツールではタップ用「123」ボタンで入力欄を開ける(選択ツールでは非表示)',
+    rb.sel === false && rb.circle === true && rb.focus === 'numIn' && JSON.stringify(rb.shapes) === '[["circle",5,5,3]]', JSON.stringify(rb));
+  const moveW = async (x, y) => { const [cx, cy] = await w2c(x, y); await page.mouse.move(mbox.x + cx, mbox.y + cy); };
+  const dragNum = async (tool, x, y, value) => {
+    await setup(tool); await moveW(0, 0); await page.mouse.down();
+    await moveW(x, y); await page.keyboard.type(value); await page.mouse.up();
+    return { released: await shp(), open: await boxShown() };
+  };
+  const rd = [];
+  for (const [tool, x, y, value] of [['line', 30, 0, '50'], ['rect', 30, 20, '50,10'], ['circle', 30, 0, '50']]) {
+    const result = await dragNum(tool, x, y, value);
+    await page.keyboard.press('Enter');
+    result.done = await shp();
+    result.err = await page.evaluate(() => document.getElementById('numErr').textContent);
+    rd.push(result);
+  }
+  // Escは入力だけ取り消し、始点を残す。次のクリックで終点を確定する。
+  const re = await dragNum('line', 30, 0, '50');
+  await page.keyboard.press('Escape'); re.closed = !(await boxShown());
+  await moveW(70, 0); re.moved = await shp();
+  await clickW(70, 0); re.done = await shp();
+  check('数値入力: ドラッグを離しても入力中は保留し、Enterで数値を確定、Esc後は次のクリックで確定',
+    rd.every(r => r.released.length === 0 && r.open && r.err === '') &&
+    JSON.stringify(rd.map(r => r.done)) === '[[["line",0,0,50,0]],[["rect",0,0,50,10]],[["circle",0,0,50]]]' &&
+    re.closed && re.moved.length === 0 && JSON.stringify(re.done) === '[["line",0,0,70,0]]', JSON.stringify({ rd, re }));
+  await setup('polyline'); await page.keyboard.press('F8');
+  const orthoPoly = async (points, y) => {
+    await setup('polyline');
+    for (const point of points) await typeNum(point);
+    await clickW(0, y);
+    const tapped = await shp();
+    await page.keyboard.press('Enter');
+    return { tapped, done: await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.closed, s.points.map(p => [p.x, p.y])])) };
+  };
+  const diagonal = ['0,0', '50,0', '50,4'], aligned = ['0,0', '0,30', '50,30', '50,0'];
+  const rc = { far: await orthoPoly(diagonal, 20), near: await orthoPoly(['0,0', '50,0', '50,8'], 1),
+    projected: await orthoPoly(aligned, 20), closed: await orthoPoly(aligned, 1) };
+  await page.keyboard.press('F8'); await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  check('直交モード: 連線はカーソルと投影点の両方が始点から12px未満のときだけ自動で閉じる',
+    [rc.far, rc.near, rc.projected].every(r => r.tapped.length === 0) && rc.closed.tapped.length === 1 &&
+    JSON.stringify(rc.far.done) === '[[false,[[0,0],[50,0],[50,4],[0,4]]]]' &&
+    JSON.stringify(rc.near.done) === '[[false,[[0,0],[50,0],[50,8],[0,8]]]]' &&
+    JSON.stringify(rc.projected.done) === '[[false,[[0,0],[0,30],[50,30],[50,0],[0,0]]]]' &&
+    JSON.stringify(rc.closed.done) === '[[true,[[0,0],[0,30],[50,30],[50,0]]]]', JSON.stringify(rc));
+  const tapPoly = async (scale, grid, ortho, points, end) => {
+    await setup('polyline');
+    const savedGrid = await page.evaluate(({ scale, grid }) => {
+      const { view, grid: currentGrid } = window.SimpleCAD.state;
+      const saved = { snap: currentGrid.snap, osnap: currentGrid.osnap, iso: currentGrid.iso, step: currentGrid.step };
+      view.scale = scale;
+      Object.assign(currentGrid, { osnap: false, iso: false, ...grid });
+      return saved;
+    }, { scale, grid });
+    if (ortho) await page.keyboard.press('F8');
+    for (const point of points) await clickW(...point);
+    await clickW(...end);
+    const dump = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.closed, s.points.map(p => [p.x, p.y])]));
+    const tapped = await dump();
+    await page.keyboard.press('Enter');
+    const done = await dump();
+    if (ortho) await page.keyboard.press('F8');
+    await page.evaluate(grid => { Object.assign(window.SimpleCAD.state.grid, grid); localStorage.removeItem('simplecad.ortho.v1'); }, savedGrid);
+    return { tapped, done };
+  };
+  const gridClose = await tapPoly(8, { snap: true, step: 10 }, false, [[0,0],[20,0],[20,20]], [3,2]);
+  check('直交OFF: 拡大時もグリッドスナップ点が始点なら連線を自動で閉じる',
+    JSON.stringify(gridClose.tapped) === '[[true,[[0,0],[20,0],[20,20]]]]' &&
+    JSON.stringify(gridClose.done) === JSON.stringify(gridClose.tapped), JSON.stringify(gridClose));
+  const orthoClose = await tapPoly(4, { snap: false }, true, [[0,0],[50,0],[50,50],[0,50]], [0.3,0.4]);
+  check('直交ON・スナップOFF: カーソルと投影点が始点に近ければ連線を自動で閉じる',
+    JSON.stringify(orthoClose.tapped) === '[[true,[[0,0],[50,0],[50,50],[0,50]]]]' &&
+    JSON.stringify(orthoClose.done) === JSON.stringify(orthoClose.tapped), JSON.stringify(orthoClose));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
 
   // 後始末
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
