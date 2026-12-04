@@ -28,6 +28,13 @@ async function drawDrag(page, box, x1, y1, x2, y2) {
   await page.mouse.up();
 }
 
+// 回転文字の基準点: 未回転枠の (x, y+oy) を枠中心まわりに rot 回した位置(アプリの文字回転は枠中心基準)
+const rotatedTextAnchor = async (t, oy) => {
+  const c = await page.evaluate(s => window.SimpleCAD.transformAPI.shapeCenter(s), t);
+  const a = t.rot || 0, dx = t.x - c.x, dy = t.y + oy - c.y;
+  return { x: c.x + dx * Math.cos(a) - dy * Math.sin(a), y: c.y + dx * Math.sin(a) + dy * Math.cos(a) };
+};
+
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
 
@@ -20703,6 +20710,7 @@ const svgRotateParsed = await page.evaluate(() => {
     text: out[4]
   };
 });
+  const svgRotTextAnchor = await rotatedTextAnchor(svgRotateParsed.text, 0);
   check('SVG rotateを座標へ反映し表現不能な図形はポリライン化する',
     Math.abs(svgRotateParsed.lineOrigin.x1) < 1e-9 &&
     Math.abs(svgRotateParsed.lineOrigin.y1 - 10) < 1e-9 &&
@@ -20724,8 +20732,8 @@ const svgRotateParsed = await page.evaluate(() => {
       Math.abs(svgRotateParsed.circle.points[0].x) < 1e-9 &&
       Math.abs(svgRotateParsed.circle.points[0].y - 15) < 1e-9 &&
     svgRotateParsed.text.type === 'text' &&
-    Math.abs(svgRotateParsed.text.x - 16) < 1e-9 &&
-    Math.abs(svgRotateParsed.text.y - 10) < 1e-9 &&
+    Math.abs(svgRotTextAnchor.x - 16) < 1e-9 &&
+    Math.abs(svgRotTextAnchor.y - 10) < 1e-9 &&
     Math.abs(svgRotateParsed.text.rot - Math.PI / 2) < 1e-9,
       JSON.stringify(svgRotateParsed));
   const svgTextRotateRoundTrip = await page.evaluate(() => {
@@ -20739,7 +20747,7 @@ const svgRotateParsed = await page.evaluate(() => {
   });
   check('SVG取り込みの回転テキストは再書き出しでも回転を保持する',
     Math.abs(svgTextRotateRoundTrip.text.rot - Math.PI / 2) < 1e-9 &&
-    /<text\b[^>]*transform="rotate\(90\.00\b/.test(svgTextRotateRoundTrip.exported),
+    /<g transform="rotate\(90\.00\d* [^"]*">\s*<text\b/.test(svgTextRotateRoundTrip.exported),
     JSON.stringify(svgTextRotateRoundTrip));
   const svgSkewParsed = await page.evaluate(() => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg">' +
@@ -24075,6 +24083,7 @@ const dxfBlockAttributes = await page.evaluate(() => {
     def: texts.find(s => s.text === 'DEFAULT') || null,
   };
 });
+const attrAnchor = dxfBlockAttributes.override ? await rotatedTextAnchor(dxfBlockAttributes.override, dxfBlockAttributes.override.fontSize) : { x: NaN, y: NaN };
 check('DXF INSERT付随ATTRIBを文字として取り込みATTDEF既定値の二重表示を避ける',
   dxfBlockAttributes.count === 4 &&
   dxfBlockAttributes.lineLayers.includes('DOOR') &&
@@ -24083,8 +24092,8 @@ check('DXF INSERT付随ATTRIBを文字として取り込みATTDEF既定値の二
   dxfBlockAttributes.override?.text === 'Room 101' &&
   dxfBlockAttributes.override?._layerName === 'DOOR' &&
   dxfBlockAttributes.override?.stroke === '#ff0000' &&
-  Math.abs(dxfBlockAttributes.override?.x - 105) < 1e-9 &&
-  Math.abs(dxfBlockAttributes.override?.y + 58) < 1e-9 &&
+  Math.abs(attrAnchor.x - 105) < 1e-9 &&
+  Math.abs(attrAnchor.y + 55) < 1e-9 &&
   Math.abs(dxfBlockAttributes.override?.rot + Math.PI / 2) < 1e-9 &&
   dxfBlockAttributes.def?.text === 'DEFAULT' &&
   dxfBlockAttributes.def?._layerName === 'LABELS' &&
@@ -27304,6 +27313,518 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   check('ホイールズーム後の編集Undoはアクティブレイヤーを巻き戻さない',
     wheelLayer.layer === 'L1' && wheelLayer.active === 'L1' && wheelLayer.count === 0 && wheelLayer.layers === 2, JSON.stringify(wheelLayer));
   await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// --- タッチ用修飾キー(⇧拘束/⎇複製) ---
+{
+  await page.setViewportSize({ width: 500, height: 700 }); // 修飾キー群は細い画面/指操作時のみ有効
+  const touchDrag = (pts, id = 41) => page.evaluate(({ pts, id }) => {
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const mk = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: r.left + x, clientY: r.top + y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, isPrimary: true }));
+    mk('pointerdown', pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) mk('pointermove', pts[i][0], pts[i][1]);
+    const l = pts[pts.length - 1]; mk('pointerup', l[0], l[1]);
+  }, { pts, id });
+  const prep = () => page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll();
+    S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    S.setTool('line');
+  });
+  const modState = () => page.evaluate(() => ['modS', 'modA'].map(id => document.getElementById(id).getAttribute('aria-pressed') + (document.getElementById(id).classList.contains('lock') ? '+lock' : '')).join(','));
+  const lastLine = () => page.evaluate(() => { const s = window.SimpleCAD.state.shapes; const l = s[s.length - 1]; return l ? { type: l.type, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, n: s.length } : null; });
+  await prep();
+  await touchDrag([[200, 200], [250, 215], [300, 230]]);
+  const plain = await lastLine();
+  check('タッチ修飾: ⇧未ラッチのタッチ線は (100,30) 方向のまま(拘束なし)',
+    plain && plain.type === 'line' && Math.abs((plain.y2 - plain.y1) / (plain.x2 - plain.x1)) > 0.2, JSON.stringify(plain));
+  const s0 = await modState();
+  await prep(); // ツール切替は1回押しを解除するので、押すのは切替後
+  await page.evaluate(() => document.getElementById('modS').click());
+  const s1 = await modState();
+  await touchDrag([[200, 200], [250, 215], [300, 230]]);
+  const hor = await lastLine();
+  const s2 = await modState();
+  check('タッチ修飾: ⇧ラッチ中のタッチ線 (0,0)→(100,30) は Shift と同じく 0° に拘束される',
+    hor && hor.type === 'line' && Math.abs(hor.y2 - hor.y1) < 1e-9 && Math.abs(hor.x2 - hor.x1) > 50, JSON.stringify(hor));
+  check('タッチ修飾: aria-pressed は1回押しで true、1操作完了後に false へ戻る',
+    s0 === 'false,false' && s1 === 'true,false' && s2 === 'false,false', [s0, s1, s2].join(' | '));
+  await page.evaluate(() => { document.getElementById('modS').click(); document.getElementById('modS').click(); });
+  const sLock = await modState();
+  await prep();
+  await touchDrag([[200, 200], [250, 240], [300, 280]]);
+  const diag = await lastLine();
+  await prep();
+  await touchDrag([[200, 200], [250, 215], [300, 230]]);
+  const hor2 = await lastLine();
+  const sAfterLock = await modState();
+  await page.evaluate(() => document.getElementById('modS').click());
+  const sOff = await modState();
+  check('タッチ修飾: ⇧2回押しで固定(lock)され、複数の操作で 45°/0° 拘束が続き、3回押しで解除',
+    sLock === 'true+lock,false' && sAfterLock === 'true+lock,false' && sOff === 'false,false' &&
+    diag && Math.abs(Math.abs(diag.x2 - diag.x1) - Math.abs(diag.y2 - diag.y1)) < 1e-9 && hor2 && Math.abs(hor2.y2 - hor2.y1) < 1e-9,
+    JSON.stringify({ sLock, sAfterLock, sOff, diag, hor2 }));
+  // ⎇ラッチ: タッチで図形をドラッグすると複製される(原本は残る)
+  await page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll();
+    S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    S.setTool('select');
+    S.addShape({ id: 'ma', type: 'rect', x: 300, y: 300, w: 80, h: 60, stroke: '#fff', strokeWidth: 2, fill: null });
+    document.getElementById('modA').click();
+  });
+  const sA = await modState();
+  await touchDrag([[300, 330], [340, 350], [380, 370]], 42);
+  const dup = await page.evaluate(() => ({ n: window.SimpleCAD.shapeCount(), xs: window.SimpleCAD.state.shapes.map(s => s.x) }));
+  const sA2 = await modState();
+  check('タッチ修飾: ⎇ラッチ中のタッチドラッグで図形が複製され原本は残る',
+    sA === 'false,true' && dup.n === 2 && dup.xs.includes(300) && dup.xs.some(x => Math.abs(x - 380) < 1e-6) && sA2 === 'false,false',
+    JSON.stringify({ sA, dup, sA2 }));
+  await page.setViewportSize({ width: 1000, height: 700 });
+  const visible = await page.evaluate(() => getComputedStyle(document.getElementById('mods')).display);
+  check('タッチ修飾: 細い/指操作でない 1000px デスクトップ表示では修飾キー群を表示しない', visible === 'none', visible);
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// --- ドラッグ移動中のホイールズーム: Undo 1回で開始位置、Redo で離した位置 ---
+{
+  await page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll();
+    S.state.view = { scale: 2, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    S.setTool('select');
+    S.addShape({ id: 'wz', type: 'line', x1: 0, y1: 100, x2: 0, y2: 200, stroke: '#fff', strokeWidth: 2 });
+  });
+  const res = await page.evaluate(() => {
+    const S = window.SimpleCAD, cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const sx = wx => wx * S.state.view.scale + S.state.view.offsetX, sy = wy => wy * S.state.view.scale + S.state.view.offsetY;
+    const mk = (type, wx, wy, buttons) => cv.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'mouse', clientX: r.left + sx(wx), clientY: r.top + sy(wy), button: 0, buttons, bubbles: true, cancelable: true, isPrimary: true }));
+    mk('pointerdown', 0, 150, 1); mk('pointermove', 5, 150, 1); mk('pointermove', 10, 150, 1);
+    cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: r.left + sx(10), clientY: r.top + sy(150) }));
+    const scale2 = S.state.view.scale;
+    mk('pointermove', 20, 150, 1); mk('pointermove', 32.32, 150, 1); mk('pointerup', 32.32, 150, 0);
+    const up = S.state.shapes[0].x1;
+    S.undo(); const un = S.state.shapes[0].x1;
+    S.redo(); const re = S.state.shapes[0].x1;
+    return { scale2, up, un, re };
+  });
+  check('ドラッグ移動中のホイールズーム後に離すと Undo 1回で x=0、Redo で離した位置(≈32.32)に戻る',
+    res.scale2 > 2 && Math.abs(res.up - 32.32) < 0.01 && Math.abs(res.un) < 1e-9 && Math.abs(res.re - res.up) < 1e-9, JSON.stringify(res));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// ===== ラウンドトリップ忠実度: SVG / DXF 書き出し→再読込、JSON dump→load =====
+// 座標規約(コードから確認済み):
+//  - SVG: 内部座標と同じ Y 下向き。書き出しは図面の外接箱を余白付きで原点側へ平行移動する(全図形に同一オフセット)ため、
+//    再読込は絶対座標が変わる。基準の直線の始点との差から (ox, oy) を求め、相対幾何で比較する。座標は小数 2 桁へ丸められる(許容 0.015)。
+//  - DXF: 書き出しで Y を反転(-y)し、読込で戻す。移動・中央寄せは無し(絶対座標がそのまま一致)。座標は小数 4 桁(許容 0.01)。
+//  - 角度の内部表現はラジアン(rot / a0 / a1)。DXF の円弧・楕円は角度を度で持つので mod 2π / mod π で比較する。
+{
+  const TOL_SVG = 0.015, TOL_DXF = 0.01;
+  const near = (a, b, t) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= t;
+  const angDiff = (a, b, period) => { const d = (((a - b) % period) + period) % period; return Math.min(d, period - d); };
+  const rotPt = (x, y, cx, cy, r) => ({ x: cx + (x - cx) * Math.cos(r) - (y - cy) * Math.sin(r), y: cy + (x - cx) * Math.sin(r) + (y - cy) * Math.cos(r) });
+
+  const data = await page.evaluate(() => {
+    const A = window.SimpleCAD;
+    A.clearAll();
+    const D = Math.PI / 180;
+    const mk = (o) => ({ stroke: '#ff0000', fill: null, strokeWidth: 2, dash: 'solid', rot: 0, ...o });
+    const main = [
+      mk({ type: 'line', x1: 12.345, y1: -7.891, x2: 55.555, y2: 30.125 }),
+      mk({ type: 'rect', x: 100.25, y: 20.5, w: 40.125, h: 25.75 }),
+      mk({ type: 'rect', x: 200.25, y: 20.5, w: 40.125, h: 25.75, rot: 30 * D }),
+      mk({ type: 'circle', cx: 300.5, cy: 50.25, r: 12.345 }),
+      mk({ type: 'ellipse', cx: 400.5, cy: 50.25, rx: 20.5, ry: 8.25, rot: 25 * D }),
+      mk({ type: 'ellipse', cx: 450.5, cy: 50.25, rx: 18.5, ry: 9.125 }),
+      mk({ type: 'arc', cx: 500.5, cy: 50.25, r: 15.5, a0: 30 * D, a1: 140 * D }),
+      mk({ type: 'arc', cx: 600.5, cy: 50.25, r: 15.5, a0: -170 * D, a1: 100 * D }),
+      mk({ type: 'polyline', closed: false, points: [{ x: 10.5, y: 100.25 }, { x: 30.75, y: 120.5 }, { x: 50.125, y: 99.875 }] }),
+      mk({ type: 'polyline', closed: true, points: [{ x: 110.5, y: 100.25 }, { x: 130.75, y: 120.5 }, { x: 150.125, y: 99.875 }] }),
+      mk({ type: 'text', x: 210.5, y: 110.25, text: 'Hello 12.3', fontSize: 16, align: 'left' }),
+      mk({ type: 'text', x: 310.5, y: 110.25, text: 'Center', fontSize: 16, align: 'center' }),
+      mk({ type: 'dim', x1: 10.5, y1: 150.25, x2: 80.75, y2: 150.25 }),
+      mk({ type: 'angle', vx: 300.5, vy: 150.25, x1: 330.5, y1: 150.25, x2: 310.5, y2: 180.75 }),
+    ];
+    for (const s of main) A.addShape(JSON.parse(JSON.stringify(s)));
+    const svg = A.buildSVGString();
+    const dxf = A.buildDXF();
+    const snap = () => JSON.parse(JSON.stringify(A.state.shapes));
+    A.clearAll();
+    const nSvg = A.importVector(svg, 'svg');
+    const fromSvg = snap();
+    A.clearAll();
+    const nDxf = A.importVector(dxf, 'dxf');
+    const fromDxf = snap();
+    // JSON: 回転テキスト・右寄せなど全種別を含めて dump → load → dump
+    A.clearAll();
+    for (const s of main) A.addShape(JSON.parse(JSON.stringify(s)));
+    A.addShape(mk({ type: 'text', x: 10.5, y: 210.25, text: 'Rot\nline2', fontSize: 14.5, align: 'right', rot: 20 * D }));
+    A.addShape(mk({ type: 'rect', x: 5.5, y: 6.5, w: 7.25, h: 3.125, fill: '#00ff00', dash: 'dashed', strokeWidth: 3.5 }));
+    const j1 = JSON.parse(JSON.stringify(A.dumpJSON()));
+    A.clearAll();
+    A.loadJSON(JSON.parse(JSON.stringify(j1)));
+    const j2 = JSON.parse(JSON.stringify(A.dumpJSON()));
+    A.clearAll();
+    return { main, nSvg, nDxf, fromSvg, fromDxf, j1, j2 };
+  });
+  const src = data.main;
+  const dim = (s) => JSON.stringify(s).slice(0, 200);
+
+  // ---------- SVG ----------
+  // 先頭の背景 <rect width="100%" height="100%"> は取り込み時に 0,0,100,100 の白矩形になる(別途報告のバグ)。比較対象から除外する。
+  const svgShapes = data.fromSvg.filter(s => !(s.type === 'rect' && s.x === 0 && s.y === 0 && s.w === 100 && s.h === 100));
+  // 期待する並び: line, rect, 回転rect(閉polyline), circle, 回転ellipse(閉polyline), ellipse, arc(開polyline), arc(開polyline),
+  //   開polyline, 閉polyline, 左寄せtext, 中央寄せtext, dim(本線+矢印4本 line, ラベル text), angle(line2本, 弧の開polyline, ラベル text)
+  const types = svgShapes.map(s => s.type).join(',');
+  check('ラウンドトリップ: SVG 再読込で図形数と種別の並びが期待どおり',
+    types === 'line,rect,polyline,circle,polyline,ellipse,polyline,polyline,polyline,polyline,text,text,line,line,line,line,line,text,line,line,polyline,text',
+    types);
+  const [sLine, sRect, sRRect, sCircle, sREll, sEll, sArc1, sArc2, sOpen, sClosed, sText, sCText, sDim0, , , , , sDimText, sAng1, sAng2, sAngArc, sAngText] = svgShapes;
+  const o = src;
+  const ox = sLine ? sLine.x1 - o[0].x1 : NaN, oy = sLine ? sLine.y1 - o[0].y1 : NaN; // SVG 書き出しの平行移動量(基準=直線の始点)
+  check('ラウンドトリップ: SVG 再読込で直線の始点/終点が一致(Y 反転なし)',
+    sLine && near(sLine.x2 - ox, o[0].x2, TOL_SVG) && near(sLine.y2 - oy, o[0].y2, TOL_SVG) && Number.isFinite(ox) && Number.isFinite(oy), dim(sLine));
+  check('ラウンドトリップ: SVG 再読込で全図形に同一の平行移動量が掛かる(矩形で確認)',
+    sRect && near(sRect.x - ox, o[1].x, TOL_SVG) && near(sRect.y - oy, o[1].y, TOL_SVG), dim(sRect));
+  check('ラウンドトリップ: SVG 再読込で軸平行の矩形が矩形のまま幅/高さ一致',
+    sRect && sRect.type === 'rect' && near(sRect.w, o[1].w, TOL_SVG) && near(sRect.h, o[1].h, TOL_SVG), dim(sRect));
+  // 回転矩形: transform=rotate の付いた rect は非軸平行扱いで、回転済み 4 隅の閉ポリラインになる(rot は 0)
+  {
+    const r = o[2], c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const exp = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => rotPt(x, y, c.x, c.y, r.rot));
+    const ok = sRRect && sRRect.closed === true && sRRect.points.length === 4 && exp.every((p, i) => near(sRRect.points[i].x - ox, p.x, TOL_SVG) && near(sRRect.points[i].y - oy, p.y, TOL_SVG));
+    check('ラウンドトリップ: SVG 再読込で回転矩形が回転済み 4 隅の閉ポリラインになる', ok, dim(sRRect));
+  }
+  check('ラウンドトリップ: SVG 再読込で円の中心と半径が一致',
+    sCircle && sCircle.type === 'circle' && near(sCircle.cx - ox, o[3].cx, TOL_SVG) && near(sCircle.cy - oy, o[3].cy, TOL_SVG) && near(sCircle.r, o[3].r, TOL_SVG), dim(sCircle));
+  // 回転楕円: 非軸平行なので ellipse ではなく楕円上の標本点の閉ポリラインになる。全点が回転楕円上にあることを確認
+  {
+    const e = o[4];
+    const onEllipse = p => {
+      const q = rotPt(p.x - ox, p.y - oy, e.cx, e.cy, -e.rot);
+      return Math.abs(Math.hypot((q.x - e.cx) / e.rx, (q.y - e.cy) / e.ry) - 1) < 0.01;
+    };
+    check('ラウンドトリップ: SVG 再読込で回転楕円の標本点が全て元の回転楕円上にある',
+      sREll && sREll.closed === true && sREll.points.length >= 12 && sREll.points.every(onEllipse), dim({ n: sREll && sREll.points.length }));
+  }
+  check('ラウンドトリップ: SVG 再読込で軸平行楕円の中心と半径が一致',
+    sEll && sEll.type === 'ellipse' && near(sEll.cx - ox, o[5].cx, TOL_SVG) && near(sEll.cy - oy, o[5].cy, TOL_SVG) && near(sEll.rx, o[5].rx, TOL_SVG) && near(sEll.ry, o[5].ry, TOL_SVG), dim(sEll));
+  // 円弧: path の A コマンドが標本化された開ポリラインになる(始点=a0 側、終点=a1 側、掃引は点列の角度累積で測る)
+  for (const [sh, a, label] of [[sArc1, o[6], '通常'], [sArc2, o[7], '0 跨ぎ(270 度)']]) {
+    const pts = sh ? sh.points : [];
+    const pt = ang => ({ x: a.cx + a.r * Math.cos(ang), y: a.cy + a.r * Math.sin(ang) });
+    const st = pt(a.a0), en = pt(a.a1);
+    const first = pts[0] || { x: NaN, y: NaN }, last = pts[pts.length - 1] || { x: NaN, y: NaN };
+    check(`ラウンドトリップ: SVG 再読込で円弧(${label})の始点と終点が一致`,
+      sh && sh.closed === false && near(first.x - ox, st.x, TOL_SVG) && near(first.y - oy, st.y, TOL_SVG) && near(last.x - ox, en.x, TOL_SVG) && near(last.y - oy, en.y, TOL_SVG), dim({ first, last }));
+    let sweep = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const p0 = Math.atan2(pts[i - 1].y - oy - a.cy, pts[i - 1].x - ox - a.cx), p1 = Math.atan2(pts[i].y - oy - a.cy, pts[i].x - ox - a.cx);
+      sweep += ((p1 - p0 + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    }
+    const expSweep = (((a.a1 - a.a0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    check(`ラウンドトリップ: SVG 再読込で円弧(${label})の掃引角と向きが一致`, near(sweep, expSweep, 0.02), `sweep=${sweep} exp=${expSweep}`);
+    check(`ラウンドトリップ: SVG 再読込で円弧(${label})の全標本点が元の半径上にある`,
+      pts.length >= 3 && pts.every(p => near(Math.hypot(p.x - ox - a.cx, p.y - oy - a.cy), a.r, TOL_SVG)), dim({ n: pts.length }));
+  }
+  check('ラウンドトリップ: SVG 再読込で開ポリラインの頂点列と open が一致',
+    sOpen && sOpen.closed === false && sOpen.points.length === 3 && o[8].points.every((p, i) => near(sOpen.points[i].x - ox, p.x, TOL_SVG) && near(sOpen.points[i].y - oy, p.y, TOL_SVG)), dim(sOpen));
+  check('ラウンドトリップ: SVG 再読込で閉ポリライン(polygon)の頂点列と closed が一致',
+    sClosed && sClosed.closed === true && sClosed.points.length === 3 && o[9].points.every((p, i) => near(sClosed.points[i].x - ox, p.x, TOL_SVG) && near(sClosed.points[i].y - oy, p.y, TOL_SVG)), dim(sClosed));
+  check('ラウンドトリップ: SVG 再読込で左寄せテキストの内容と位置とサイズが一致',
+    sText && sText.text === 'Hello 12.3' && sText.align === 'left' && near(sText.fontSize, 16, TOL_SVG) && near(sText.x - ox, o[10].x, TOL_SVG) && near(sText.y - oy, o[10].y, TOL_SVG), dim(sText));
+  // 中央寄せ: SVG は text-anchor=middle で書き、読込は anchor から内部規約(x=ボックス左端)へ変換して align=center を保つ
+  check('ラウンドトリップ: SVG 再読込で中央寄せテキストの内容と位置が一致',
+    sCText && sCText.text === 'Center' && sCText.align === 'center' && near(sCText.x - ox, o[11].x, TOL_SVG) && near(sCText.y - oy, o[11].y, TOL_SVG), dim(sCText));
+  // 直線寸法: 本線 line + 矢印 line 4 本 + ラベル text(中央寄せ)に分解される。dim 型は復元されない(設計)
+  {
+    const d = o[12];
+    check('ラウンドトリップ: SVG 再読込で直線寸法の本線と矢印 4 本が line として取り込まれる',
+      svgShapes.slice(12, 17).every(s => s.type === 'line') && near(sDim0.x1 - ox, d.x1, TOL_SVG) && near(sDim0.y1 - oy, d.y1, TOL_SVG) && near(sDim0.x2 - ox, d.x2, TOL_SVG) && near(sDim0.y2 - oy, d.y2, TOL_SVG), dim(sDim0));
+    check('ラウンドトリップ: SVG 再読込で直線寸法のラベルが寸法値テキストになり線より上にある',
+      sDimText && sDimText.text === '70.3 mm' && sDimText.align === 'center' && sDimText.y - oy < d.y1 && sDimText.y - oy > d.y1 - 20, dim(sDimText));
+  }
+  // 角度寸法: 頂点から 2 辺の line + 弧の開ポリライン + ラベル text に分解される
+  {
+    const g = o[13];
+    check('ラウンドトリップ: SVG 再読込で角度寸法の 2 辺が頂点起点の line として一致',
+      sAng1 && sAng2 && near(sAng1.x1 - ox, g.vx, TOL_SVG) && near(sAng1.y1 - oy, g.vy, TOL_SVG) && near(sAng1.x2 - ox, g.x1, TOL_SVG) && near(sAng1.y2 - oy, g.y1, TOL_SVG)
+        && near(sAng2.x1 - ox, g.vx, TOL_SVG) && near(sAng2.y1 - oy, g.vy, TOL_SVG) && near(sAng2.x2 - ox, g.x2, TOL_SVG) && near(sAng2.y2 - oy, g.y2, TOL_SVG), dim({ sAng1, sAng2 }));
+    const rr = sAngArc ? Math.hypot(sAngArc.points[0].x - ox - g.vx, sAngArc.points[0].y - oy - g.vy) : NaN;
+    check('ラウンドトリップ: SVG 再読込で角度寸法の弧が頂点中心の等半径の開ポリラインになる',
+      sAngArc && sAngArc.closed === false && sAngArc.points.length >= 3 && sAngArc.points.every(p => near(Math.hypot(p.x - ox - g.vx, p.y - oy - g.vy), rr, TOL_SVG)), dim({ rr }));
+    check('ラウンドトリップ: SVG 再読込で角度寸法のラベルが角度値テキストになる', sAngText && sAngText.text === '71.8°', dim(sAngText));
+  }
+
+  // ---------- DXF ----------
+  // 期待する並び: LINE, 矩形→閉LWPOLYLINE, 回転矩形→閉LWPOLYLINE, CIRCLE, ELLIPSE(rot付き), ELLIPSE, ARC, ARC, 開/閉LWPOLYLINE, TEXT, TEXT,
+  //   dim(LINE 5本 + TEXT), angle(LINE 2本 + 弧の分割LINE 群 + TEXT)
+  const dx = data.fromDxf;
+  const dTypes = dx.slice(0, 12).map(s => s.type).join(',');
+  check('ラウンドトリップ: DXF 再読込で先頭 12 図形の種別の並びが期待どおり',
+    dTypes === 'line,polyline,polyline,circle,ellipse,ellipse,arc,arc,polyline,polyline,text,text', dTypes);
+  const [dLine, dRect, dRRect, dCircle, dREll, dEll, dArc1, dArc2, dOpen, dClosed, dText, dCText] = dx;
+  check('ラウンドトリップ: DXF 再読込で直線の両端点が絶対座標で一致(Y 反転が往復で戻る)',
+    dLine && near(dLine.x1, o[0].x1, TOL_DXF) && near(dLine.y1, o[0].y1, TOL_DXF) && near(dLine.x2, o[0].x2, TOL_DXF) && near(dLine.y2, o[0].y2, TOL_DXF), dim(dLine));
+  // 矩形は LWPOLYLINE(閉)で書かれ、読込も rect ではなく 4 点の閉ポリラインになる
+  check('ラウンドトリップ: DXF 再読込で軸平行矩形が 4 隅の閉ポリラインになり隅が一致',
+    dRect && dRect.closed === true && dRect.points.length === 4
+      && [[o[1].x, o[1].y], [o[1].x + o[1].w, o[1].y], [o[1].x + o[1].w, o[1].y + o[1].h], [o[1].x, o[1].y + o[1].h]].every(([x, y], i) => near(dRect.points[i].x, x, TOL_DXF) && near(dRect.points[i].y, y, TOL_DXF)), dim(dRect));
+  {
+    const r = o[2], c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const exp = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => rotPt(x, y, c.x, c.y, r.rot));
+    check('ラウンドトリップ: DXF 再読込で回転矩形が回転済み 4 隅の閉ポリラインになり隅が一致',
+      dRRect && dRRect.closed === true && dRRect.points.length === 4 && exp.every((p, i) => near(dRRect.points[i].x, p.x, TOL_DXF) && near(dRRect.points[i].y, p.y, TOL_DXF)), dim(dRRect));
+  }
+  check('ラウンドトリップ: DXF 再読込で円の中心と半径が一致',
+    dCircle && dCircle.type === 'circle' && near(dCircle.cx, o[3].cx, TOL_DXF) && near(dCircle.cy, o[3].cy, TOL_DXF) && near(dCircle.r, o[3].r, TOL_DXF), dim(dCircle));
+  // 楕円は ELLIPSE エンティティで往復し ellipse + rot(ラジアン)に戻る。rot は π 周期で等価
+  check('ラウンドトリップ: DXF 再読込で回転楕円の中心と半径が一致',
+    dREll && dREll.type === 'ellipse' && near(dREll.cx, o[4].cx, TOL_DXF) && near(dREll.cy, o[4].cy, TOL_DXF) && near(dREll.rx, o[4].rx, TOL_DXF) && near(dREll.ry, o[4].ry, TOL_DXF), dim(dREll));
+  check('ラウンドトリップ: DXF 再読込で回転楕円の回転角が一致(π 周期で等価)',
+    dREll && angDiff(dREll.rot, o[4].rot, Math.PI) < 1e-3, dim(dREll));
+  check('ラウンドトリップ: DXF 再読込で軸平行楕円が rot なしの ellipse に戻る',
+    dEll && dEll.type === 'ellipse' && angDiff(dEll.rot, 0, Math.PI) < 1e-3 && near(dEll.cx, o[5].cx, TOL_DXF) && near(dEll.cy, o[5].cy, TOL_DXF) && near(dEll.rx, o[5].rx, TOL_DXF) && near(dEll.ry, o[5].ry, TOL_DXF), dim(dEll));
+  // 円弧: ARC(度・CCW)で往復し arc の a0/a1 に戻る。角度は 2π 周期で等価なので正規化して比較
+  for (const [sh, a, label] of [[dArc1, o[6], '通常'], [dArc2, o[7], '0 跨ぎ(270 度)']]) {
+    check(`ラウンドトリップ: DXF 再読込で円弧(${label})の中心と半径が一致`,
+      sh && sh.type === 'arc' && near(sh.cx, a.cx, TOL_DXF) && near(sh.cy, a.cy, TOL_DXF) && near(sh.r, a.r, TOL_DXF), dim(sh));
+    check(`ラウンドトリップ: DXF 再読込で円弧(${label})の始点角と終点角が一致(2π 周期で等価)`,
+      sh && angDiff(sh.a0, a.a0, 2 * Math.PI) < 1e-3 && angDiff(sh.a1, a.a1, 2 * Math.PI) < 1e-3, dim(sh));
+    const sweepOf = (p, q) => (((q - p) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    check(`ラウンドトリップ: DXF 再読込で円弧(${label})の掃引角が一致`,
+      sh && near(sweepOf(sh.a0, sh.a1), sweepOf(a.a0, a.a1), 1e-3), dim(sh));
+  }
+  check('ラウンドトリップ: DXF 再読込で開ポリラインの頂点列と open が一致',
+    dOpen && dOpen.closed === false && dOpen.points.length === 3 && o[8].points.every((p, i) => near(dOpen.points[i].x, p.x, TOL_DXF) && near(dOpen.points[i].y, p.y, TOL_DXF)), dim(dOpen));
+  check('ラウンドトリップ: DXF 再読込で閉ポリラインの頂点列と closed が一致',
+    dClosed && dClosed.closed === true && dClosed.points.length === 3 && o[9].points.every((p, i) => near(dClosed.points[i].x, p.x, TOL_DXF) && near(dClosed.points[i].y, p.y, TOL_DXF)), dim(dClosed));
+  check('ラウンドトリップ: DXF 再読込で左寄せテキストの内容と位置とサイズが一致(TEXT はベースライン基準から上端へ戻る)',
+    dText && dText.text === 'Hello 12.3' && dText.align === 'left' && near(dText.fontSize, 16, TOL_DXF) && near(dText.x, o[10].x, TOL_DXF) && near(dText.y, o[10].y, TOL_DXF), dim(dText));
+  check('ラウンドトリップ: DXF 再読込で中央寄せテキストの内容と y と align が一致',
+    dCText && dCText.text === 'Center' && dCText.align === 'center' && near(dCText.y, o[11].y, TOL_DXF), dim(dCText));
+  // 直線寸法: LINE 5 本(本線+矢印 4)と中央寄せ TEXT に分解される。dim 型は復元されない(設計)
+  {
+    const d = o[12];
+    const dl = dx.slice(12, 17), dt = dx[17];
+    check('ラウンドトリップ: DXF 再読込で直線寸法の本線と矢印 4 本が line として取り込まれる',
+      dl.length === 5 && dl.every(s => s.type === 'line') && near(dl[0].x1, d.x1, TOL_DXF) && near(dl[0].y1, d.y1, TOL_DXF) && near(dl[0].x2, d.x2, TOL_DXF) && near(dl[0].y2, d.y2, TOL_DXF), dim(dl[0]));
+    check('ラウンドトリップ: DXF 再読込で直線寸法のラベルが寸法値テキストになり線より上にある',
+      dt && dt.type === 'text' && dt.text === '70.3 mm' && dt.y < d.y1 && dt.y > d.y1 - 20, dim(dt));
+  }
+  // 角度寸法: 頂点起点の LINE 2 辺 + 弧を分割した連続 LINE 群 + 左寄せ TEXT に分解される
+  {
+    const g = o[13];
+    const rest = dx.slice(18);
+    const a1 = rest[0], a2 = rest[1], segs = rest.slice(2, -1), at = rest[rest.length - 1];
+    check('ラウンドトリップ: DXF 再読込で角度寸法の 2 辺が頂点起点の line として一致',
+      a1 && a2 && a1.type === 'line' && a2.type === 'line'
+        && near(a1.x1, g.vx, TOL_DXF) && near(a1.y1, g.vy, TOL_DXF) && near(a1.x2, g.x1, TOL_DXF) && near(a1.y2, g.y1, TOL_DXF)
+        && near(a2.x1, g.vx, TOL_DXF) && near(a2.y1, g.vy, TOL_DXF) && near(a2.x2, g.x2, TOL_DXF) && near(a2.y2, g.y2, TOL_DXF), dim({ a1, a2 }));
+    const rr = segs.length ? Math.hypot(segs[0].x1 - g.vx, segs[0].y1 - g.vy) : NaN;
+    check('ラウンドトリップ: DXF 再読込で角度寸法の弧が連続した等半径の line 群になる',
+      segs.length >= 3 && segs.every((s, i) => s.type === 'line' && near(Math.hypot(s.x1 - g.vx, s.y1 - g.vy), rr, TOL_DXF) && (i === 0 || (near(s.x1, segs[i - 1].x2, TOL_DXF) && near(s.y1, segs[i - 1].y2, TOL_DXF)))), dim({ n: segs.length, rr }));
+    check('ラウンドトリップ: DXF 再読込で角度寸法のラベルが角度値テキストになる', at && at.type === 'text' && at.text === '71.8°', dim(at));
+  }
+  check('ラウンドトリップ: DXF 再読込の総図形数が期待どおり(12 + 寸法6 + 角度寸法2+弧+ラベル)',
+    data.nDxf === dx.length && dx.length >= 12 + 6 + 2 + 3 + 1, `n=${dx.length}`);
+
+  // ---------- JSON ----------
+  // dumpJSON → loadJSON → dumpJSON で図形配列が完全一致(回転テキスト・右寄せ・塗り・破線・複数行を含む)
+  check('ラウンドトリップ: JSON dump→load→dump で図形配列が完全一致',
+    JSON.stringify(data.j1.shapes) === JSON.stringify(data.j2.shapes), `n1=${data.j1.shapes && data.j1.shapes.length} n2=${data.j2.shapes && data.j2.shapes.length}`);
+  check('ラウンドトリップ: JSON dump→load 後も図形数が元の図形数と一致',
+    Array.isArray(data.j2.shapes) && data.j2.shapes.length === src.length + 2, `n=${data.j2.shapes && data.j2.shapes.length}`);
+}
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// --- ラウンドトリップ修正の回帰: 回転/中央・右揃え文字の SVG/DXF 再読込と SVG 背景 rect ---
+{
+  const rt = await page.evaluate(() => {
+    const A = window.SimpleCAD, out = {};
+    const specs = [[10.5, 210.25, 'left', 20], [310.5, 110.25, 'center', 0], [310.5, 160.25, 'right', 0], [110.5, 60.25, 'center', 30], [200.5, 300.25, 'right', -40]];
+    const mk = () => { A.clearAll(); A.addShape({ type: 'line', stroke: '#f00', strokeWidth: 2, x1: 0, y1: 0, x2: 10, y2: 10 });
+      for (const [x, y, align, deg] of specs) A.addShape({ type: 'text', x, y, text: 'Rot' + align, fontSize: 16, align, rot: deg * Math.PI / 180, stroke: '#000' }); };
+    for (const f of ['svg', 'dxf']) {
+      mk(); const str = f === 'svg' ? A.buildSVGString() : A.buildDXF(); A.clearAll(); A.importVector(str, f);
+      const l = A.state.shapes.find(s => s.type === 'line'); const ox = l ? Math.min(l.x1, l.x2) : NaN, oy = l ? Math.min(l.y1, l.y2) : NaN;
+      out[f] = { types: A.state.shapes.map(s => s.type).join(','), err: Math.max(...A.state.shapes.filter(s => s.type === 'text').map((s, i) => {
+        const [x, y, align, deg] = specs[i]; const dr = Math.abs(Math.atan2(Math.sin((s.rot || 0) - deg * Math.PI / 180), Math.cos((s.rot || 0) - deg * Math.PI / 180)));
+        return Math.max(Math.abs(s.x - ox - x), Math.abs(s.y - oy - y), dr, s.align === align ? 0 : 1);
+      })) };
+    }
+    return out;
+  });
+  check('ラウンドトリップ: SVG 書出し→再読込で回転/揃え付き文字の位置・角度が一致し、背景 rect(100%) は図形にならない',
+    rt.svg.types === 'line,text,text,text,text,text' && rt.svg.err < 0.01, JSON.stringify(rt.svg));
+  check('ラウンドトリップ: DXF 書出し→再読込で回転/中央・右揃え文字の位置・角度が一致',
+    rt.dxf.types === 'line,text,text,text,text,text' && rt.dxf.err < 0.01, JSON.stringify(rt.dxf));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// --- レビュー指摘の回帰: SVG背景の識別 / DXF TEXT・MTEXT 揃え / 修飾キーの解除・非表示・配置 ---
+{
+  const svgRes = await page.evaluate(() => {
+    const P = s => window.SimpleCAD.parseSVG('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' + s + '</svg>').length;
+    return { band: P('<rect width="100%" height="20" fill="red"/>'), full: P('<rect width="100%" height="100%" fill="blue"/>'), bg: P('<rect data-simplecad-bg="1" width="100%" height="100%" fill="white"/>') };
+  });
+  check('SVG取込: 利用者の % 指定 rect は取り込み、書出し背景(data-simplecad-bg)だけ除外する',
+    svgRes.band === 1 && svgRes.full === 1 && svgRes.bg === 0, JSON.stringify(svgRes));
+  const dxfText = await page.evaluate(() => {
+    const S = window.SimpleCAD, C = S.transformAPI.shapeCenter;
+    const one = (type, codes) => { const sh = S.parseDXF(['0', 'SECTION', '2', 'ENTITIES', '0', type, '8', '0', '40', '10', '1', 'Txt', ...codes, '0', 'ENDSEC', '0', 'EOF'].join('\n')).find(s => s.type === 'text');
+      if (!sh) return null;
+      const c = C(sh), r = sh.rot || 0, w = 2 * (c.x - sh.x), h = 2 * (c.y - sh.y);
+      const baseline = x => ({ x: c.x + x * Math.cos(r) - h / 2 * Math.sin(r), y: c.y + x * Math.sin(r) + h / 2 * Math.cos(r) });
+      return { x: sh.x, y: sh.y, r, w, h, align: sh.align, start: baseline(-w / 2), end: baseline(w / 2) };
+    };
+    return {
+      topLeft: one('TEXT', ['10', '0', '20', '0', '11', '100', '21', '50', '72', '0', '73', '3']),
+      rightBottom: one('TEXT', ['10', '0', '20', '0', '11', '100', '21', '50', '72', '2', '73', '1']),
+      middle: one('TEXT', ['10', '0', '20', '0', '11', '50', '21', '0', '72', '4']),
+      fit: one('TEXT', ['10', '0', '20', '0', '11', '80', '21', '0', '72', '5']),
+      alignedUp: one('TEXT', ['10', '0', '20', '0', '11', '0', '21', '80', '72', '3']),
+      baseline: one('TEXT', ['10', '5', '20', '7', '11', '100', '21', '50', '72', '0', '73', '0']),
+      mTop: one('MTEXT', ['10', '0', '20', '0', '71', '2']),
+      mBottom: one('MTEXT', ['10', '0', '20', '0', '71', '8']),
+      mAngleLast: one('MTEXT', ['10', '0', '20', '0', '71', '1', '11', '0', '21', '1', '50', '0']),
+      mDirLast: one('MTEXT', ['10', '0', '20', '0', '71', '1', '50', '0', '11', '0', '21', '1']),
+    };
+  });
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const d = dxfText;
+  check('DXF TEXT: 72/73 の揃え(左上・右下・中央)は 11/21 基準、72=0/73=0 は 10/20 基準',
+    d.topLeft && near(d.topLeft.x, 100) && near(d.topLeft.y, -50) &&
+    d.rightBottom && near(d.rightBottom.x + d.rightBottom.w, 100) && near(d.rightBottom.y + d.rightBottom.h, -50) &&
+    d.middle && near(d.middle.x + d.middle.w / 2, 50) && near(d.middle.y + d.middle.h / 2, 0) &&
+    d.baseline && near(d.baseline.x, 5) && near(d.baseline.y, -17), JSON.stringify(d));
+  check('DXF TEXT: 72=5(フィット)/72=3(両端)は 10/20 を左基線とし 10→11 の向きを回転にする',
+    d.fit && near(d.fit.start.x, 0) && near(d.fit.start.y, 0) && near(d.fit.r, 0) &&
+    d.alignedUp && near(d.alignedUp.r, -Math.PI / 2), JSON.stringify({ fit: d.fit, alignedUp: d.alignedUp }));
+  check('DXF TEXT: フィットと両端揃えの基線は 10/20 から 11/21 まで届く',
+    Math.abs(d.fit.end.x - 80) < 0.02 && near(d.fit.end.y, 0) &&
+    near(d.alignedUp.start.x, 0) && near(d.alignedUp.start.y, 0) && near(d.alignedUp.end.x, 0) &&
+    Math.abs(d.alignedUp.end.y + 80) < 0.02 && Math.abs(d.alignedUp.h / d.alignedUp.w - d.baseline.h / d.baseline.w) < 0.002,
+    JSON.stringify({ fit: d.fit, alignedUp: d.alignedUp }));
+  check('DXF MTEXT: 71 の縦揃え(上/下)を反映する',
+    d.mTop && d.mBottom && near(d.mTop.y, 0) && near(d.mBottom.y, -10) && d.mTop.align === 'center', JSON.stringify(d));
+  check('DXF MTEXT: 回転は 50 と方向ベクトル 11/21 の後に現れた方を使う',
+    d.mAngleLast && near(d.mAngleLast.r, 0) && d.mDirLast && near(d.mDirLast.r, -Math.PI / 2),
+    JSON.stringify({ mAngleLast: d.mAngleLast, mDirLast: d.mDirLast }));
+  // 1回押しの⇧は図形/編集の確定まで保持し、確定・Undo・ツール切替・Esc で解除する
+  await page.setViewportSize({ width: 500, height: 700 });
+  const once = await page.evaluate(() => {
+    const S = window.SimpleCAD, b = document.getElementById('modS'), st = () => b.getAttribute('aria-pressed');
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect(), out = {};
+    const tap = (x, y) => { for (const t of ['pointerdown', 'pointerup']) cv.dispatchEvent(new PointerEvent(t, { pointerId: 51, pointerType: 'touch', clientX: r.left + x, clientY: r.top + y, button: 0, buttons: t === 'pointerdown' ? 1 : 0, bubbles: true, cancelable: true, isPrimary: true })); };
+    S.clearAll(); S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    const o = document.getElementById('cOrtho'); if (o && !o.checked) o.click();
+    S.setTool('polyline'); b.click(); tap(200, 200); out.afterFirstVertex = st();
+    S.setTool('select'); out.afterToolChange = st();
+    b.click(); S.addShape({ type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, stroke: '#000', strokeWidth: 1 }); out.afterCommit = st();
+    b.click(); S.undo(); out.afterUndo = st();
+    b.click(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); out.afterEsc = st();
+    if (o && o.checked) o.click();
+    return out;
+  });
+  check('タッチ修飾: 1回押しの⇧は最初の頂点では消えず、確定/ツール切替/Undo/Esc で解除される',
+    once.afterFirstVertex === 'true' && once.afterToolChange === 'false' && once.afterCommit === 'false' && once.afterUndo === 'false' && once.afterEsc === 'false', JSON.stringify(once));
+  const narrowBox = await page.locator('#cv').boundingBox();
+  const pressed = () => page.locator('#modS').getAttribute('aria-pressed');
+  const tapShift = () => page.locator('#modS').click();
+  await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('line');
+    S.state.view = { scale: 1, offsetX: 0, offsetY: 0 };
+    S.state.grid.snap = false; S.state.grid.osnap = false;
+  });
+  const numEsc = [];
+  for (const locked of [false, true]) {
+    await tapShift();
+    if (locked) await tapShift();
+    await page.focus('#cv');
+    await page.keyboard.type('1');
+    const opened = await page.locator('#numBox').isVisible();
+    await page.keyboard.press('Escape');
+    numEsc.push({ opened, closed: !(await page.locator('#numBox').isVisible()), pressed: await pressed() });
+    await drawDrag(page, narrowBox, 100, 260, 200, 290);
+    numEsc[numEsc.length - 1].dy = await page.evaluate(() => {
+      const line = window.SimpleCAD.state.shapes.at(-1);
+      return line && line.y2 - line.y1;
+    });
+    if (await pressed() === 'true') await tapShift();
+  }
+  check('タッチ修飾: 数値入力の Esc で1回押しの⇧を解除し、固定は保持する',
+    numEsc.every(s => s.opened && s.closed) && numEsc[0].pressed === 'false' && near(numEsc[0].dy, 30) &&
+    numEsc[1].pressed === 'true' && near(numEsc[1].dy, 0), JSON.stringify(numEsc));
+  await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('select');
+    for (const y of [200, 260]) S.addShape({ type: 'line', x1: 60, x2: 160, y1: y, y2: y, stroke: '#000', strokeWidth: 1 });
+  });
+  await page.mouse.click(narrowBox.x + 100, narrowBox.y + 200);
+  await tapShift();
+  await page.mouse.click(narrowBox.x + 100, narrowBox.y + 260);
+  const multi = await page.evaluate(() => ({ selected: window.SimpleCAD.state.selection.size }));
+  multi.pressed = await pressed();
+  await drawDrag(page, narrowBox, 100, 260, 140, 290);
+  multi.lines = await page.evaluate(() => window.SimpleCAD.state.shapes.map(s => [s.x1, s.y1, s.x2, s.y2]));
+  check('タッチ修飾: 1回押しの⇧で選択を追加した後は2本をまとめて移動できる',
+    multi.selected === 2 && multi.pressed === 'false' && JSON.stringify(multi.lines) === '[[100,230,200,230],[100,290,200,290]]',
+    JSON.stringify(multi));
+  if (await pressed() === 'true') { await tapShift(); await tapShift(); }
+  // 固定した⇧は表示条件を外れたら解除され、マウス操作に影響しない
+  await page.setViewportSize({ width: 550, height: 700 });
+  await page.evaluate(() => { const b = document.getElementById('modS'); b.click(); b.click(); });
+  const lockedNarrow = await page.evaluate(() => document.getElementById('modS').getAttribute('aria-pressed'));
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.waitForFunction(() => document.getElementById('modS').getAttribute('aria-pressed') === 'false', null, { timeout: 2000 }).catch(() => {});
+  const wide = await page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false; S.setTool('line');
+    return document.getElementById('modS').getAttribute('aria-pressed');
+  });
+  const box = await page.locator('#cv').boundingBox();
+  await drawDrag(page, box, 300, 300, 400, 330);
+  const wl = await page.evaluate(() => { const s = window.SimpleCAD.state.shapes; const l = s[s.length - 1]; return l ? { dy: l.y2 - l.y1, dx: l.x2 - l.x1 } : null; });
+  check('タッチ修飾: 細い画面で固定した⇧は 1000px へ広げると解除され、マウスの線は拘束されない',
+    lockedNarrow === 'true' && wide === 'false' && wl && Math.abs(wl.dy) > 10, JSON.stringify({ lockedNarrow, wide, wl }));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(() => {
+    const media = matchMedia('(pointer: coarse), (max-width: 560px)');
+    window.modTest = { resizes: 0, visible: media.matches, media };
+    window.addEventListener('resize', () => window.modTest.resizes++);
+    media.addEventListener('change', e => { window.modTest.visible = e.matches; });
+  });
+  const emulateTouch = async enabled => {
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled });
+    await page.waitForFunction(expected => window.modTest.visible === expected, enabled, { timeout: 5000 });
+  };
+  await emulateTouch(true);
+  for (const id of ['modS', 'modA']) await page.locator('#' + id).click({ clickCount: 2 });
+  const lockedTouch = await pressed();
+  await emulateTouch(false);
+  const hiddenTouch = !(await page.locator('#modS').isVisible());
+  await emulateTouch(true);
+  const returned = await page.evaluate(() => ({
+    resizes: window.modTest.resizes,
+    pressed: ['modS', 'modA'].map(id => document.getElementById(id).getAttribute('aria-pressed')),
+  }));
+  check('タッチ修飾: 画面サイズを変えずに非表示にすると固定した⇧と⎇が解除される',
+    lockedTouch === 'true' && hiddenTouch && returned.resizes === 0 && returned.pressed.join(',') === 'false,false',
+    JSON.stringify({ lockedTouch, hiddenTouch, returned }));
+  await emulateTouch(false);
+  await cdp.detach();
+  // 配置: パネル(プロパティ/レイヤー)を開いても修飾キーの中心をタップでき、パネルに奪われない
+  for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+    const mp = await page.context().browser().newPage({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await mp.goto(page.url());
+    await mp.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 });
+    const hits = await mp.evaluate(() => {
+      document.getElementById('btnLayers').click();
+      const L = document.getElementById('layers'), P = document.getElementById('props');
+      return { layers: getComputedStyle(L).display, props: getComputedStyle(P).display, ids: ['modS', 'modA'].map(id => {
+        const q = document.getElementById(id).getBoundingClientRect(), el = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+        return el && el.closest('button') ? el.closest('button').id : (el ? el.id || el.tagName : null);
+      }) };
+    });
+    check(`タッチ修飾: ${vp.width}x${vp.height} でプロパティ/レイヤーを開いても ⇧/⎇ の中心はボタン自身に当たる`,
+      hits.layers !== 'none' && hits.props !== 'none' && hits.ids.join(',') === 'modS,modA', JSON.stringify(hits));
+    await mp.close();
+  }
 }
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 

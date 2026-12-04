@@ -8,6 +8,7 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Added
 
+- Touch modifier keys: on touch devices (`pointer: coarse`) or narrow screens, a small `⇧拘束` / `⎇複製` button pair appears at the bottom of the canvas. `⇧` acts as Shift (line/dimension 45° steps, square rectangle/circle ellipse, mirror axis 45° steps, temporary ortho release, add-to-selection) and `⎇` acts as Alt (drag to duplicate). One tap applies until the next committed shape or edit (pointer, numeric entry, Enter, polyline finish) and is also cleared by a tool change, Escape, or Undo/Redo; a second tap locks it (orange outline), a third tap releases; state is exposed via `aria-pressed`. Latches are cleared and ignored while the group is hidden (wide mouse layout). While the group is shown, the property and layer panels stop above it.
 - Object snap kinds: perpendicular (foot of the perpendicular from the previous drawing point to a line, polyline segment, or rectangle edge), tangent (from the previous point to a circle or arc), and nearest (closest point on a line, segment, rectangle edge, circle, or arc; lower priority than the other kinds). A "スナップの種類" list under the object-snap checkbox toggles 端点/中点/中心/交点/垂線/近接点/接線 individually (defaults: all on except 近接点); the object-snap checkbox stays the master switch. Saved per device in localStorage (`simplecad.osnapKinds.v1`), not in drawings. The snap marker shows a per-kind glyph and name.
 - DXF import report: after importing a DXF, the notice shows the imported shape count, entities skipped as unsupported by type (e.g. `未対応 2: MLEADER×1, 3DSOLID×1`), including unsupported entities inside block definitions (counted once per definition, shown as `TYPE(ブロック)`), and entities dropped by the shape limit (including the rest of array INSERTs cut off at the limit).
 - PDF scale: the export menu has a "PDF縮尺" choice (1:1 default, 1:2, 1:5, 1:10, 1:20, 1:50, 1:100, 2:1). The drawing is scaled on the page with the same 5 mm margin, the scale is written to the PDF Subject metadata, and non-1:1 pages get a small `縮尺 1:N` note in the bottom-right corner. Saved per device in localStorage (`simplecad.pdfScale.v1`). A scale whose page would exceed the PDF maximum (5080 mm) is refused with a notice naming the largest scale that fits; the corner note shrinks or is omitted on narrow pages. SVG, PNG, DXF, and print are unchanged.
@@ -35,6 +36,13 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 - Project JSON now records the app name, app version, public URL, and save timestamp for support traceability.
 - SVG, PNG, DXF, and PDF exports now include non-rendered provenance metadata for support traceability.
 - SVG, PNG, DXF, and PDF exports now use millisecond timestamped filenames to reduce accidental overwrites.
+
+
+### Fixed
+
+- SVG export: rotated text was rotated twice (by the shape group and again on the `<text>`), so it came back at double the angle on re-import. Rotation is now applied once, about the shape center.
+- SVG import: the export's full-page background rectangle (now marked `data-simplecad-bg="1"`) is no longer imported as a 100×100 rectangle; other `%`-sized rectangles still import. Rotated text is placed so its box rotates about its center as in the app (previously shifted).
+- DXF import: `TEXT`/`ATTRIB`/`ATTDEF` follow the DXF justification rules (72 × 73/74: baseline/bottom/middle/top, left/center/right/middle use the 11/21 alignment point; Aligned/Fit span 10/20→11/21 and take their rotation from it), and `MTEXT` applies the vertical part of attachment 71 and the 11/21 X-axis direction (over code 50). Rotated text is converted back to the box position (previously center/right text shifted by half/full width and rotated text drifted).
 
 ### Changed
 

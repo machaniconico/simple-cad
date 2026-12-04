@@ -150,6 +150,13 @@
   #numBox input { width: 170px; padding: 4px 6px; background: rgba(15,23,42,.95); color: #fff; border: 1px solid var(--accent); border-radius: 6px; font: 13px system-ui; }
   #numErr { color: #f87171; font-size: 11px; background: rgba(15,23,42,.9); }
 
+  /* タッチ用修飾キー(⇧/⎇) */
+  #mods { position: absolute; bottom: 10px; left: 84px; display: none; gap: 6px; padding: 5px; background: rgba(30,41,59,.92); border: 1px solid var(--line); border-radius: 12px; }
+  #mods button { width: 44px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+  #mods .lbl { font-size: 9px; margin-top: 2px; color: var(--muted); }
+  #mods [aria-pressed=true] { background: var(--accent2); color: #001; }
+  #mods .lock { outline: 2px solid #f59e0b; }
+  @media (pointer: coarse), (max-width: 560px) { #mods { display: flex; } #main #props { max-height: calc(100% - 80px); } #main #layers { bottom: 70px; } } /* パネルは修飾キー列の上で止める */
   /* スマホ調整 */
   @media (max-width: 560px) {
     #props { width: 150px; padding: 8px; }
@@ -298,6 +305,7 @@
     <textarea id="textInput" rows="1" aria-label="文字入力" placeholder="文字を入力 (改行可 / Ctrl+Enterで確定)" style="display:none; position:absolute; z-index:30; background:rgba(15,23,42,.95); color:#fff; border:1px solid var(--accent); border-radius:6px; padding:4px 6px; font-size:14px; resize:both; min-width:120px; line-height:1.25; white-space:pre;"></textarea>
 
     <div id="numBox" style="display:none"><input id="numIn" aria-label="座標・長さの数値入力" autocomplete="off" spellcheck="false" placeholder="長さ / 長さ&lt;角度 / @dx,dy / x,y"><span id="numErr" role="alert"></span></div>
+    <div id="mods" role="group" aria-label="タッチ用修飾キー"><button id="modS" aria-pressed="false" title="Shift相当(1回押し=次の操作のみ / 2回押し=固定 / 3回押し=解除)">⇧<span class="lbl">拘束</span></button><button id="modA" aria-pressed="false" title="Alt相当: ドラッグで複製(1回押し=次の操作のみ / 2回押し=固定 / 3回押し=解除)">⎇<span class="lbl">複製</span></button></div>
 
     <!-- ツールパレット -->
     <div id="tools" role="toolbar" aria-label="作図ツール">
@@ -3551,6 +3559,7 @@ let handleDrag = null;     // 変形(リサイズ/回転)中
 let marquee = null;        // 範囲選択ドラッグ {x0,y0,x1,y1(world), add}
 let pointerShift = false;  // 直近pointerdownのShift状態
 let pointerAlt = false;    // 直近pointerdownのAlt状態(Alt+ドラッグ複製)
+const modLatch = { s: 0, a: 0 }; // タッチ用修飾キー(⇧/⎇): 0=解除 1=次の操作のみ 2=固定
 let snapMarker = null;     // スナップ表示位置(world)
 let hoverScreen = null;    // 直近のカーソル位置(screen, クロスヘア用)
 let mirrorPick = null;     // ミラー軸指定中 {p1,p2}
@@ -3775,6 +3784,7 @@ function pushHistory() {
     updateUndoButtons();
     return false;
   }
+  releaseModLatchOnce();
   appendHistoryStack(history.undo, lastSnapshot); // 直前(変更前)の状態を退避
   trimHistoryStack(history.undo);
   clearHistoryStack(history.redo);
@@ -3852,6 +3862,7 @@ function handleHistoryRestoreFailure() {
   return false;
 }
 function undo() {
+  releaseModLatchOnce();
   if (!historyStackLength(history.undo)) return false;
   const prev = lastHistoryStackEntry(history.undo);
   const current = lastSnapshot;
@@ -3866,6 +3877,7 @@ function undo() {
   return true;
 }
 function redo() {
+  releaseModLatchOnce();
   if (!historyStackLength(history.redo)) return false;
   const next = lastHistoryStackEntry(history.redo);
   const current = lastSnapshot;
@@ -6283,6 +6295,22 @@ let viewGestureChanged = false;
 let spaceDown = false;
 let shiftHeld = false;     // 直交拘束用のShift状態
 let coarsePointer = mediaQueryMatches('(pointer: coarse)'); // 指操作か
+const MODS_MQ = '(pointer: coarse), (max-width: 560px)'; // 修飾キー群の表示条件(CSSと同じ)
+let modsMedia = null;
+try { modsMedia = window.matchMedia(MODS_MQ); } catch (_) {}
+function modOn(k) { return !!modLatch[k] && boolValue(safeProp(modsMedia, 'matches', false), false); } // 非表示中のラッチは無効
+function modShift() { return shiftHeld || modOn('s'); } // Shift押下 or タッチ用⇧ラッチ
+function setModLatch(k, v) {
+  modLatch[k] = v;
+  const b = safeGetElementById(k === 's' ? 'modS' : 'modA');
+  try { b.setAttribute('aria-pressed', v ? 'true' : 'false'); b.classList.toggle('lock', v === 2); } catch (_) {}
+}
+function releaseModLatchOnce() { if (modLatch.s === 1) setModLatch('s', 0); if (modLatch.a === 1) setModLatch('a', 0); } // 1回押しは確定/ツール切替/Esc/Undoで解除
+safeAddEventListener(modsMedia, 'change', e => {
+  if (!e.matches) { setModLatch('s', 0); setModLatch('a', 0); }
+});
+safeAddEventListener(safeGetElementById('modS'), 'click', () => setModLatch('s', (modLatch.s + 1) % 3));
+safeAddEventListener(safeGetElementById('modA'), 'click', () => setModLatch('a', (modLatch.a + 1) % 3));
 let downScreen = null;
 const EDIT_TAP_SLOP = 4;   // CSS px
 
@@ -6484,8 +6512,8 @@ safeAddEventListener(cv, 'pointerdown', e => {
   try { cv.setPointerCapture(pointerId); } catch (_) {} // 一部環境/合成イベントで例外を投げるため保護
   setPointerPosition(pointerId, p);
   downScreen = p;
-  pointerShift = safeEventFlag(e, 'shiftKey');
-  pointerAlt = safeEventFlag(e, 'altKey');
+  pointerShift = safeEventFlag(e, 'shiftKey') || modOn('s');
+  pointerAlt = safeEventFlag(e, 'altKey') || modOn('a');
   updateCoarsePointerFromEvent(e);
 
   if (pointerCount() === 2) {
@@ -6648,6 +6676,7 @@ function onToolDown(p) {
           if (remove) selection.delete(members[i]);
           else selection.add(members[i]);
         }
+        if (modLatch.s === 1) setModLatch('s', 0);
         draw(); return;
       }
       const hitId = safeProp(hit, 'id', '');
@@ -6852,7 +6881,7 @@ function onToolMove(p) {
   const w = resolvePoint(p.x, p.y);
   if (draft.type === 'line' || draft.type === 'dim') {
     let ex = w.x, ey = w.y;
-    if (shiftHeld) { // 等角ON時は30/90/150…の等角軸へ、通常は0/45/90度に拘束
+    if (modShift()) { // 等角ON時は30/90/150…の等角軸へ、通常は0/45/90度に拘束
       const dx = ex - draft.x1, dy = ey - draft.y1, len = Math.hypot(dx, dy);
       let a;
       if (gridIsoEnabled()) {
@@ -6866,7 +6895,7 @@ function onToolMove(p) {
     if (snapMarker && (ex !== w.x || ey !== w.y)) snapMarker.off = 1; // 拘束で動いた点にはスナップ表示を出さない
   } else if (draft.type === 'rect') {
     let ex = w.x, ey = w.y;
-    if (shiftHeld) { // 正方形に拘束
+    if (modShift()) { // 正方形に拘束
       const sx = ex - draft._ox, sy = ey - draft._oy, m = Math.max(Math.abs(sx), Math.abs(sy));
       ex = draft._ox + Math.sign(sx || 1) * m; ey = draft._oy + Math.sign(sy || 1) * m;
     }
@@ -6874,7 +6903,7 @@ function onToolMove(p) {
   } else if (draft.type === 'circle') { draft.r = Math.hypot(w.x - draft.cx, w.y - draft.cy); }
   else if (draft.type === 'ellipse') {
     let ex = w.x, ey = w.y;
-    if (shiftHeld) { const m = Math.max(Math.abs(ex - draft._ox), Math.abs(ey - draft._oy)); ex = draft._ox + Math.sign(ex - draft._ox || 1) * m; ey = draft._oy + Math.sign(ey - draft._oy || 1) * m; }
+    if (modShift()) { const m = Math.max(Math.abs(ex - draft._ox), Math.abs(ey - draft._oy)); ex = draft._ox + Math.sign(ex - draft._ox || 1) * m; ey = draft._oy + Math.sign(ey - draft._oy || 1) * m; }
     draft.cx = (draft._ox + ex) / 2; draft.cy = (draft._oy + ey) / 2;
     draft.rx = Math.abs(ex - draft._ox) / 2; draft.ry = Math.abs(ey - draft._oy) / 2;
   } else if (draft.type === 'polygon') {
@@ -7041,7 +7070,7 @@ function numCommit(raw) {
   safeAddEventListener(i, 'keydown', e => {
     const k = keyEventKey(e);
     if (keyEventFlag(e, 'isComposing') || safeProp(e, 'keyCode', 0) === 229) return; // IME変換中は確定/取消しない
-    if (k === 'Escape') { preventKeyDefault(e); stopKeyPropagation(e); closeNumBox(true); }
+    if (k === 'Escape') { preventKeyDefault(e); stopKeyPropagation(e); releaseModLatchOnce(); closeNumBox(true); }
     else if (k === 'Enter') {
       preventKeyDefault(e);
       const v = safeString(safeProp(i, 'value', ''), '').trim();
@@ -7057,7 +7086,7 @@ function numCommit(raw) {
 const ORTHO_KEY = 'simplecad.ortho.v1';
 let orthoOn = null;
 function orthoEnabled() { if (orthoOn === null) orthoOn = safeStorageGet(ORTHO_KEY) === '1'; return orthoOn; }
-function orthoActive() { return orthoEnabled() && !shiftHeld; } // Shift中は直交を外す(線はShiftの45°拘束が優先)
+function orthoActive() { return orthoEnabled() && !modShift(); } // Shift中は直交を外す(線はShiftの45°拘束が優先)
 function orthoPt(b, p) { return Math.abs(p.x - b.x) >= Math.abs(p.y - b.y) ? { x: p.x, y: b.y } : { x: b.x, y: p.y }; }
 function syncOrtho() { safeSetTextById('sortho', orthoEnabled() ? 'ON' : 'OFF'); safeSetCheckedById('cOrtho', orthoEnabled()); }
 function setOrtho(on) { orthoOn = !!on; safeStorageSet(ORTHO_KEY, on ? '1' : '0'); syncOrtho(); toast('直交モード ' + (on ? 'ON' : 'OFF')); if (draft && hoverScreen) onToolMove(hoverScreen); draw(); }
@@ -7288,6 +7317,7 @@ function applyToolName(nextTool, button = null) {
   if (polyPts) commitPoly(false);
   if (chainPts) commitChain();
   cancelActivePointerInteraction(true);
+  releaseModLatchOnce();
   const buttons = toolButtons();
   for (let i = 0; i < buttons.length; i++) safeRemoveClass(buttons[i], 'active');
   if (button) safeAddClass(button, 'active');
@@ -8998,7 +9028,7 @@ function pickPoint(p, down) {
   }
   let q = resolvePoint(p.x, p.y);
   if (!m.p1) { if (down) m.p1 = q; scheduleDraw(); return; }
-  if (shiftHeld || (down && pointerShift)) {
+  if (modShift() || (down && pointerShift)) {
     const len = Math.hypot(q.x - m.p1.x, q.y - m.p1.y), g = Math.round(Math.atan2(q.y - m.p1.y, q.x - m.p1.x) / (Math.PI / 4)) * Math.PI / 4;
     q = { x: m.p1.x + len * Math.cos(g), y: m.p1.y + len * Math.sin(g) };
   }
@@ -9767,6 +9797,7 @@ safeAddEventListener(window, 'keydown', e => {
   if (key === 'Enter' && polyPts) commitPoly(false);
   if (key === 'Enter' && chainPts) commitChain();
   if (key === 'Escape') {
+    releaseModLatchOnce();
     if (isExportMenuOpen()) { setExportMenuOpen(false); return; }
     cancelActivePointerInteraction(true);
     ensureSelectionSet().clear(); draw();
@@ -10274,8 +10305,7 @@ function buildSVGString(options = {}) {
       const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
       const tx = esc(ax - ox);
       const ty = esc(s.y - oy);
-      const textRot = Number.isFinite(s.rot) ? s.rot : 0;
-      const tr = Math.abs(textRot) > 1e-9 ? ` transform="rotate(${esc(textRot * 180 / Math.PI)} ${tx} ${ty})"` : '';
+      const tr = ''; // 回転は外側の <g rotate>(図形中心まわり)で付与済み。ここでも回すと二重回転になる
       const spanParts = [];
       for (let i = 0; i < lines.length; i++) {
         spanParts.push(`<tspan x="${tx}" dy="${i === 0 ? 0 : esc(fs * 1.25)}">${xe(lines[i])}</tspan>`);
@@ -10298,7 +10328,7 @@ function buildSVGString(options = {}) {
   const rootH = Number.isFinite(pixelHeight) ? Math.max(1, Math.round(pixelHeight)) + 'px' : esc(H) + 'mm';
   const provenance = exportProvenance();
   const metadata = `<metadata><simplecad:provenance xmlns:simplecad="${xmlAttrText(APP_PUBLIC_URL)}metadata" appName="${xmlAttrText(provenance.appName)}" appVersion="${xmlAttrText(provenance.appVersion)}" appUrl="${xmlAttrText(provenance.appUrl)}" savedAt="${xmlAttrText(provenance.savedAt)}"/></metadata>\n`;
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${rootW}" height="${rootH}" viewBox="0 0 ${esc(W)} ${esc(H)}">\n${metadata}<rect width="100%" height="100%" fill="white"/>\n${body}</svg>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${rootW}" height="${rootH}" viewBox="0 0 ${esc(W)} ${esc(H)}">\n${metadata}<rect data-simplecad-bg="1" width="100%" height="100%" fill="white"/>\n${body}</svg>`;
 }
 
   // ---- PNG書き出し（現在ビューを白背景で）----
@@ -12584,12 +12614,42 @@ function dxfDimensionShapes(c, blocks, layerColors = null, layerDashes = null, l
   if (type === 'TEXT' || type === 'MTEXT' || type === 'ATTRIB' || type === 'ATTDEF') {
     const h = nf(40, 0, 16); // nfが欠落時16を返す。明示的な0も尊重(|| 16だと0が16化する)
     const txt = dxfTextContent(c, type);
-    const just = parseInt(g(type === 'MTEXT' ? 71 : 72) || (type === 'MTEXT' ? '1' : '0'), 10) || 0;
-    const align = type === 'MTEXT'
-      ? (safeListIncludes([2, 5, 8], just) ? 'center' : safeListIncludes([3, 6, 9], just) ? 'right' : 'left')
-      : (just === 1 ? 'center' : just === 2 ? 'right' : 'left');
-    const sh = { type: 'text', x: nf(10), y: type === 'MTEXT' ? -nf(20) : -nf(20) - h, fontSize: h, text: txt, align, ...style };
-    if (g(50) != null) sh.rot = -nf(50, 0) * Math.PI / 180;
+    // 揃え: MTEXT=71(1-9: 行=上/中/下, 列=左/中/右)、TEXT=72(0左 1中 2右 3両端 4中央 5フィット)+縦73(ATTRIB/ATTDEFは74: 0基線 1下 2中 3上)
+    const mt = type === 'MTEXT', j0 = parseInt(g(mt ? 71 : 72) || (mt ? '1' : '0'), 10) || 0, just = mt ? Math.min(9, Math.max(1, j0)) : j0, v = mt ? 0 : just === 4 ? 2 : parseInt(g(type === 'TEXT' ? 73 : 74) || '0', 10) || 0;
+    const col = mt ? (just - 1) % 3 : just === 1 || just === 4 ? 1 : just === 2 ? 2 : 0, span = !mt && (just === 3 || just === 5);
+    const align = col === 1 ? 'center' : col === 2 ? 'right' : 'left';
+    const sh = { type: 'text', x: 0, y: 0, fontSize: h, text: txt, align, ...style };
+    const alt = !mt && (just || v) && g(11) != null, px = nf(alt && !span ? 11 : 10), py = -nf(alt && !span ? 21 : 20);
+    if (mt) {
+      // MTEXT は回転角と方向ベクトルのうち後に現れた方を採用する。
+      let vx = 0, vy = 0, columns = false;
+      for (const { code, value } of c._pairs) {
+        if (code === 101) break; // 埋め込みオブジェクト以降は列データ
+        if (code === 75) columns = Number(value) > 0;
+        if (code === 50 && !columns) {
+          const angle = parseFloat(value);
+          sh.rot = Number.isFinite(angle) ? -angle * Math.PI / 180 : 0;
+        } else if ((code === 11 || code === 21 || code === 31) && c[11]) {
+          const n = parseFloat(value), coord = Number.isFinite(n) ? n : 0;
+          if (code === 11) vx = coord;
+          if (code === 21) vy = coord;
+          sh.rot = -Math.atan2(vy, vx);
+        }
+      }
+    } else if (span && alt) {
+      const vx = nf(11) - px, vy = -nf(21) - py, length = Math.hypot(vx, vy);
+      sh.rot = Math.atan2(vy, vx);
+      // 文字図形には横幅倍率がないため、フィットも両端揃えと同様に字高で基線長を合わせる。
+      if (h > 0 && txt && Number.isFinite(length) && length > 0) {
+        const sampleSize = 1000; // 大きめの字高で計測し、文字幅の丸め誤差を抑える
+        const sampleWidth = textSize({ text: txt, fontSize: sampleSize }).w;
+        sh.fontSize = clampNumber(sampleSize * (length / sampleWidth), FONT_SIZE_MIN, FONT_SIZE_MAX, h);
+      }
+    } else if (g(50) != null) sh.rot = -nf(50, 0) * Math.PI / 180;
+    // 基準点は枠中心まわりに回転済み → 未回転の枠左上へ戻す(縦: 基線=上端+字高、下/中/上は枠の下端/中央/上端)
+    const ts = textSize(sh), r = sh.rot || 0, dx = (col - 1) * ts.w / 2;
+    const dy = mt ? (Math.floor((just - 1) / 3) - 1) * ts.h / 2 : v === 3 ? -ts.h / 2 : v === 2 ? 0 : v === 1 ? ts.h / 2 : sh.fontSize - ts.h / 2;
+    sh.x = px - dx * Math.cos(r) + dy * Math.sin(r) - ts.w / 2; sh.y = py - dx * Math.sin(r) - dy * Math.cos(r) - ts.h / 2;
     if (type === 'ATTRIB' || type === 'ATTDEF') sh._dxfAttrTag = dxfAttrTagFromCodes(c);
     return sh;
   }
@@ -14277,7 +14337,8 @@ function parseSVGCore(text) {
     }
     else if (tag === 'rect') {
       const x = nf(el, 'x'), y = nf(el, 'y'), w = nf(el, 'width'), h = nf(el, 'height');
-      if (explicitStroke || fill) {
+      if (svgAttr(el, 'data-simplecad-bg') === '1') { /* 書出しの背景は図形にしない */ }
+      else if (explicitStroke || fill) {
         if (axisAligned) shapes.push({ ...base, type: 'rect', ...tbox(x, y, w, h), fill });
         else shapes.push({ ...base, type: 'polyline', points: [tpoint(x, y), tpoint(x + w, y), tpoint(x + w, y + h), tpoint(x, y + h)], closed: true, fill });
       }
@@ -14319,7 +14380,12 @@ function parseSVGCore(text) {
       const anchorX = tx(pos.x, pos.y);
       const anchorY = ty(pos.x, pos.y);
       const topAnchor = svgTextTopAnchorPoint(anchorX, anchorY, tr, fontSize, el);
-      if (textColor) shapes.push({ ...base, type: 'text', x: svgTextLeftFromAnchor(topAnchor.x, txt, fontSize, align), y: topAnchor.y, fontSize, text: txt, align, stroke: textColor, ...(Math.abs(rot) > 1e-9 ? { rot } : {}) });
+      let x = svgTextLeftFromAnchor(topAnchor.x, txt, fontSize, align), y = topAnchor.y;
+      if (Math.abs(rot) > 1e-9) { // 回転後の基準点 → 枠中心まわり回転の未回転枠左上へ戻す
+        const ts = textSize({ text: txt, fontSize }), dx = topAnchor.x - x - ts.w / 2, dy = -ts.h / 2;
+        x = topAnchor.x - dx * Math.cos(rot) + dy * Math.sin(rot) - ts.w / 2; y = topAnchor.y - dx * Math.sin(rot) - dy * Math.cos(rot) - ts.h / 2;
+      }
+      if (textColor) shapes.push({ ...base, type: 'text', x, y, fontSize, text: txt, align, stroke: textColor, ...(Math.abs(rot) > 1e-9 ? { rot } : {}) });
     }
     else if (tag === 'image') {
       const src = safeImageSrc(svgHref(el));
