@@ -15024,6 +15024,9 @@ function saveNow() {
   commitTextEditorForDataCapture();
   if (saveTimer) { safeClearTimeout(saveTimer); saveTimer = null; }
   cancelIdleSave();
+  safeClearTimeout(saveDeadlineTimer);
+  saveDeadlineTimer = null;
+  firstDirtyAt = null;
   try {
     const next = JSON.stringify(projectData());
     const prev = safeStorageGet(LS_KEY);
@@ -15059,9 +15062,32 @@ function idleSave() {
   cancelIdleSave();
   try { saveIdle = window.requestIdleCallback(() => { saveIdle = null; saveNow(); }, { timeout: 1000 }); } catch (e) { saveNow(); }
 }
+// 編集が続いてもデバウンスで保存が延び続けないよう、最初の未保存変更から AUTOSAVE_MAX_WAIT_MS 後には必ず保存する
+// (その後のアイドル待ち timeout 1000ms を足しても 5 秒以内)。期限を過ぎていれば同期で保存する
+const AUTOSAVE_MAX_WAIT_MS = 4000;
+// 時計が巻き戻る場合も、最初の未保存変更から5秒で保存する
+const AUTOSAVE_DEADLINE_MS = 5000;
+let saveDeadlineTimer = null;
+// 経過時間はシステム時計の巻き戻しに影響されない単調時計で測る(取れなければ Date.now)
+let firstDirtyAt = null;
+function autosaveClock() {
+  try { const t = performance.now(); if (Number.isFinite(t)) return t; } catch (e) {}
+  return Date.now();
+}
 function autosave() {
   safeClearTimeout(saveTimer); cancelIdleSave();
-  saveTimer = safeSetTimeout(typeof window.requestIdleCallback === 'function' ? idleSave : saveNow, 400);
+  const now = autosaveClock();
+  if (firstDirtyAt === null) {
+    firstDirtyAt = now;
+    saveDeadlineTimer = safeSetTimeout(() => {
+      saveDeadlineTimer = null;
+      if (firstDirtyAt !== null) saveNow();
+    }, AUTOSAVE_DEADLINE_MS);
+    if (saveDeadlineTimer === null) { saveNow(); return; }
+  }
+  const left = firstDirtyAt + AUTOSAVE_MAX_WAIT_MS - now;
+  if (left <= 0) { saveNow(); return; }
+  saveTimer = safeSetTimeout(typeof window.requestIdleCallback === 'function' ? idleSave : saveNow, Math.min(400, left));
   if (saveTimer === null) saveNow();
 }
 function flushPendingAutosave() {

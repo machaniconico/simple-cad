@@ -46,6 +46,7 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Changed
 
+- Autosave now writes at most 5 seconds after the first unsaved change even while editing continues (previously every edit postponed it by 400 ms, so a crash during long continuous editing could lose all of it). The idle-time scheduling for normal editing and the synchronous flush on page hide are unchanged.
 - While a modal dialog (net, array, help) is open, drawing shortcuts such as Delete, arrow keys, and Ctrl+Z/Y/C/X/V/D/A/G no longer modify the drawing; Escape closes the dialog; Ctrl/Cmd+S and Ctrl/Cmd+O neither save/open nor trigger the browser's Save/Open, even with focus inside the dialog, and Enter during IME composition no longer submits the net dialog.
 - Arcs are exported to SVG as exact path arc commands (`A`, split into pieces of 90 degrees or less, 4-decimal coordinates) instead of sampled polylines. The SVG/PDF page size and fit view now cover only the swept part of an arc; editing (handles, resize, move snapping, rotation, marquee, alignment) still uses the full-circle bounds as before.
 - SVG/PDF page size and fit view include each shape's stroke (half the stroke width × √2 for caps and rectangle corners, plus the exact miter tip at each mitered polyline join within the miter limit), so thick strokes are no longer clipped.

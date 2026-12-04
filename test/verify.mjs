@@ -27285,6 +27285,57 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   });
   check('自動保存: アイドル待ちの保存も pagehide で同期保存し、通常は timeout 内に保存される',
     idleSave.pending && idleSave.flushed && idleSave.timed, JSON.stringify(idleSave));
+  // 自動保存: 編集が続いてデバウンスが延び続けても、最初の未保存変更から5秒以内に保存される(アイドルが来ない状況でも)
+  const maxWaitSave = await page.evaluate(async () => {
+    const S = window.SimpleCAD, ric = window.requestIdleCallback, wait = ms => new Promise(r => setTimeout(r, ms));
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1' });
+    S.saveNow(); window.requestIdleCallback = () => 1;
+    const has = id => (localStorage.getItem('simplecad.autosave.v1') || '').includes(id);
+    const realNow = Date.now, t0 = performance.now(); let savedAt = -1, back = false;
+    for (let i = 0; performance.now() - t0 < 6000; i++) {
+      // 2秒時点でシステム時計を60秒巻き戻す(Date.now 依存だと上限が効かなくなる)
+      if (!back && performance.now() - t0 >= 2000) { back = true; Date.now = () => realNow.call(Date) - 60000; }
+      S.addShape({ id: 'mw' + i, type: 'line', x1: 0, y1: i, x2: 10, y2: i, stroke: '#000', strokeWidth: 1, fill: null });
+      if (savedAt < 0 && has('mw0')) savedAt = performance.now() - t0;
+      await wait(200);
+    }
+    Date.now = realNow;
+    window.requestIdleCallback = ric;
+    return { savedAt };
+  });
+  check('自動保存: 編集が200msごとに続き途中でシステム時計が巻き戻っても、最初の変更から5.6秒以内に保存される',
+    maxWaitSave.savedAt >= 0 && maxWaitSave.savedAt <= 5600, JSON.stringify(maxWaitSave));
+  const fallbackClockSave = await page.evaluate(async () => {
+    const S = window.SimpleCAD, ric = window.requestIdleCallback, realNow = Date.now;
+    const performanceNow = performance.now.bind(performance);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1' });
+    S.saveNow();
+    const t0 = performanceNow();
+    const elapsed = () => performanceNow() - t0;
+    const wallStart = realNow();
+    let savedAt = -1;
+    try {
+      performance.now = undefined;
+      window.requestIdleCallback = () => 1;
+      Date.now = () => {
+        const ms = elapsed();
+        return wallStart + Math.floor(ms) - (ms >= 2000 ? 60000 : 0);
+      };
+      for (let i = 0; elapsed() < 6000; i++) {
+        S.addShape({ id: 'fallback-clock-' + i, type: 'line', x1: 0, y1: i, x2: 10, y2: i, stroke: '#000', strokeWidth: 1, fill: null });
+        if (savedAt < 0 && (localStorage.getItem('simplecad.autosave.v1') || '').includes('"fallback-clock-0"')) savedAt = elapsed();
+        await wait(200);
+      }
+    } finally {
+      delete performance.now;
+      Date.now = realNow;
+      window.requestIdleCallback = ric;
+    }
+    return { savedAt };
+  });
+  check('自動保存: performance.now が使えずシステム時計が巻き戻っても、連続編集の開始から5.6秒以内に保存される',
+    fallbackClockSave.savedAt >= 0 && fallbackClockSave.savedAt <= 5600, JSON.stringify(fallbackClockSave));
   // ホイールズームの履歴基準はビュー部分の差し替えで更新し、全体 snapshot と一致する(テキストに "view" を含めても)。pagehide で保存される
   const wheelSave = await page.evaluate(() => {
     const S = window.SimpleCAD;
