@@ -3647,6 +3647,12 @@ function snapshot() {
   return JSON.stringify({
     shapes: safeStateValue('shapes', []),
     view: safeStateValue('view', defaultView()),
+    ...snapshotTail(),
+  });
+}
+// snapshot のビュー以降(図形以外の小さな状態)
+function snapshotTail() {
+  return {
     nextId,
     nextLayerId,
     nextGroupId,
@@ -3655,7 +3661,7 @@ function snapshot() {
     grid: safeStateValue('grid', defaultGrid()),
     style: safeStateValue('style', defaultStyle()),
     ui: safeStateValue('ui', defaultUi()),
-  });
+  };
 }
 let lastSnapshot = '{"shapes":[],"nextId":1}';
 let historyReady = false;
@@ -3745,6 +3751,17 @@ function resetHistory() {
   lastSnapshot = snapshot();
   historyReady = true;
   updateUndoButtons();
+}
+// ホイールズームはビューだけが変わるので、全体 snapshot() を取り直さず基準のビュー部分だけ差し替える
+// (snapshot は {"shapes":[...],"view":{...},... の順。図形は既知キーのみで文字列内の " はエスケープされるため最初の一致が本体)
+// ビュー以降(アクティブレイヤー等、履歴外で変わりうる状態)が基準と1文字でも違えば全体を取り直す
+function syncHistoryBaselineView() {
+  const i = historyReady ? lastSnapshot.indexOf('],"view":{') : -1, j = i < 0 ? -1 : lastSnapshot.indexOf('}', i);
+  normalizePrefs(); normalizeStyle();
+  if (j < 0 || '{' + lastSnapshot.slice(j + 2) !== JSON.stringify(snapshotTail())) return syncHistoryBaseline(true);
+  lastSnapshot = lastSnapshot.slice(0, i + 9) + JSON.stringify(normalizeView()) + lastSnapshot.slice(j + 1);
+  updateUndoButtons();
+  autosave();
 }
 function syncHistoryBaseline(save = false) {
   if (!historyReady) return;
@@ -5076,8 +5093,16 @@ function scheduleDraw() {
     : (cb => setTimeout(cb, 16));
   raf(() => { drawScheduled = false; draw(); });
 }
+let drawChecked = null; // 操作中に全図形を検証済みの [shapes, layers, 件数]
 function draw() {
-  normalizeRuntimeCollections();
+  // ドラッグ/パン/作図中の連続フレームは、同じ操作内で検証済みの配列が差し替わらず件数も同じなら全図形の再検証を省く
+  // (各操作の最初のフレームと操作外の描画は常に全検証。確定時の snapshot() でも全検証される)
+  const active = hasActivePointerInteraction(), sh = safeStateValue('shapes', null);
+  if (!active || !drawChecked || drawChecked[0] !== sh || drawChecked[1] !== safeStateValue('layers', null) || drawChecked[2] !== safeArrayLength(sh, -1)) {
+    normalizeRuntimeCollections();
+    const ck = safeStateValue('shapes', null);
+    drawChecked = active ? [ck, safeStateValue('layers', null), safeArrayLength(ck, -1)] : null;
+  }
   normalizeStyle();
   normalizeView();
   let rendered = false;
@@ -6530,7 +6555,7 @@ safeAddEventListener(cv, 'pointermove', e => {
       view.offsetX += dx; view.offsetY += dy;
       viewGestureChanged = true;
     }
-    draw(); return;
+    scheduleDraw(); return;
   }
 
   onToolMove(p);
@@ -6573,7 +6598,7 @@ safeAddEventListener(cv, 'wheel', e => {
   const p = getSafeXY(e);
   const deltaY = safeEventNumber(e, 'deltaY', 0);
   const factor = deltaY === 0 ? 1 : deltaY < 0 ? 1.12 : 1 / 1.12;
-  if (factor !== 1 && zoomAt(p.x, p.y, factor)) syncHistoryBaseline(true);
+  if (factor !== 1 && zoomAt(p.x, p.y, factor)) syncHistoryBaselineView();
   scheduleDraw();
 }, { passive: false });
 
@@ -6798,11 +6823,14 @@ function onToolMove(p) {
     }
     if (orthoActive()) { if (Math.abs(wx - dragMove.startWorld.x) >= Math.abs(wy - dragMove.startWorld.y)) dy = 0; else dx = 0; }
     let anyMoved = false;
+    // id→図形を1回で引く(選択数×全図形の線形探索を避ける。先勝ちは findShapeById と同じ)
+    const byId = new Map(), all = safeArrayItems(ensureShapesArray(), MAX_SHAPES);
+    for (let i = 0; i < all.length; i++) { const k = safeProp(all[i], 'id', ''); if (typeof k === 'string' && k && !byId.has(k)) byId.set(k, all[i]); }
     for (let i = 0; i < entries.length; i++) {
       const pair = entries[i];
       const id = pair && pair[0];
       const o = pair && pair[1];
-      const s = findShapeById(id);
+      const s = byId.get(safeString(id || '', '')) || null;
       if (!s || isShapeLocked(s)) continue; // 消えた/ロック図形/ロックレイヤーは動かさない
       const ns = cloneShapeData(o);
       if (!ns) continue;
@@ -8313,7 +8341,7 @@ safeSetHandlerById('importInput', 'onchange', e => {
         const r = dxfImportReport, a = [], p = [];
         let u = 0; r.skip.forEach((c, t) => { u += c; a.push(t + '×' + c); });
         if (u) p.push(`未対応 ${u}: ${a.slice(0, 8).join(', ')}`);
-        if (r.cap || r.capLowerBound) p.push(`上限超過 ${r.capLowerBound ? '≥' : ''}${r.cap}`);
+        if (r.cap || r.capLowerBound) p.push('上限超過 ' + (!r.capLowerBound ? r.cap : r.cap > 0n ? '≥' + r.cap : '(件数不明)'));
         toast(kind === 'dxf' && (n || p.length) ? `DXFを読み込みました: ${n} 図形` + (p.length ? `(${p.join('、')})` : '') : n ? `${kind.toUpperCase()}から${n}個の図形を取り込みました` : '取り込める図形がありませんでした');
       } catch (err) {
         const message = '取り込み失敗: ' + errorMessage(err, '不明なエラー');
@@ -14929,6 +14957,7 @@ function cacheAutosaveBackup(raw, metaRaw) {
 function saveNow() {
   commitTextEditorForDataCapture();
   if (saveTimer) { safeClearTimeout(saveTimer); saveTimer = null; }
+  cancelIdleSave();
   try {
     const next = JSON.stringify(projectData());
     const prev = safeStorageGet(LS_KEY);
@@ -14953,9 +14982,20 @@ function saveNow() {
     return false;
   }
 }
+// 400ms 後、入力の合間(requestIdleCallback)に保存して長い JSON 化で操作を止めない。timeout で必ず保存する
+let saveIdle = null;
+function cancelIdleSave() {
+  if (saveIdle === null) return;
+  try { window.cancelIdleCallback(saveIdle); } catch (e) {}
+  saveIdle = null;
+}
+function idleSave() {
+  cancelIdleSave();
+  try { saveIdle = window.requestIdleCallback(() => { saveIdle = null; saveNow(); }, { timeout: 1000 }); } catch (e) { saveNow(); }
+}
 function autosave() {
-  safeClearTimeout(saveTimer);
-  saveTimer = safeSetTimeout(saveNow, 400);
+  safeClearTimeout(saveTimer); cancelIdleSave();
+  saveTimer = safeSetTimeout(typeof window.requestIdleCallback === 'function' ? idleSave : saveNow, 400);
   if (saveTimer === null) saveNow();
 }
 function flushPendingAutosave() {

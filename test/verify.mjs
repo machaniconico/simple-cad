@@ -27149,6 +27149,14 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   const bounded = await imp('dag-cycle.dxf', dag(14, 4, true));
   check('DXF取り込み: 省略件数の計数が作業上限に達した場合は下限を表示する',
     bounded[1] === 5000 && /上限超過 ≥[1-9]\d*\)/.test(bounded[0]), JSON.stringify(bounded));
+  // 16ブロックが互いに全て挿入し合う完全循環: 計数が打ち切られても固まらず、件数不明か正の下限を表示する
+  const knBlocks = [];
+  for (let i = 0; i < 16; i++) { const e = [...ln]; for (let k = 0; k < 16; k++) if (k !== i) e.push(...insert(`K${k}`, 1, 1)); knBlocks.push(...block(`K${i}`, e)); }
+  const knStart = performance.now();
+  const knImport = await imp('k16.dxf', blk(knBlocks, insert('K0', 1, 1)));
+  const knMs = Math.round(performance.now() - knStart);
+  check('DXF取り込み: 完全循環16ブロックは2秒以内に読み込み、件数不明か正の下限を表示する(≥0 にしない)',
+    knImport[1] === 5000 && /上限超過 (≥[1-9]\d*|\(件数不明\))\)$/.test(knImport[0]) && knMs < 2000, JSON.stringify({ knImport, knMs }));
   const cyclic = await imp('cycle.dxf', blk([
     ...block('A', [...ln, ...insert('C', 3000, 1)]),
     ...block('C', [...ln, ...insert('A', 2, 1)]),
@@ -27200,6 +27208,103 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
 }
   // 後始末
+// --- 性能: 上限5000図形での描画・全選択ドラッグ(CIの揺れを見込んだ緩い上限) ---
+{
+  // 実行環境の速さに依らないよう、500図形との比で O(n) を確かめ(旧実装の O(n²) は約100倍)、絶対値は緩い上限だけ見る
+  const perfRun = n => page.evaluate(n => {
+    const S = window.SimpleCAD, o = S.dumpJSON(), layer = o.layers[0].id, sh = [];
+    let seed = 7; const R = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    for (let i = 0; i < n; i++) {
+      const x = R() * 2000, y = R() * 2000, b = { id: 'pf' + i, layer, stroke: '#38bdf8', fill: null, strokeWidth: 2 };
+      sh.push(i % 3 === 0 ? { ...b, type: 'line', x1: x, y1: y, x2: x + 60, y2: y + 40 } : i % 3 === 1 ? { ...b, type: 'circle', cx: x, cy: y, r: 20 }
+        : { ...b, type: 'polyline', closed: false, points: Array.from({ length: 10 }, (_, j) => ({ x: x + j * 8, y: y + (j % 2) * 15 })) });
+    }
+    o.shapes = sh; S.loadJSON(o); S.setTool('select'); S.fitView(); Object.assign(S.state.grid, { snap: false, osnap: false });
+    const med = a => a.sort((p, q) => p - q)[a.length >> 1], dr = [];
+    for (let i = 0; i < 15; i++) { const t = performance.now(); S.draw(); dr.push(performance.now() - t); }
+    S.editAPI.selectAll();
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect(), v = S.state.view, s0 = S.state.shapes[0], last = S.state.shapes[n - 3];
+    const sx = r.left + (s0.x1 + s0.x2) / 2 * v.scale + v.offsetX, sy = r.top + (s0.y1 + s0.y2) / 2 * v.scale + v.offsetY;
+    const pe = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+    const x0 = last.points[0].x, mv = [];
+    pe('pointerdown', sx, sy);
+    for (let k = 0; k < 5; k++) { const t = performance.now(); for (let i = 1; i <= 8; i++) pe('pointermove', sx + (k * 8 + i) / 2, sy); mv.push((performance.now() - t) / 8); }
+    pe('pointerup', sx + 20, sy);
+    const moved = S.state.shapes[n - 3].points[0].x - x0;
+    return { draw: +med(dr).toFixed(2), move: +med(mv).toFixed(3), moved: +moved.toFixed(3), expect: +(20 / v.scale).toFixed(3), sel: S.state.shapes.length };
+  }, n);
+  const perfSmall = await perfRun(500), perf = await perfRun(5000), perfRatio = perf.move / Math.max(perfSmall.move, 0.05);
+  check('性能: 全選択ドラッグは図形数に比例(5000/500 の1移動時間比 ≤ 30)、5000図形で draw() < 60ms・1移動 < 120ms、移動量も正しい',
+    perf.sel === 5000 && perfSmall.sel === 500 && perfRatio <= 30 && perf.draw < 60 && perf.move < 120 &&
+    Math.abs(perf.moved - perf.expect) < 1e-6 && Math.abs(perfSmall.moved - perfSmall.expect) < 1e-6, JSON.stringify({ perfSmall, perf, perfRatio: +perfRatio.toFixed(1) }));
+  // ドラッグ移動: グループ・ロック図形・ロックレイヤーを含む複数選択で、動かせる図形だけ同じ量動き、1回のUndoで戻る
+  const dragMix = await page.evaluate(() => {
+    const S = window.SimpleCAD, st = { stroke: '#000', strokeWidth: 1, fill: null };
+    S.loadJSON({ shapes: [
+      { id: 'ga', type: 'rect', x: 0, y: 40, w: 20, h: 10, ...st, layer: 'L1' }, { id: 'gb', type: 'circle', cx: 60, cy: 60, r: 5, ...st, layer: 'L1' },
+      { id: 'c', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...st, layer: 'L1' }, { id: 'd', type: 'line', x1: 0, y1: 100, x2: 50, y2: 100, ...st, layer: 'L1' },
+      { id: 'e', type: 'circle', cx: 150, cy: 20, r: 5, ...st, layer: 'L2' }],
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }], activeLayer: 'L1',
+      view: { scale: 1, offsetX: 100, offsetY: 100 }, grid: { show: false, snap: false, osnap: false, step: 10 } });
+    S.setTool('select'); S.selectMany(['ga', 'gb']); S.groupAPI.group(); S.select('d'); S.lockAPI.toggle();
+    S.state.layers[1].locked = true;
+    const snap = () => S.state.shapes.map(s => [s.id, s.x ?? s.x1 ?? s.cx, s.y ?? s.y1 ?? s.cy]);
+    const before = JSON.stringify(snap()), undo0 = S.historyAPI.stats().undo;
+    S.selectMany(['ga', 'gb', 'c', 'd', 'e']);
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const pe = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { clientX: r.left + x, clientY: r.top + y, pointerId: 1, pointerType: 'mouse', bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+    pe('pointerdown', 150, 100); pe('pointermove', 165, 110); pe('pointermove', 180, 120); pe('pointerup', 180, 120);
+    const after = snap(), undo1 = S.historyAPI.stats().undo; S.undo();
+    return { after, undoAdded: undo1 - undo0, restored: JSON.stringify(snap()) === before };
+  });
+  check('ドラッグ移動: 複数選択のグループ図形は全て同量動き、ロック図形・ロックレイヤーは動かず、1回のUndoで戻る',
+    JSON.stringify(dragMix.after) === '[["ga",30,60],["gb",90,80],["c",30,20],["d",0,100],["e",150,20]]' && dragMix.undoAdded === 1 && dragMix.restored, JSON.stringify(dragMix));
+  // 自動保存: アイドル待ち中でも pagehide で同期保存し、アイドルが来なくても timeout で保存する
+  const idleSave = await page.evaluate(async () => {
+    const S = window.SimpleCAD, ric = window.requestIdleCallback, wait = ms => new Promise(r => setTimeout(r, ms));
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1' });
+    S.saveNow(); window.requestIdleCallback = () => 1; // アイドルが来ない状況を再現
+    S.addShape({ id: 'idle1', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, stroke: '#000', strokeWidth: 1, fill: null });
+    await wait(600);
+    const pending = !(localStorage.getItem('simplecad.autosave.v1') || '').includes('idle1');
+    window.dispatchEvent(new Event('pagehide'));
+    const flushed = (localStorage.getItem('simplecad.autosave.v1') || '').includes('idle1');
+    window.requestIdleCallback = ric;
+    S.addShape({ id: 'idle2', type: 'line', x1: 0, y1: 5, x2: 10, y2: 5, stroke: '#000', strokeWidth: 1, fill: null });
+    await wait(1800);
+    return { pending, flushed, timed: (localStorage.getItem('simplecad.autosave.v1') || '').includes('idle2') };
+  });
+  check('自動保存: アイドル待ちの保存も pagehide で同期保存し、通常は timeout 内に保存される',
+    idleSave.pending && idleSave.flushed && idleSave.timed, JSON.stringify(idleSave));
+  // ホイールズームの履歴基準はビュー部分の差し替えで更新し、全体 snapshot と一致する(テキストに "view" を含めても)。pagehide で保存される
+  const wheelSave = await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.loadJSON({ shapes: [{ id: 'wv', type: 'text', x: 0, y: 0, fontSize: 14, align: 'left', text: '],"view":{"scale":9}', stroke: '#000', strokeWidth: 1, fill: null, layer: 'L1' }], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1', view: { scale: 2, offsetX: 0, offsetY: 0 } });
+    S.saveNow();
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: r.left + 100, clientY: r.top + 100 }));
+    const scale = S.state.view.scale, same = lastSnapshot === snapshot();
+    window.dispatchEvent(new Event('pagehide'));
+    S.state.view.scale = 1; S.reloadFromStore();
+    return { scale, same, saved: S.state.view.scale };
+  });
+  check('ホイールズームの履歴基準は全体 snapshot と一致し、直後の pagehide でもズーム後のビューを保存する',
+    wheelSave.scale > 2 && wheelSave.same && Math.abs(wheelSave.saved - wheelSave.scale) < 1e-9, JSON.stringify(wheelSave));
+  // 履歴外で変わる状態(アクティブレイヤー)がある時のホイールズーム後も、編集のUndoでその状態を巻き戻さない
+  const wheelLayer = await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1', view: { scale: 2, offsetX: 0, offsetY: 0 } });
+    S.layerAPI.add(); S.state.activeLayer = 'L1'; S.layerAPI.render();
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: r.left + 100, clientY: r.top + 100 }));
+    S.addShape({ id: 'wl', type: 'circle', cx: 0, cy: 0, r: 5, stroke: '#000', strokeWidth: 1, fill: null });
+    const layer = S.state.shapes[0] && S.state.shapes[0].layer; S.undo();
+    return { layer, active: S.state.activeLayer, count: S.shapeCount(), layers: S.state.layers.length };
+  });
+  check('ホイールズーム後の編集Undoはアクティブレイヤーを巻き戻さない',
+    wheelLayer.layer === 'L1' && wheelLayer.active === 'L1' && wheelLayer.count === 0 && wheelLayer.layers === 2, JSON.stringify(wheelLayer));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 await browser.close();
