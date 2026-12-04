@@ -8,6 +8,8 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Added
 
+- Keyboard shortcuts `Ctrl/Cmd+S` (save project JSON) and `Ctrl/Cmd+O` (open project JSON), listed in the help dialog.
+- Net (unfolded pattern) generator: glue tabs for box, cylinder, and cone; cone sector drawn as a native arc; cylinder diameter, cone slant length, and sector angle annotations; inline validation errors, Enter to submit, a single undo step per generated net, a 1 mm minimum dimension, cone tabs sized to the widest width (1 mm or more, up to the requested width) that geometrically fits the sector gap with 0.2 degree clearance (triangular when the trapezoid's outer edge would vanish; skipped with a notice when even 1 mm does not fit), no zero-length lines in generated nets, consistent fold/cut lines for box dimensions with fractional values, and DXF ARC start/end angles normalized to [0, 360) with extra decimals when rounding would collapse a near-0 or near-360 degree sweep (exported as CIRCLE for a full 360 degree sweep, e.g. an imported 0 to 360 degree ARC, or when even 10 decimals cannot separate a near-360 degree sweep).
 - Commercial-readiness repository gates for CI, CodeQL, Dependabot, documentation links, accessibility, visual layout, PWA behavior, and static asset size budgets.
 - Public support, security, privacy, contribution, and release-operation documentation.
 - Explicit `UNLICENSED` package metadata and all-rights-reserved `LICENSE` notice for source and release assets.
@@ -26,8 +28,18 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Changed
 
+- While a modal dialog (net, array, help) is open, drawing shortcuts such as Delete, arrow keys, and Ctrl+Z/Y/C/X/V/D/A/G no longer modify the drawing; Escape closes the dialog; Ctrl/Cmd+S and Ctrl/Cmd+O neither save/open nor trigger the browser's Save/Open, even with focus inside the dialog, and Enter during IME composition no longer submits the net dialog.
+- Arcs are exported to SVG as exact path arc commands (`A`, split into pieces of 90 degrees or less, 4-decimal coordinates) instead of sampled polylines. The SVG/PDF page size and fit view now cover only the swept part of an arc; editing (handles, resize, move snapping, rotation, marquee, alignment) still uses the full-circle bounds as before.
+- SVG/PDF page size and fit view include each shape's stroke (half the stroke width × √2 for caps and rectangle corners, plus the exact miter tip at each mitered polyline join within the miter limit), so thick strokes are no longer clipped.
+- SVG/PDF page size and fit view include dimension labels, so labels are no longer clipped at the page edge.
+- PDF export embeds the drawing with the same margin as the PDF page, so it is now true 1:1 scale (previously shrunk by the margin mismatch).
 - README release verification commands now document the full local gate expected before public deployment.
 
 ### Compatibility Notes
 
 - No import/export format compatibility break is currently documented.
+
+### Known Limitations
+
+- 展開図の円錐ののりしろ幅は母線長の1/2が上限です(例: R=6, H=8 で 6 mm を指定すると 5 mm になります)。
+- DXF書き出しでは、終角と始角の差が全周(2π)との差で約1e-9 rad未満のほぼ全周の円弧をCIRCLEとして書き出します。

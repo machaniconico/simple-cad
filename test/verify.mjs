@@ -5527,8 +5527,9 @@ const mediaBox = await page.evaluate(async () => {
   return m ? { w: parseFloat(m[1]), h: parseFloat(m[2]) } : null;
 });
 const mm2pt = 72 / 25.4;
-check('PDFページ幅が実寸(110mm)', mediaBox && Math.abs(mediaBox.w - 110 * mm2pt) < 2, JSON.stringify(mediaBox));
-check('PDFページ高が実寸(60mm)', mediaBox && Math.abs(mediaBox.h - 60 * mm2pt) < 2, JSON.stringify(mediaBox));
+// 書き出し範囲は線幅2mmの半分×√2だけ外側へ広がる(角型線端・マイター角の張り出し対策)
+check('PDFページ幅が実寸(110mm+線幅分2√2)', mediaBox && Math.abs(mediaBox.w - (110 + 2 * Math.SQRT2) * mm2pt) < 2, JSON.stringify(mediaBox));
+check('PDFページ高が実寸(60mm+線幅分2√2)', mediaBox && Math.abs(mediaBox.h - (60 + 2 * Math.SQRT2) * mm2pt) < 2, JSON.stringify(mediaBox));
 const hugePdfRaster = await page.evaluate(async () => {
   window.SimpleCAD.clearAll();
   window.SimpleCAD.addShape({ id: 'hugePdf', type: 'rect', x: 0, y: 0, w: 1e9, h: 10, stroke: '#000', strokeWidth: 1, fill: null });
@@ -17339,6 +17340,7 @@ const exportArrayMethodRecovery = await page.evaluate(() => {
     const dxf = window.SimpleCAD.buildDXF();
     result.ok = true;
     result.svgPolylineCount = countNeedle(svg, '<polyline');
+    result.svgArcPathCount = countNeedle(svg, ' A ');
     result.svgHasPolygon = svg.indexOf('<polygon') !== -1;
     result.svgHasTspan = svg.indexOf('<tspan') !== -1 && svg.indexOf('A\tB') !== -1 && svg.indexOf('C') !== -1;
     result.svgHasBadNumber = /(?:NaN|Infinity)/.test(svg);
@@ -17360,7 +17362,7 @@ const exportArrayMethodRecovery = await page.evaluate(() => {
 const exportArrayMethodRecoveryErrors = consoleErrors.slice(exportArrayMethodRecoveryErrorsBefore);
 check('配列map/some/every全面破損下でもSVG/DXF書き出しを継続する',
   exportArrayMethodRecovery.ok === true &&
-  exportArrayMethodRecovery.svgPolylineCount >= 2 &&
+  exportArrayMethodRecovery.svgPolylineCount >= 1 && exportArrayMethodRecovery.svgArcPathCount >= 1 && // 円弧はpathのAコマンド
   exportArrayMethodRecovery.svgHasPolygon === true &&
   exportArrayMethodRecovery.svgHasTspan === true &&
   exportArrayMethodRecovery.svgHasBadNumber === false &&
@@ -19807,9 +19809,9 @@ const hitOn = await page.evaluate(() => !!window.SimpleCAD.hitTest(160, 100));
 const hitOff = await page.evaluate(() => !!window.SimpleCAD.hitTest(40, 100));
 check('円弧は弧上でヒットする', hitOn === true);
 check('円弧は範囲外ではヒットしない', hitOff === false);
-// SVG/DXFに点列で出力
+// SVGはpathのAコマンド、DXFはARCで出力
 const svgArc = await page.evaluate(() => window.SimpleCAD.buildSVGString());
-check('円弧がSVGにpolylineで出力', svgArc.includes('<polyline'), '');
+check('円弧がSVGにpathの円弧コマンド(A)で出力', /<path d="M [^"]* A /.test(svgArc), '');
 const dxfArc = await page.evaluate(() => window.SimpleCAD.buildDXF());
 check('円弧がDXFにARCで出力されNaN無し', dxfArc.includes('ARC') && !dxfArc.includes('NaN'), '');
 // 保存読込で復元
@@ -19829,14 +19831,14 @@ await page.evaluate(() => {
 const arcInfo = await page.evaluate(() => document.getElementById('npInfo')?.textContent || '');
 // 300°の弧長 = 10 * (300*π/180) ≈ 52.4
 check('a1<a0の弧長が長い側(≈52)で計算', /5[0-9]\./.test(arcInfo) || arcInfo.includes('52'), arcInfo);
-// SVGのpolyline点数が多い(>30点 ≈ 300°/(π/32))
+// SVGの円弧は長い側(300°)を90°以下のA区間4つで出力
 const svgAx = await page.evaluate(() => window.SimpleCAD.buildSVGString());
 const ptsCount = await page.evaluate(() => {
   const svg = window.SimpleCAD.buildSVGString();
-  const m = svg.match(/points="([^"]*)"/);
-  return m ? m[1].trim().split(/\s+/).length : 0;
+  const m = svg.match(/<path d="([^"]*)"/);
+  return m ? (m[1].match(/ A /g) || []).length : 0;
 });
-check('a1<a0でSVGサンプル点が長い側相当(>30)', ptsCount > 30, 'pts=' + ptsCount);
+check('a1<a0でSVG円弧が長い側(300°=90°以下のA区間4つ)で出力', ptsCount === 4, 'arcs=' + ptsCount);
 // 回転arc: SVGに二重回転(g transform)が付かない
 await page.evaluate(() => { window.SimpleCAD.state.shapes[0].rot = Math.PI / 6; window.SimpleCAD.draw(); });
 const svgRot = await page.evaluate(() => window.SimpleCAD.buildSVGString());
@@ -25741,13 +25743,496 @@ check('展開図: 円柱は側面矩形(上下=折り線)と上下2円・寸法�
   (netCyl.types.line || 0) >= 4 && (netCyl.types.circle || 0) === 2 && netCyl.dashed >= 2 && (netCyl.types.dim || 0) >= 1,
   JSON.stringify(netCyl));
 const netCone = await genNet('cone', true);
-check('展開図: 円錐は扇形(母線2本+弧)と底面円を生成する',
-  (netCone.types.line || 0) >= 2 && (netCone.types.polyline || 0) >= 1 && (netCone.types.circle || 0) === 1,
+check('展開図: 円錐は扇形(母線2本+ネイティブ円弧)と底面円を生成する',
+  (netCone.types.line || 0) >= 2 && (netCone.types.arc || 0) === 1 && !netCone.types.polyline && (netCone.types.circle || 0) === 1,
   JSON.stringify(netCone));
 const netNoDim = await genNet('cylinder', false);
 check('展開図: 寸法OFFでは寸法線を生成しない',
   (netNoDim.types.dim || 0) === 0,
   JSON.stringify(netNoDim));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 展開図: のりしろ・円弧・寸法・検証・Undo ---
+async function netDump(type, { tab = true, dim = true, a, b, c, tabW } = {}) {
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  await page.click('#btnNet');
+  await page.waitForFunction(() => document.getElementById('netDlg').style.display === 'flex');
+  await page.selectOption('#netType', type);
+  await page.evaluate(({ tab, dim, a, b, c, tabW }) => {
+    document.getElementById('netTabChk').checked = tab;
+    document.getElementById('netDimChk').checked = dim;
+    if (a !== undefined) document.getElementById('netA').value = a;
+    if (b !== undefined) document.getElementById('netB').value = b;
+    if (c !== undefined) document.getElementById('netC').value = c;
+    if (tabW !== undefined) document.getElementById('netTab').value = tabW;
+  }, { tab, dim, a, b, c, tabW });
+  await page.click('#netOk');
+  await page.waitForTimeout(100);
+  return await page.evaluate(() => {
+    const shapes = window.SimpleCAD.dumpJSON().shapes || [];
+    return { shapes, fold: shapes.filter(s => s.type === 'line' && s.dash === 'dashed').length, cut: shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').length,
+      open: document.getElementById('netDlg').style.display === 'flex', err: document.getElementById('netErr').textContent };
+  });
+}
+const nbTab = await netDump('box', { tab: true, dim: false });
+const nbNo = await netDump('box', { tab: false, dim: false });
+check('展開図: のりしろOFFの直方体は折り線5・切り線14', nbNo.fold === 5 && nbNo.cut === 14, JSON.stringify({ f: nbNo.fold, c: nbNo.cut }));
+check('展開図: のりしろONの直方体は7組の継ぎ目に台形1つずつ(折り線12・切り線28)', nbTab.fold === 12 && nbTab.cut === 28, JSON.stringify({ f: nbTab.fold, c: nbTab.cut }));
+const ncTab = await netDump('cylinder', { tab: true, dim: true });
+const ncNo = await netDump('cylinder', { tab: false, dim: true });
+check('展開図: 円柱はのりしろで右辺が折り線になり切り線3本が増える', ncTab.fold === ncNo.fold + 1 && ncTab.cut === ncNo.cut + 2, JSON.stringify({ t: [ncTab.fold, ncTab.cut], n: [ncNo.fold, ncNo.cut] }));
+check('展開図: 円柱は直径Dの寸法を追加する(長さ=直径)', ncTab.shapes.filter(s => s.type === 'dim').some(d => Math.abs(Math.hypot(d.x2 - d.x1, d.y2 - d.y1) - 60) < 1e-6),
+  JSON.stringify(ncTab.shapes.filter(s => s.type === 'dim')));
+const ncone = await netDump('cone', { tab: true, dim: true, a: 40, c: 50 });
+const arcS = ncone.shapes.find(s => s.type === 'arc');
+const thWant = 360 * 40 / Math.hypot(40, 50);
+const thGot = arcS ? (arcS.a1 - arcS.a0) * 180 / Math.PI : NaN;
+const thTxt = ncone.shapes.find(s => s.type === 'text');
+check('展開図: 円錐の中心角θ=360*R/hypot(R,H)(誤差0.01度以内)', Math.abs(thGot - thWant) < 0.01 && !!thTxt && thTxt.text === 'θ=' + thWant.toFixed(1) + '°', JSON.stringify({ thGot, thWant, t: thTxt && thTxt.text }));
+check('展開図: 円錐は斜辺長lの寸法を追加しのりしろで折り線1+切り線が増える',
+  ncone.shapes.filter(s => s.type === 'dim').some(d => Math.abs(Math.hypot(d.x2 - d.x1, d.y2 - d.y1) - Math.hypot(40, 50)) < 1e-6) && ncone.fold === 1 && ncone.cut === 4,
+  JSON.stringify({ f: ncone.fold, c: ncone.cut }));
+const coneSvg = await page.evaluate(() => window.SimpleCAD.buildSVGString());
+const coneDxf = await page.evaluate(() => window.SimpleCAD.buildDXF());
+check('展開図: 円錐の円弧がSVG/DXFへ出力される', /<path d="M [^"]* A /.test(coneSvg) && /\nARC\r?\n/.test(coneDxf), coneSvg.slice(0, 200));
+const nbBad = await netDump('box', { a: 0 });
+check('展開図: 幅W=0はエラー表示のみで図形を作らずダイアログも閉じない', nbBad.shapes.length === 0 && nbBad.open && nbBad.err.includes('幅 W'), JSON.stringify({ n: nbBad.shapes.length, o: nbBad.open, e: nbBad.err }));
+const nbEmpty = await netDump('box', { a: '' });
+check('展開図: 空入力もエラーで図形を作らない', nbEmpty.shapes.length === 0 && nbEmpty.open && nbEmpty.err.length > 0, JSON.stringify({ n: nbEmpty.shapes.length, e: nbEmpty.err }));
+await page.fill('#netA', '1001');
+await page.click('#netOk');
+const nbBig = await page.evaluate(() => ({ n: window.SimpleCAD.shapeCount(), e: document.getElementById('netErr').textContent, live: document.getElementById('netErr').getAttribute('aria-live') }));
+check('展開図: 上限超過(>1000)はエラー(aria-live)で生成しない', nbBig.n === 0 && nbBig.e.length > 0 && nbBig.live === 'polite', JSON.stringify(nbBig));
+await page.fill('#netA', '60');
+await page.press('#netA', 'Enter');
+await page.waitForFunction(() => document.getElementById('netDlg').style.display === 'none');
+check('展開図: ダイアログ内のEnterで作成される', await page.evaluate(() => window.SimpleCAD.shapeCount()) > 0);
+const undoNet = await page.evaluate(() => {
+  const n0 = window.SimpleCAD.shapeCount();
+  window.SimpleCAD.undo(); const n1 = window.SimpleCAD.shapeCount();
+  window.SimpleCAD.redo(); const n2 = window.SimpleCAD.shapeCount();
+  return { n0, n1, n2 };
+});
+check('展開図: 生成は1回のUndoで全消去されRedoで復元される', undoNet.n0 > 0 && undoNet.n1 === 0 && undoNet.n2 === undoNet.n0, JSON.stringify(undoNet));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 展開図レビュー指摘: 円錐のりしろ・最小寸法・DXF円弧・モーダル中のCtrl+S/O・IME ---
+const thinCone = await netDump('cone', { tab: true, dim: false, a: 1000, c: 1 });
+const thinToast = await page.evaluate(() => document.getElementById('toast').textContent);
+check('展開図: 円錐R=1000,H=1は隙間に収まらないのりしろを付けず(折り線0・切り線2)通知する',
+  thinCone.fold === 0 && thinCone.cut === 2 && !thinCone.open && thinToast.includes('のりしろなしで作成しました'), JSON.stringify({ f: thinCone.fold, c: thinCone.cut, thinToast }));
+const wideCone = await netDump('cone', { tab: true, dim: false, a: 40, c: 30 });
+const wcLines = wideCone.shapes.filter(s => s.type === 'line');
+const wcRadial = wcLines.filter(l => Math.hypot(l.x1 - wcLines[0].x1, l.y1 - wcLines[0].y1) < 1e-6 || Math.hypot(l.x2 - wcLines[0].x1, l.y2 - wcLines[0].y1) < 1e-6);
+const wcApex = Math.hypot(wcLines[0].x1 - wcLines[1].x1, wcLines[0].y1 - wcLines[1].y1) < 1e-6 ? { x: wcLines[0].x1, y: wcLines[0].y1 } : { x: wcLines[0].x1, y: wcLines[0].y1 };
+const wcTh = 2 * Math.PI * 40 / 50;
+const wcInGap = wideCone.shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').slice(1).every(l => [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) => {
+  if (Math.hypot(x - wcApex.x, y - wcApex.y) < 1e-6) return true;
+  return Math.abs(Math.atan2(x - wcApex.x, y - wcApex.y)) > wcTh / 2 - 1e-6;
+}));
+check('展開図: 円錐(θ=288°)ののりしろは扇形の外側の隙間に収まる(折り線1・切り線4)', wideCone.fold === 1 && wideCone.cut === 4 && wcInGap, JSON.stringify({ f: wideCone.fold, c: wideCone.cut, wcInGap }));
+const tinyBox = await netDump('box', { a: 0.5 });
+check('展開図: 最小寸法未満(W=0.5)はエラーで図形を作らない', tinyBox.shapes.length === 0 && tinyBox.open && tinyBox.err.includes('幅 W'), JSON.stringify({ n: tinyBox.shapes.length, e: tinyBox.err }));
+const tinyBox2 = await netDump('box', { a: 0.0001 });
+check('展開図: W=0.0001もエラーで図形を作らない', tinyBox2.shapes.length === 0 && tinyBox2.open, JSON.stringify({ n: tinyBox2.shapes.length }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+await page.evaluate(() => { const th = 2 * Math.PI * 1000 / Math.hypot(1000, 0.5); window.SimpleCAD.addShape({ id: 'nearfull', type: 'arc', cx: 0, cy: 0, r: 1000, a0: Math.PI / 2 - th / 2, a1: Math.PI / 2 + th / 2, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' }); });
+const thinDxf = await page.evaluate(() => window.SimpleCAD.buildDXF());
+const dxfLines = thinDxf.split(/\r?\n/).map(x => x.trim());
+const arcAt = dxfLines.indexOf('ARC');
+let dxfA0 = NaN, dxfA1 = NaN;
+for (let i = arcAt + 1; i < dxfLines.length - 1 && arcAt >= 0; i += 2) { if (dxfLines[i] === '50') dxfA0 = parseFloat(dxfLines[i + 1]); if (dxfLines[i] === '51') { dxfA1 = parseFloat(dxfLines[i + 1]); break; } }
+const dxfSweep = ((dxfA1 - dxfA0) % 360 + 360) % 360, dxfWant = 360 * 1000 / Math.hypot(1000, 0.5);
+check('展開図: ほぼ360°の円錐扇形でもDXFのARC始終角が潰れず掃引角がθに一致する', arcAt >= 0 && dxfA0 !== dxfA1 && Math.abs(dxfSweep - dxfWant) < 0.01, JSON.stringify({ dxfA0, dxfA1, dxfSweep, dxfWant }));
+const modalSO = async (openSel) => {
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  await page.evaluate((sel) => document.querySelector(sel).click(), openSel);
+  const waits = Promise.all([
+    page.waitForEvent('download', { timeout: 600 }).then(() => true).catch(() => false),
+    page.waitForEvent('filechooser', { timeout: 600 }).then(() => true).catch(() => false),
+  ]);
+  await page.evaluate(() => { for (const k of ['s', 'o']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, ctrlKey: true, bubbles: true, cancelable: true })); });
+  const r = await waits;
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  return r;
+};
+check('モーダル(展開図)表示中のCtrl+S/Ctrl+Oは保存も読込も起動しない', JSON.stringify(await modalSO('#btnNet')) === '[false,false]');
+check('モーダル(ヘルプ)表示中のCtrl+S/Ctrl+Oは保存も読込も起動しない', JSON.stringify(await modalSO('#btnHelp')) === '[false,false]');
+const imeRes = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  document.getElementById('btnNet').click();
+  const inp = document.getElementById('netA'); inp.value = '60'; document.getElementById('netC').value = '50'; inp.focus();
+  const send = (init) => inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }));
+  send({ isComposing: true }); send({ keyCode: 229 });
+  const afterIme = { n: window.SimpleCAD.shapeCount(), open: document.getElementById('netDlg').style.display === 'flex' };
+  send({});
+  return { afterIme, n: window.SimpleCAD.shapeCount() };
+});
+check('展開図: IME変換中のEnter(isComposing/keyCode229)では作成されない', imeRes.afterIme.n === 0 && imeRes.afterIme.open && imeRes.n > 0, JSON.stringify(imeRes));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(4件)の回帰テスト ---
+// 1) 始角0.00002°・終角359.99998°のARCでも掃引角が失われない
+await page.evaluate(() => {
+  const d = Math.PI / 180, a0 = 0.00002 * d;
+  window.SimpleCAD.addShape({ id: 'arc4dp', type: 'arc', cx: 0, cy: 0, r: 100, a0: a0, a1: a0 + (360 - 0.00004) * d, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+});
+const nfLines = (await page.evaluate(() => window.SimpleCAD.buildDXF())).split(/\r?\n/).map(x => x.trim());
+const nfAt = nfLines.indexOf('ARC');
+let nfS = '', nfE = '';
+for (let i = nfAt + 1; nfAt >= 0 && i < nfLines.length - 1; i += 2) { if (nfLines[i] === '50') nfS = nfLines[i + 1]; if (nfLines[i] === '51') { nfE = nfLines[i + 1]; break; } }
+const nfA0 = parseFloat(nfS), nfA1 = parseFloat(nfE), nfSweep = ((nfA1 - nfA0) % 360 + 360) % 360;
+check('DXF: 始角0.00002°・終角359.99998°のARCは丸めで同方向に潰れず掃引角359.99996°を保つ(始終角は[0,360))',
+  nfAt >= 0 && Math.abs(nfSweep - 359.99996) < 1e-6 && nfA0 >= 0 && nfA0 < 360 && nfA1 >= 0 && nfA1 < 360, JSON.stringify({ nfS, nfE, nfSweep }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 2) 端数のある寸法でも共有辺のキーが一致し、折り線/切り線の本数が変わらない
+for (const [W, D, H] of [['1.0001', '1.0023', '2'], ['33.3333', '66.6667', '12.3456'], ['999.9999', '1', '1'], ['1.0007', '3.3333', '7.7777']]) {
+  const bT = await netDump('box', { tab: true, dim: false, a: W, b: D, c: H });
+  const bN = await netDump('box', { tab: false, dim: false, a: W, b: D, c: H });
+  check(`展開図: 直方体W=${W},D=${D},H=${H}でも折り線/切り線がのりしろON 12/28・OFF 5/14`,
+    bT.fold === 12 && bT.cut === 28 && bN.fold === 5 && bN.cut === 14, JSON.stringify({ on: [bT.fold, bT.cut], off: [bN.fold, bN.cut] }));
+}
+// 3) 要求幅(3mm)が収まらなくても1mm以上で収まる最大幅ののりしろを付ける
+const fitCone = await netDump('cone', { tab: true, dim: false, a: '20', c: '6.5', tabW: '5' });
+const fcLines = fitCone.shapes.filter(s => s.type === 'line');
+const fcApex = fcLines.length ? { x: fcLines[0].x1, y: fcLines[0].y1 } : { x: 0, y: 0 };
+const fcTh = 2 * Math.PI * 20 / Math.hypot(20, 6.5);
+const fcInGap = fitCone.shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').slice(1).every(l => [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) => {
+  if (Math.hypot(x - fcApex.x, y - fcApex.y) < 1e-6) return true;
+  return Math.abs(Math.atan2(x - fcApex.x, y - fcApex.y)) > fcTh / 2 - 1e-6;
+}));
+check('展開図: 円錐R=20,H=6.5でのりしろ5mmが収まらなくても1mm以上の最大幅で隙間内に付ける(折り線1・外辺が潰れるので三角形=切り線3)',
+  fitCone.fold === 1 && fitCone.cut === 3 && fcInGap, JSON.stringify({ f: fitCone.fold, c: fitCone.cut, fcInGap }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 4) ダイアログ内の入力欄/ボタンにフォーカスがあってもCtrl/Cmd+S・Ctrl/Cmd+Oはブラウザ標準動作を抑止し、保存/読込も起動しない
+const dlgFocusSO = async (openFn, focusSel) => {
+  await page.evaluate(openFn);
+  const waits = Promise.all([
+    page.waitForEvent('download', { timeout: 600 }).then(() => true).catch(() => false),
+    page.waitForEvent('filechooser', { timeout: 600 }).then(() => true).catch(() => false),
+  ]);
+  const prevented = await page.evaluate((sel) => {
+    const el = document.querySelector(sel); el.focus();
+    const r = [];
+    for (const [k, m] of [['s', 'ctrlKey'], ['o', 'ctrlKey'], ['S', 'metaKey'], ['O', 'metaKey']]) {
+      const ev = new KeyboardEvent('keydown', { key: k, [m]: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev); r.push(ev.defaultPrevented);
+    }
+    return { r, focused: document.activeElement === el };
+  }, focusSel);
+  const [dl, fc] = await waits;
+  await page.evaluate((sel) => document.querySelector(sel).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), focusSel);
+  return { ...prevented, dl, fc };
+};
+const soNet = await dlgFocusSO(() => document.getElementById('btnNet').click(), '#netA');
+check('展開図ダイアログの#netAにフォーカス中のCtrl/Cmd+S・Oはpreventされ保存/読込しない', soNet.focused && soNet.r.every(Boolean) && !soNet.dl && !soNet.fc, JSON.stringify(soNet));
+const soArr = await dlgFocusSO(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'soa', type: 'rect', x: 0, y: 0, w: 10, h: 10, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.select('soa'); document.querySelector('#selActions button[data-act="array"]').click();
+}, '#arRows');
+check('配列ダイアログの#arRowsにフォーカス中のCtrl/Cmd+S・Oはpreventされ保存/読込しない', soArr.focused && soArr.r.every(Boolean) && !soArr.dl && !soArr.fc, JSON.stringify(soArr));
+const soHelp = await dlgFocusSO(() => document.getElementById('btnHelp').click(), '#helpClose');
+check('ヘルプの閉じるボタンにフォーカス中のCtrl/Cmd+S・Oはpreventされ保存/読込しない', soHelp.focused && soHelp.r.every(Boolean) && !soHelp.dl && !soHelp.fc, JSON.stringify(soHelp));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(第3ラウンド)の回帰テスト ---
+const dxfEntities = (dxf) => {
+  const ls = dxf.split(/\r?\n/).map(x => x.trim()), ents = [];
+  let cur = null;
+  for (let i = 0; i + 1 < ls.length; i += 2) {
+    if (ls[i] === '0') { cur = { type: ls[i + 1], g: {} }; ents.push(cur); } else if (cur && !(ls[i] in cur.g)) cur.g[ls[i]] = ls[i + 1];
+  }
+  return ents;
+};
+// 1) 10桁でも始終角が区別できないほぼ360°の円弧はCIRCLEで書き出す
+await page.evaluate(() => {
+  const d = Math.PI / 180, a0 = 2e-11 * d;
+  window.SimpleCAD.addShape({ id: 'arc10dp', type: 'arc', cx: 0, cy: 0, r: 100, a0: a0, a1: a0 + (360 - 4e-11) * d, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+});
+const nf10 = dxfEntities(await page.evaluate(() => window.SimpleCAD.buildDXF())).filter(x => x.type === 'ARC' || x.type === 'CIRCLE');
+check('DXF: 始角2e-11°・終角360°-2e-11°のARC(r=100)は退化ARCでなくCIRCLE(r=100)で書き出す',
+  nf10.length === 1 && nf10[0].type === 'CIRCLE' && nf10[0].g['40'] === '100.0000', JSON.stringify(nf10));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 2) l/2が1mm未満でも1mmののりしろが収まるなら付ける
+const smallCone = await netDump('cone', { tab: true, dim: false, a: '1', c: '1.5', tabW: '1' });
+check('展開図: 円錐R=1,H=1.5(l/2<1mm)でも1mmののりしろが収まれば付ける(折り線1)', smallCone.fold === 1 && smallCone.cut >= 3, JSON.stringify({ f: smallCone.fold, c: smallCone.cut }));
+// 3) 展開図は長さ0.01mm未満の線を作らず、DXFにも始終点が同じLINEを出さない
+const netSweep = [['cone', '20', undefined, '6.5', '3'], ['cone', '1', undefined, '1.5', '1'], ['cone', '40', undefined, '50', '5'], ['cone', '1000', undefined, '1', '5'],
+  ['cone', '5', undefined, '100', '10'], ['cone', '3', undefined, '1', '1'], ['box', '1.0001', '1.0023', '2', '5'], ['box', '1', '1', '1', '1'], ['cylinder', '1', undefined, '1', '5'], ['cylinder', '60', undefined, '50', '5']];
+const shortLines = [];
+for (const [ty, a, b, c, tw] of netSweep) {
+  const r = await netDump(ty, { tab: true, dim: true, a, b, c, tabW: tw });
+  const tiny = r.shapes.filter(s => s.type === 'line' && Math.hypot(s.x2 - s.x1, s.y2 - s.y1) < 0.01);
+  const zeroDxf = dxfEntities(await page.evaluate(() => window.SimpleCAD.buildDXF())).filter(x => x.type === 'LINE' && x.g['10'] === x.g['11'] && x.g['20'] === x.g['21']);
+  if (tiny.length || zeroDxf.length || !r.shapes.length) shortLines.push({ ty, a, b, c, tw, n: r.shapes.length, tiny: tiny.length, zeroDxf: zeroDxf.length });
+}
+check('展開図: 円錐/直方体/円柱の各寸法で長さ0.01mm未満の線を作らずDXFに始終点が同じLINEも出さない', shortLines.length === 0, JSON.stringify(shortLines));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(第4ラウンド): 円弧のSVG出力精度と外接矩形 ---
+await netDump('cone', { tab: false, dim: false, a: '31', c: '1000' });
+const longSvg = await page.evaluate(() => window.SimpleCAD.buildSVGString());
+const lsL = Math.hypot(31, 1000), lsTh = 2 * Math.PI * 31 / lsL;
+const lsLine = /<line x1="([-\d.]+)" y1="([-\d.]+)"/.exec(longSvg);
+const lsPath = /<path d="([^"]+)"/.exec(longSvg);
+const lsRes = (() => {
+  if (!lsLine || !lsPath) return { ok: false, why: 'no line/path' };
+  const cx = +lsLine[1], cy = +lsLine[2], tk = lsPath[1].trim().split(/[\s,]+/);
+  if (tk[0] !== 'M') return { ok: false, tk: tk.slice(0, 12) };
+  let px = +tk[1], py = +tk[2], i = 3, sweep = 0, bad = [];
+  const onC = (x, y) => Math.abs(Math.hypot(x - cx, y - cy) - lsL) < 0.02;
+  if (!onC(px, py)) bad.push('start');
+  while (i < tk.length) {
+    if (tk[i] !== 'A') { bad.push('cmd ' + tk[i]); break; }
+    const r = +tk[i + 1], x = +tk[i + 6], y = +tk[i + 7];
+    if (Math.abs(r - lsL) > 0.02 || +tk[i + 2] !== r) bad.push('r ' + r);
+    if (!onC(x, y)) bad.push('end');
+    let d = Math.atan2(y - cy, x - cx) - Math.atan2(py - cy, px - cx); d = ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    sweep += d; px = x; py = y; i += 8;
+  }
+  return { ok: bad.length === 0 && Math.abs(sweep - lsTh) < 1e-3, bad, sweep, lsTh };
+})();
+check('SVG: 円錐R=31,H=1000の扇形の弧は折れ線近似でなくA(半径l・端点が円上・掃引角θ)で書き出す', lsRes.ok, JSON.stringify(lsRes));
+const lsSize = /<svg[^>]*width="([\d.]+)mm" height="([\d.]+)mm"/.exec(longSvg);
+const lsW = lsSize ? +lsSize[1] : NaN, lsH = lsSize ? +lsSize[2] : NaN, lsWant = { w: 2 * lsL * Math.sin(lsTh / 2) + 20 + 1.5 * Math.SQRT2, h: lsL + 62 + 20 + 1.5 * Math.SQRT2 }; // 線幅1.5の半分×√2を両側に
+check('SVG: 円錐R=31,H=1000の用紙サイズは弧の実範囲(≈214×1082mm)で、円全体(≈2021mm)に広がらない',
+  Math.abs(lsW - lsWant.w) < 2 && Math.abs(lsH - lsWant.h) < 2, JSON.stringify({ lsW, lsH, lsWant, head: longSvg.slice(0, 200) }));
+// 書き出し範囲(SVGのviewBox)だけは円弧の実範囲。編集用の外接矩形(shapeExtent/ハンドル)は従来どおり円全体
+const arcBox = await page.evaluate(() => {
+  const d = Math.PI / 180, S = window.SimpleCAD, T = S.transformAPI;
+  const vb = (o) => { S.clearAll(); S.addShape({ stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid', ...o }); const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(S.buildSVGString()); return m ? { w: +m[1], h: +m[2] } : null; };
+  const s = { id: 'ab', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * d, a1: 80 * d };
+  const s2 = { id: 'ab2', type: 'arc', cx: 0, cy: 0, r: 100, a0: 80 * d, a1: 100 * d };
+  const s3 = { id: 'ab3', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * d, a1: 80 * d, rot: 90 * d };
+  return { v: vb(s), v2: vb(s2), v3: vb(s3), e: T.shapeExtent(s), e3: T.shapeExtent(s3), c3: T.shapeCenter(s3) };
+});
+const c10 = 100 * Math.cos(Math.PI / 18), s10 = 100 * Math.sin(Math.PI / 18);
+const nearWH = (b, w, h) => b && Math.abs(b.w - w) < 0.011 && Math.abs(b.h - h) < 0.011;
+const nearBox = (b, x, y, w, h) => b && Math.abs(b.x - x) < 1e-6 && Math.abs(b.y - y) < 1e-6 && Math.abs(b.w - w) < 1e-6 && Math.abs(b.h - h) < 1e-6;
+const vbPad = 20 + Math.SQRT2; // 余白10mm×2 + 線幅1の半分×√2×2
+check('円弧の書き出し範囲: 10°〜80°は端点のみ・80°〜100°は90°の極点を含む・回転は円弧中心まわり(+余白10mm×2+線幅分)',
+  nearWH(arcBox.v, c10 - s10 + vbPad, c10 - s10 + vbPad) && nearWH(arcBox.v2, 2 * s10 + vbPad, 100 - c10 + vbPad) && nearWH(arcBox.v3, c10 - s10 + vbPad, c10 - s10 + vbPad), JSON.stringify(arcBox));
+check('円弧の編集用外接矩形(shapeExtent/回転中心)は従来どおり円全体・円の中心',
+  nearBox(arcBox.e, -100, -100, 200, 200) && nearBox(arcBox.e3, -100, -100, 200, 200) && Math.abs(arcBox.c3.x) < 1e-9 && Math.abs(arcBox.c3.y) < 1e-9, JSON.stringify(arcBox));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(第5ラウンド): 円弧の編集は従来(円全体の外接矩形)どおり・SVGのA精度・PDFの実寸 ---
+const arcEditSetup = async (shape) => page.evaluate((shape) => {
+  const S = window.SimpleCAD; S.clearAll(); S.setTool('select');
+  S.state.grid.snap = true; S.state.grid.step = 10; S.state.grid.iso = false;
+  S.state.view.scale = 1.5; S.state.view.offsetX = 400; S.state.view.offsetY = 300;
+  S.addShape({ stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid', ...shape }); S.select(shape.id); S.draw();
+  const hg = S.transformAPI.handleGeom(S.state.shapes[0]), v = S.state.view, sp = p => ({ x: p.x * v.scale + v.offsetX, y: p.y * v.scale + v.offsetY });
+  return { corners: hg.corners.map(c => ({ x: c.x, y: c.y })), scr: hg.corners.map(sp), scale: v.scale, toScr: null };
+}, shape);
+const D2R = Math.PI / 180;
+// (1) 80°〜100° R100: 右側2つのハンドルは円全体の角(±100)にあり、3px以内に重ならない
+const ae1 = await arcEditSetup({ id: 'ae1', type: 'arc', cx: 0, cy: 0, r: 100, a0: 80 * D2R, a1: 100 * D2R });
+check('円弧80°〜100°のハンドルは円全体の外接矩形の角(右上と右下が200mm離れる)',
+  JSON.stringify(ae1.corners.map(c => [Math.round(c.x), Math.round(c.y)])) === JSON.stringify([[-100, -100], [100, -100], [100, 100], [-100, 100]]), JSON.stringify(ae1.corners));
+// (2) 10°〜80° R100: 右下ハンドルを横に+200mm(2倍)ドラッグ → 従来どおり左上角(-100,-100)基準でcx=100,cy=0,r=150
+const ae2 = await arcEditSetup({ id: 'ae2', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * D2R, a1: 80 * D2R });
+await page.mouse.move(box.x + ae2.scr[2].x, box.y + ae2.scr[2].y);
+await page.mouse.down();
+await page.mouse.move(box.x + ae2.scr[2].x + 100 * ae2.scale, box.y + ae2.scr[2].y);
+await page.mouse.move(box.x + ae2.scr[2].x + 200 * ae2.scale, box.y + ae2.scr[2].y);
+await page.mouse.up();
+const ae2r = await page.evaluate(() => { const s = window.SimpleCAD.state.shapes[0]; return { cx: s.cx, cy: s.cy, r: s.r, n: window.SimpleCAD.shapeCount() }; });
+check('円弧10°〜80°の右下ハンドル横2倍ドラッグは従来どおり円全体の左上角を基準に拡大(cx=100,cy=0,r=150)',
+  ae2r.n === 1 && Math.abs(ae2r.cx - 100) < 0.5 && Math.abs(ae2r.cy) < 0.5 && Math.abs(ae2r.r - 150) < 0.5, JSON.stringify(ae2r));
+// (3) 90°回転した円弧を10mmグリッドで(20,20)ドラッグ → 従来どおり円全体の外接矩形の左上を格子へ吸着(cx=20,cy=20)
+await arcEditSetup({ id: 'ae3', type: 'arc', cx: 3, cy: 4, r: 100, a0: 10 * D2R, a1: 80 * D2R, rot: 90 * D2R });
+const ae3p = await page.evaluate(() => { const v = window.SimpleCAD.state.view, a = 135 * Math.PI / 180; return { x: (3 + 100 * Math.cos(a)) * v.scale + v.offsetX, y: (4 + 100 * Math.sin(a)) * v.scale + v.offsetY, s: v.scale }; });
+await page.mouse.move(box.x + ae3p.x, box.y + ae3p.y);
+await page.mouse.down();
+await page.mouse.move(box.x + ae3p.x + 10 * ae3p.s, box.y + ae3p.y + 10 * ae3p.s);
+await page.mouse.move(box.x + ae3p.x + 20 * ae3p.s, box.y + ae3p.y + 20 * ae3p.s);
+await page.mouse.up();
+const ae3r = await page.evaluate(() => { const s = window.SimpleCAD.state.shapes[0]; return { cx: s.cx, cy: s.cy, r: s.r, rot: s.rot }; });
+check('回転円弧の(20,20)ドラッグは従来どおり円全体の外接矩形を10mm格子へ吸着(cx=20,cy=20)',
+  Math.abs(ae3r.cx - 20) < 1e-6 && Math.abs(ae3r.cy - 20) < 1e-6 && Math.abs(ae3r.r - 100) < 1e-9, JSON.stringify(ae3r));
+await page.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.state.view.scale = 1; S.state.view.offsetX = 0; S.state.view.offsetY = 0; });
+// (C) SVGの半円A: 中点誤差≦0.01mm(Chromiumのパス計測で検証)
+const semi = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'semi', type: 'arc', cx: 0, cy: 0, r: Math.hypot(30, 30), a0: Math.PI / 4, a1: 5 * Math.PI / 4, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  const doc = new DOMParser().parseFromString(S.buildSVGString(), 'image/svg+xml');
+  const host = document.createElement('div'); host.style.cssText = 'position:absolute;left:-9999px'; document.body.appendChild(host);
+  const svg = document.importNode(doc.documentElement, true); host.appendChild(svg);
+  const path = svg.querySelector('path');
+  if (!path) { host.remove(); return { err: 'no path' }; }
+  const d = path.getAttribute('d'), m = /^M ([-\d.]+) ([-\d.]+)/.exec(d);
+  const ox = +m[1] - 30, oy = +m[2] - 30, L = path.getTotalLength(), mid = path.getPointAtLength(L / 2);
+  host.remove();
+  return { d, err: Math.hypot(mid.x - (-30 + ox), mid.y - (30 + oy)) };
+});
+check('SVG: 半円(30,30)→(-30,-30)の円弧Aは中点誤差0.01mm以下', semi.err !== undefined && typeof semi.err === 'number' && semi.err <= 0.01, JSON.stringify(semi));
+// (D) PDFは実寸: 10°〜80° R100の円弧はラスタ上でも幅≈(c10-s10)+線幅のまま(縮小されない)
+const pdfArc = await page.evaluate(async () => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'pa', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * Math.PI / 180, a1: 80 * Math.PI / 180, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer());
+  const txt = new TextDecoder('latin1').decode(bytes);
+  const mb = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(txt), im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt);
+  if (!mb || !im) return { err: 'parse' };
+  const iw = +im[1], ih = +im[2], start = im.index + im[0].length, len = +im[4];
+  let raw = bytes.slice(start, start + len);
+  if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  let minX = Infinity, maxX = -Infinity;
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) { const k = (y * iw + x) * 3; if (raw[k] < 128) { if (x < minX) minX = x; if (x > maxX) maxX = x; } }
+  const pageWmm = +mb[1] * 25.4 / 72, pxPerMM = iw / pageWmm;
+  return { pageWmm, widthMM: (maxX - minX + 1) / pxPerMM, filter: im[3] };
+});
+const pdfWant = c10 - s10 + 1;
+check('PDF: 10°〜80° R100の円弧は実寸(描画幅≈81.12+線幅1mm、ラスタ0.125mm/px)で縮小されない', !pdfArc.err && Math.abs(pdfArc.widthMM - pdfWant) < 0.3, JSON.stringify({ pdfArc, pdfWant }));
+
+// --- 独立レビュー指摘(第6ラウンド): 寸法ラベル/文字の書き出し範囲・円錐のりしろの幾何判定・DXF全周ARC ---
+const pdfBorderDark = async (shape) => page.evaluate(async (shape) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid', ...shape });
+  const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer());
+  const txt = new TextDecoder('latin1').decode(bytes);
+  const mb = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(txt), im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt);
+  if (!mb || !im) return { err: 'parse' };
+  const iw = +im[1], ih = +im[2], start = im.index + im[0].length;
+  let raw = bytes.slice(start, start + +im[4]);
+  if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  const bx = Math.ceil(iw / (+mb[1] * 25.4 / 72)), by = Math.ceil(ih / (+mb[2] * 25.4 / 72)); // 1mm相当のpx
+  let dark = 0, total = 0;
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+    const k = (y * iw + x) * 3, d = Math.min(raw[k], raw[k + 1], raw[k + 2]) < 128;
+    if (d) total++;
+    if (d && (x < bx || x >= iw - bx || y < by || y >= ih - by)) dark++;
+  }
+  return { dark, total, iw, ih };
+}, shape);
+const pdfDim = await pdfBorderDark({ id: 'pdim', type: 'dim', x1: 0, y1: 0, x2: 100, y2: 0 });
+check('PDF: 水平100mm寸法の寸法ラベルが用紙外にはみ出さない(外周1mmに描画なし)', !pdfDim.err && pdfDim.total > 0 && pdfDim.dark === 0, JSON.stringify(pdfDim));
+const pdfDimV = await pdfBorderDark({ id: 'pdimv', type: 'dim', x1: 0, y1: 0, x2: 0, y2: 100 });
+check('PDF: 垂直100mm寸法の回転ラベルも用紙外にはみ出さない', !pdfDimV.err && pdfDimV.total > 0 && pdfDimV.dark === 0, JSON.stringify(pdfDimV));
+const pdfTxt = await pdfBorderDark({ id: 'ptxt', type: 'text', x: 0, y: 0, text: 'WWWW 寸法 gjpq', fontSize: 12 });
+check('PDF: 文字図形も用紙外にはみ出さない(外周1mmに描画なし)', !pdfTxt.err && pdfTxt.total > 0 && pdfTxt.dark === 0, JSON.stringify(pdfTxt));
+const pdfCap = await pdfBorderDark({ id: 'pcap', type: 'arc', cx: 0, cy: 0, r: 100, a0: Math.PI / 4, a1: Math.PI / 3, strokeWidth: 10, lineCap: 'square' });
+check('PDF: 線幅10mm・角型線端の円弧(R100,45°→60°)も線端が用紙外にはみ出さない(外周1mmに描画なし)', !pdfCap.err && pdfCap.total > 0 && pdfCap.dark === 0, JSON.stringify(pdfCap));
+const miterShape = { id: 'pmit', type: 'polyline', points: [{ x: 0, y: 28 }, { x: 100, y: 0 }, { x: 0, y: -28 }], closed: false, strokeWidth: 16, lineJoin: 'miter', miterLimit: 4 };
+const pdfMiter = await pdfBorderDark(miterShape);
+const svgMiter = await page.evaluate(() => {
+  const svg = window.SimpleCAD.buildSVGString(), vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg), pts = /<polyline points="([^"]+)"/.exec(svg);
+  return { vbW: vb ? +vb[1] : NaN, vx: pts ? +pts[1].split(' ')[1].split(',')[0] : NaN };
+});
+const miterTip = 8 / Math.sin(Math.atan2(28, 100)); // 頂点から先端まで29.67mm
+check('SVG/PDF: 線幅16・マイター結合(limit4)の折れ線は先端(頂点+29.67mm)まで書き出し範囲に入りPDF外周1mmも空く',
+  svgMiter.vbW >= svgMiter.vx + miterTip && !pdfMiter.err && pdfMiter.total > 0 && pdfMiter.dark === 0, JSON.stringify({ svgMiter, miterTip, pdfMiter }));
+const rectMiter = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'rmit', type: 'rect', x: 0, y: 0, w: 20, h: 20, stroke: '#000', strokeWidth: 10, fill: null, dash: 'solid', lineJoin: 'miter', miterLimit: 1000 });
+  const vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(S.buildSVGString());
+  return { w: vb ? +vb[1] : NaN, h: vb ? +vb[2] : NaN, ml: S.state.shapes[0].miterLimit };
+});
+const rectWant = 20 + 2 * 5 * Math.SQRT2 + 20;
+check('SVG: 線幅10・マイター結合(miterLimit大)の20×20矩形は角90°なので書き出し幅≈20+線幅分+余白(数千mmにならない)',
+  Math.abs(rectMiter.w - rectWant) < 0.02 && Math.abs(rectMiter.h - rectWant) < 0.02, JSON.stringify({ rectMiter, rectWant }));
+const closedMiter = { id: 'cmit', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 10 }, { x: 100, y: -10 }], closed: true, strokeWidth: 4, lineJoin: 'miter', miterLimit: 20 };
+const pdfClosed = await pdfBorderDark(closedMiter);
+const svgClosed = await page.evaluate(() => {
+  const svg = window.SimpleCAD.buildSVGString(), vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg), pts = /<polygon points="([^"]+)"/.exec(svg);
+  return { vbW: vb ? +vb[1] : NaN, x0: pts ? +pts[1].split(' ')[0].split(',')[0] : NaN };
+});
+const closeTip = 2 / Math.sin(Math.atan2(10, 100)); // 閉じ側の鋭角(頂点0,0)の先端は左へ20.1mm
+check('SVG/PDF: 閉じた折れ線の鋭い閉じ結合(マイター)の先端まで書き出し範囲に入り、幅も過大にならない',
+  svgClosed.x0 >= closeTip && svgClosed.vbW < 100 + closeTip + 2 * 2 * Math.SQRT2 + 20 + 0.1 && !pdfClosed.err && pdfClosed.total > 0 && pdfClosed.dark === 0, JSON.stringify({ svgClosed, closeTip, pdfClosed }));
+const limMiter = { id: 'lmit', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 99.97, y: 10 }, { x: 99.97, y: -10 }], closed: true, strokeWidth: 4, lineJoin: 'miter', miterLimit: 10.046 };
+const pdfLim = await pdfBorderDark(limMiter);
+const svgLim = await page.evaluate(() => {
+  const svg = window.SimpleCAD.buildSVGString(), pts = /<polygon points="([^"]+)"/.exec(svg), ml = /stroke-miterlimit="([\d.]+)"/.exec(svg);
+  return { x0: pts ? +pts[1].split(' ')[0].split(',')[0] : NaN, ml: ml ? ml[1] : null };
+});
+const limRatio = 1 / Math.sin(Math.atan2(10, 99.97)), limTip = 2 * limRatio; // 比10.04689 < 書き出すlimit 10.05 → 先端が描かれる
+check('SVG/PDF: miterLimit 10.046(書き出しは10.05)で比10.0469の閉じ結合は先端が描かれるので書き出し範囲に含める',
+  svgLim.ml === '10.05' && svgLim.x0 >= limTip && !pdfLim.err && pdfLim.total > 0 && pdfLim.dark === 0, JSON.stringify({ svgLim, limTip, limRatio, pdfLim }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 円錐R=20,H=5・のりしろ1mm: 隙間10.75°に幾何的に収まるので付ける
+const gapCone = await netDump('cone', { tab: true, dim: false, a: '20', c: '5', tabW: '1' });
+const gcLines = gapCone.shapes.filter(s => s.type === 'line');
+const gcApex = gcLines.length ? { x: gcLines[0].x1, y: gcLines[0].y1 } : { x: 0, y: 0 };
+const gcTh = 2 * Math.PI * 20 / Math.hypot(20, 5);
+const gcInGap = gapCone.shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').slice(1).every(l => [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) => {
+  if (Math.hypot(x - gcApex.x, y - gcApex.y) < 1e-6) return true;
+  return Math.abs(Math.atan2(x - gcApex.x, y - gcApex.y)) > gcTh / 2 - 1e-6;
+}));
+check('展開図: 円錐R=20,H=5(隙間10.75°)はのりしろ1mmを隙間内に付ける(折り線1)', gapCone.fold === 1 && gapCone.cut >= 3 && gcInGap, JSON.stringify({ f: gapCone.fold, c: gapCone.cut, gcInGap }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// DXF: 0°→360°のARC(r=50)を取り込み→書き出しで全周を保つ(CIRCLE)
+const fullArc = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  const imp = S.parseDXF('0\nSECTION\n2\nENTITIES\n0\nARC\n8\n0\n10\n0\n20\n0\n40\n50\n50\n0\n51\n360\n0\nENDSEC\n0\nEOF\n');
+  const a = imp[0] || {};
+  S.addShape({ id: 'fa1', ...a });
+  return { type: a.type, span: a.a1 - a.a0, dxf: S.buildDXF() };
+});
+const faEnts = dxfEntities(fullArc.dxf).filter(x => x.type === 'ARC' || x.type === 'CIRCLE');
+check('DXF: 0°→360°のARC(r=50)は取り込みで全周(2π)のまま、書き出しはCIRCLE(r=50)になる',
+  fullArc.type === 'arc' && Math.abs(fullArc.span - 2 * Math.PI) < 1e-9 && faEnts.length === 1 && faEnts[0].type === 'CIRCLE' && faEnts[0].g['40'] === '50.0000',
+  JSON.stringify({ type: fullArc.type, span: fullArc.span, faEnts }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- Ctrl+S / Ctrl+O ---
+const kbSave = await Promise.all([
+  page.waitForEvent('download', { timeout: 5000 }).then(d => d.suggestedFilename()).catch(() => null),
+  page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return ev.defaultPrevented; }),
+]);
+check('Ctrl+Sで保存ボタンと同じJSONがダウンロードされpreventDefaultされる', PROJECT_JSON_FILENAME_RE.test(kbSave[0] || '') && kbSave[1] === true, JSON.stringify(kbSave));
+const kbMeta = await page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 'S', metaKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return ev.defaultPrevented; });
+check('Cmd+Sもpreventされる', kbMeta === true);
+const kbOpen = await Promise.all([
+  page.waitForEvent('filechooser', { timeout: 5000 }).then(() => true).catch(() => false),
+  page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return ev.defaultPrevented; }),
+]);
+check('Ctrl+Oでファイル選択が開きpreventDefaultされる', kbOpen[0] === true && kbOpen[1] === true, JSON.stringify(kbOpen));
+const kbEdit = await page.evaluate(() => {
+  const inp = document.getElementById('netA'); // 編集欄にフォーカス時は無効
+  const ev = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true });
+  inp.dispatchEvent(ev); return ev.defaultPrevented;
+});
+check('入力欄でのCtrl+Sはアプリが奪わない', kbEdit === false);
+check('ヘルプにCtrl+S/Ctrl+Oの記載がある', await page.evaluate(() => /Ctrl\+S/.test(document.getElementById('help').textContent) && /Ctrl\+O/.test(document.getElementById('help').textContent)));
+
+// --- モーダル表示中は図面を変更するキーを無効化 ---
+const modalKeys = await page.evaluate(async () => {
+  const S = window.SimpleCAD, out = {};
+  const key = (k, o = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
+  S.clearAll();
+  S.addShape({ id: 'mk1', type: 'rect', x: 10, y: 10, w: 20, h: 20, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.addShape({ id: 'mk2', type: 'rect', x: 50, y: 50, w: 20, h: 20, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.select('mk1');
+  document.getElementById('btnNet').click();
+  const x0 = S.dumpJSON().shapes.find(s => s.id === 'mk1').x;
+  key('Delete'); key('Backspace'); key('ArrowRight'); key('z', { ctrlKey: true }); key('y', { ctrlKey: true });
+  key('x', { ctrlKey: true }); key('v', { ctrlKey: true }); key('d', { ctrlKey: true }); key('a', { ctrlKey: true }); key('g', { ctrlKey: true }); key('c', { ctrlKey: true });
+  const sh = S.dumpJSON().shapes;
+  out.count = sh.length; out.x = sh.find(s => s.id === 'mk1').x - x0; out.sel = S.state.selection.size;
+  key('Escape');
+  out.closed = document.getElementById('netDlg').style.display === 'none';
+  key('Delete');
+  out.after = S.shapeCount();
+  return out;
+});
+check('モーダル(展開図)表示中のDelete/矢印/Ctrl系は図面を変更せず、Escで閉じた後は削除できる',
+  modalKeys.count === 2 && modalKeys.x === 0 && modalKeys.sel === 1 && modalKeys.closed && modalKeys.after === 1, JSON.stringify(modalKeys));
+const modalHelp = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mh1', type: 'rect', x: 10, y: 10, w: 20, h: 20, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.select('mh1');
+  document.getElementById('btnHelp').click();
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }));
+  const n = S.shapeCount();
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  return { n, closed: document.getElementById('help').style.display === 'none' };
+});
+check('モーダル(ヘルプ)表示中もDeleteは無効でEscで閉じる', modalHelp.n === 1 && modalHelp.closed, JSON.stringify(modalHelp));
 await page.evaluate(() => window.SimpleCAD.clearAll());
 
   // 後始末

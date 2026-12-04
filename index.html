@@ -446,7 +446,10 @@
         <label class="netRow" id="netRowB" style="display:flex;justify-content:space-between;margin:6px 0"><span id="netLblB">奥行 D</span> <input type="number" id="netB" min="1" max="1000" value="40" style="width:90px"> mm</label>
         <label class="netRow" id="netRowC" style="display:flex;justify-content:space-between;margin:6px 0"><span id="netLblC">高さ H</span> <input type="number" id="netC" min="1" max="1000" value="50" style="width:90px"> mm</label>
         <label class="chk" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="netDimChk" checked> 寸法を入れる</label>
-        <div style="font-size:11px;color:var(--muted);margin:4px 0 8px">折り線は破線で出力されます</div>
+        <label class="chk" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="netTabChk" checked> のりしろを付ける</label>
+        <label class="netRow" id="netRowTab" style="display:flex;justify-content:space-between;margin:6px 0"><span>のりしろ幅</span> <input type="number" id="netTab" min="1" max="1000" value="8" style="width:90px"> mm</label>
+        <div style="font-size:11px;color:var(--muted);margin:4px 0 8px">折り線は破線、のりしろは実線(切り線)で出力されます</div>
+        <div id="netErr" role="alert" aria-live="polite" style="font-size:12px;color:#ef4444;min-height:16px;margin:0 0 6px"></div>
         <button id="netOk" class="tbtn" style="width:100%;margin-top:4px;background:var(--accent2);color:#001;border:none;height:38px;border-radius:8px;cursor:pointer">作成</button>
       </div>
     </div>
@@ -481,6 +484,7 @@
         <h3>ショートカット</h3>
         <ul>
           <li>取消/やり直し <b>Ctrl+Z</b> / <b>Ctrl+Y</b></li>
+          <li>JSON保存 / 読込 <b>Ctrl+S</b> / <b>Ctrl+O</b></li>
           <li>コピー/切取/貼付/複製 <b>Ctrl+C / X / V / D</b></li>
           <li>移動 矢印キー（Shiftで10倍）、削除 <b>Delete</b></li>
         </ul>
@@ -4461,6 +4465,10 @@ function safeDashOffset(value, fallback = 0) {
 function safeMiterLimit(value, fallback = 4) {
   return clampNumber(value, STYLE_MITER_LIMIT_MIN, STYLE_MITER_LIMIT_MAX, fallback);
 }
+// SVG/PDFへ書き出すmiterLimitの文字列(小数2桁)。書き出し範囲(computeExtent)も同じ値で判定する
+function exportMiterLimitText(value) {
+  return (+safeMiterLimit(value, 4)).toFixed(2);
+}
 function sanitizeStyle(st, fallback = defaultStyle()) {
   const src = st && typeof st === 'object' ? st : {};
   const base = fallback && typeof fallback === 'object' ? fallback : defaultStyle();
@@ -5982,6 +5990,26 @@ function distToSeg(px, py, x1, y1, x2, y2) {
 function rotatePt(px, py, cx, cy, a) {
   const s = Math.sin(a), c = Math.cos(a), dx = px - cx, dy = py - cy;
   return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c };
+}
+// ctx.arc(anticlockwise=false)と同じ掃引角: 差が2π以上なら全周、それ以外は角度増加方向へ [0,2π)
+function arcSweep(a0, a1) {
+  let d = a1 - a0;
+  if (d >= 2 * Math.PI) return 2 * Math.PI;
+  d %= 2 * Math.PI;
+  return d < 0 ? d + 2 * Math.PI : d;
+}
+// 円弧の実範囲の外接矩形: 両端点と、掃引範囲に入る0/90/180/270°の極点だけから求める。
+// 書き出し範囲とfitView専用(computeExtent)。編集(ハンドル・拡縮・移動吸着・範囲選択)は従来どおり円全体のbboxを使う
+function arcBounds(cx, cy, r, a0, a1) {
+  const sw = arcSweep(a0, a1);
+  const xs = [cx + r * Math.cos(a0), cx + r * Math.cos(a0 + sw)], ys = [cy + r * Math.sin(a0), cy + r * Math.sin(a0 + sw)];
+  for (let k = 0; k < 4; k++) {
+    const q = k * Math.PI / 2;
+    let rel = (q - a0) % (2 * Math.PI); if (rel < 0) rel += 2 * Math.PI;
+    if (rel <= sw) { xs.push(cx + r * Math.cos(q)); ys.push(cy + r * Math.sin(q)); }
+  }
+  const minX = Math.min(...xs), minY = Math.min(...ys);
+  return { x: minX, y: minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY };
 }
 function shapeCenter(s) {
   const b = bbox(s);
@@ -7813,6 +7841,7 @@ safeSetHandlerById('copySupportInfo', 'onclick', () => copySupportDiagnostics())
 safeAddEventListener(helpEl, 'click', e => { if (safeEventTarget(e) === helpEl) toggleHelp(false); });
 safeAddEventListener(helpEl, 'keydown', e => {
   stopKeyPropagation(e);
+  if (dialogIsOpen(helpEl) && (keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey')) && !keyEventFlag(e, 'altKey') && /^[so]$/i.test(keyEventKey(e))) { preventKeyDefault(e); return; } // ブラウザ標準の保存/開くを抑止(アプリの保存/読込も実行しない)
   trapFocus(helpEl, e);
   if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); toggleHelp(false); }
 });
@@ -8678,6 +8707,7 @@ safeSetHandlerById('arrayOk', 'onclick', runArray);
 safeAddEventListener(arrayDlg, 'click', e => { if (safeEventTarget(e) === arrayDlg) closeArrayDlg(); });
 safeAddEventListener(arrayDlg, 'keydown', e => {
   stopKeyPropagation(e);
+  if (dialogIsOpen(arrayDlg) && (keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey')) && !keyEventFlag(e, 'altKey') && /^[so]$/i.test(keyEventKey(e))) { preventKeyDefault(e); return; } // ブラウザ標準の保存/開くを抑止(アプリの保存/読込も実行しない)
   trapFocus(arrayDlg, e);
   if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); closeArrayDlg(); }
 });
@@ -8685,6 +8715,7 @@ safeAddEventListener(arrayDlg, 'keydown', e => {
 // ===== 展開図(ネット)生成: 直方体・円柱・円錐 =====
 const netDlg = safeGetElementById('netDlg');
 const NET_DIM_MAX = 1000;
+const NET_DIM_MIN = 1; // これ未満は辺キーの丸め(0.001)で辺が融合するため不可
 function closeNetDlg() { closeDialog(netDlg); }
 function netSyncFields() {
   const type = safeGetValueById('netType', 'box');
@@ -8704,64 +8735,148 @@ function netSyncFields() {
     safeSetDisplay(rowB, 'none');
   }
 }
-function openNetDlg(opener) { netSyncFields(); openDialog(netDlg, opener, safeGetElementById('netType')); }
-function netInput(id, fallback) {
-  const v = clampNumber(safeGetValueById(id, String(fallback)), 1, NET_DIM_MAX, fallback);
-  safeSetValueById(id, String(v));
+function netSetError(msg) { safeSetText(safeGetElementById('netErr'), msg || ''); }
+function openNetDlg(opener) { netSyncFields(); netSetError(''); openDialog(netDlg, opener, safeGetElementById('netType')); }
+// 入力検証: 空・数値以外・0以下・上限超過は null を返し、ダイアログ内にエラーを表示する(黙って丸めない)
+function netInput(id, label) {
+  const raw = safeString(safeGetValueById(id, ''), '').trim();
+  const v = raw === '' ? NaN : Number(raw);
+  if (!Number.isFinite(v) || v < NET_DIM_MIN || v > NET_DIM_MAX) {
+    netSetError(`${label}は ${NET_DIM_MIN} 以上 ${NET_DIM_MAX} 以下の数値を入力してください`);
+    return null;
+  }
   return v;
+}
+// のりしろ(台形): 辺 a→b の外側(法線 n)へ幅 t。台形の底辺は元の辺と共有されるため折り線になる
+function netTabPoints(a, b, n, t, insOpt) {
+  const len = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / len, uy = (b.y - a.y) / len, ins = insOpt === undefined ? t * 0.5 : insOpt;
+  return [a, b, { x: b.x + n.x * t - ux * ins, y: b.y + n.y * t - uy * ins }, { x: a.x + n.x * t + ux * ins, y: a.y + n.y * t + uy * ins }];
 }
 function runNet() {
   const type = safeGetValueById('netType', 'box');
   const chk = safeGetElementById('netDimChk');
   let withDim = true; try { withDim = !!(chk && chk.checked); } catch (e) {}
+  const tchk = safeGetElementById('netTabChk');
+  let withTab = true; try { withTab = !!(tchk && tchk.checked); } catch (e) {}
   const layer = activeLayerForCreate();
   if (!layer) { closeNetDlg(); return; }
   const color = safeProp(normalizeStyle(), 'stroke', '#000000');
   const lines = [];   // {x1,y1,x2,y2,fold}
   const circles = []; // {cx,cy,r}
-  const polys = [];   // {points,closed}
+  const arcs = [];    // {cx,cy,r,a0,a1}
   const dims = [];    // {x1,y1,x2,y2}
+  const texts = [];   // {x,y,text}
   const faces = [];   // [[{x,y}...]] 共有辺を折り線(破線)、外周を実線に振り分け
 
+  // 入力検証(不正なら生成しない)
+  const A = netInput('netA', type === 'box' ? '幅 W' : type === 'cylinder' ? '直径 ⌀' : '底面半径 r');
+  if (A === null) return;
+  const B = type === 'box' ? netInput('netB', '奥行 D') : 0;
+  if (B === null) return;
+  const C = netInput('netC', '高さ H');
+  if (C === null) return;
+  const tabIn = withTab ? netInput('netTab', 'のりしろ幅') : 0;
+  if (tabIn === null) return;
+  netSetError('');
+
   if (type === 'box') {
-    const W = netInput('netA', 60), D = netInput('netB', 40), H = netInput('netC', 50);
-    const rect = (x, y, w, h) => [{ x: x, y: y }, { x: x + w, y: y }, { x: x + w, y: y + h }, { x: x, y: y + h }];
-    faces.push(rect(0, 0, W, H));     // 前
-    faces.push(rect(0, -D, W, D));    // 上
-    faces.push(rect(0, H, W, D));     // 下
-    faces.push(rect(-D, 0, D, H));    // 左
-    faces.push(rect(W, 0, D, H));     // 右
-    faces.push(rect(W + D, 0, W, H)); // 後(右の隣)
+    const W = A, D = B, H = C;
+    // 頂点座標は共有の値から取り、同じ角を別の式で計算して浮動小数の誤差で辺キーがずれるのを防ぐ
+    const X0 = -D, X1 = 0, X2 = W, X3 = W + D, X4 = 2 * W + D, Y0 = -D, Y1 = 0, Y2 = H, Y3 = H + D;
+    const P = (x, y) => ({ x: x, y: y });
+    const rect = (x0, y0, x1, y1) => [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
+    faces.push(rect(X1, Y1, X2, Y2)); // 前
+    faces.push(rect(X1, Y0, X2, Y1)); // 上
+    faces.push(rect(X1, Y2, X2, Y3)); // 下
+    faces.push(rect(X0, Y1, X1, Y2)); // 左
+    faces.push(rect(X2, Y1, X3, Y2)); // 右
+    faces.push(rect(X3, Y1, X4, Y2)); // 後(右の隣)
+    if (withTab) {
+      // 組み立てで合わさる7組の切り線ごとに片側へのりしろを1つ付ける
+      const t = Math.min(tabIn, Math.min(W, D, H) / 2);
+      faces.push(netTabPoints(P(X1, Y0), P(X1, Y1), P(-1, 0), t)); // 上-左
+      faces.push(netTabPoints(P(X2, Y0), P(X2, Y1), P(1, 0), t));  // 上-右
+      faces.push(netTabPoints(P(X1, Y2), P(X1, Y3), P(-1, 0), t)); // 下-左
+      faces.push(netTabPoints(P(X2, Y2), P(X2, Y3), P(1, 0), t));  // 下-右
+      faces.push(netTabPoints(P(X3, Y1), P(X4, Y1), P(0, -1), t)); // 後-上
+      faces.push(netTabPoints(P(X3, Y2), P(X4, Y2), P(0, 1), t));  // 後-下
+      faces.push(netTabPoints(P(X4, Y1), P(X4, Y2), P(1, 0), t));  // 後-左
+    }
     if (withDim) {
       dims.push({ x1: 0, y1: -D - 10, x2: W, y2: -D - 10 }); // W
       dims.push({ x1: -D - 10, y1: 0, x2: -D - 10, y2: H }); // H
       dims.push({ x1: W, y1: -10, x2: W + D, y2: -10 });     // D
     }
   } else if (type === 'cylinder') {
-    const D = netInput('netA', 60), H = netInput('netC', 50);
+    const D = A, H = C;
     const r = D / 2, W = Math.PI * D;
     lines.push({ x1: 0, y1: 0, x2: 0, y2: H, fold: false }); // 左
-    lines.push({ x1: W, y1: 0, x2: W, y2: H, fold: false }); // 右
     lines.push({ x1: 0, y1: 0, x2: W, y2: 0, fold: true });  // 上(折り)
     lines.push({ x1: 0, y1: H, x2: W, y2: H, fold: true });  // 下(折り)
+    if (withTab) {
+      // 右の縦辺に1つのりしろ(右辺は折り線、台形の3辺が切り線)
+      const t = Math.min(tabIn, Math.min(W, H) / 2), tp = netTabPoints({ x: W, y: 0 }, { x: W, y: H }, { x: 1, y: 0 }, t);
+      lines.push({ x1: W, y1: 0, x2: W, y2: H, fold: true });
+      for (let i = 1; i < 4; i++) lines.push({ x1: tp[i].x, y1: tp[i].y, x2: tp[(i + 1) % 4].x, y2: tp[(i + 1) % 4].y, fold: false });
+    } else {
+      lines.push({ x1: W, y1: 0, x2: W, y2: H, fold: false }); // 右
+    }
     circles.push({ cx: W / 2, cy: -r, r: r });               // 上面
     circles.push({ cx: W / 2, cy: H + r, r: r });            // 下面
     if (withDim) {
       dims.push({ x1: 0, y1: H + 10, x2: W, y2: H + 10 });   // 周長 πD
       dims.push({ x1: W + 10, y1: 0, x2: W + 10, y2: H });   // H
+      dims.push({ x1: W / 2 - r, y1: -r, x2: W / 2 + r, y2: -r }); // 底面直径 D
     }
   } else { // cone
-    const R = netInput('netA', 40), H = netInput('netC', 50);
+    const R = A, H = C;
     const l = Math.hypot(R, H);
-    const th = l > 0 ? (2 * Math.PI * R) / l : 0;
-    const N = Math.max(12, Math.round(th / (Math.PI / 36)));
-    const arc = [];
-    for (let k = 0; k <= N; k++) { const a = -th / 2 + th * k / N; arc.push({ x: l * Math.sin(a), y: l * Math.cos(a) }); }
-    lines.push({ x1: 0, y1: 0, x2: arc[0].x, y2: arc[0].y, fold: false });     // 母線1
-    lines.push({ x1: 0, y1: 0, x2: arc[N].x, y2: arc[N].y, fold: false });     // 母線2
-    polys.push({ points: arc, closed: false });                                // 扇形の弧
+    const th = (2 * Math.PI * R) / l;
+    const e1 = { x: l * Math.sin(-th / 2), y: l * Math.cos(-th / 2) }, e2 = { x: l * Math.sin(th / 2), y: l * Math.cos(th / 2) };
+    // 扇形の弧は標準角(x=l cosφ, y=l sinφ)で φ=π/2-a。aが増えるほどφは減るので e2側 → e1側の向きで a0→a1
+    arcs.push({ cx: 0, cy: 0, r: l, a0: Math.PI / 2 - th / 2, a1: Math.PI / 2 + th / 2 });
+    lines.push({ x1: 0, y1: 0, x2: e1.x, y2: e1.y, fold: false });             // 母線1
+    // のりしろは扇形の外側の隙間(2π-θ)に収める。収まらない(θが360°に近い)場合は付けない
+    let coneTab = null;
+    if (withTab) {
+      // 幾何判定: のりしろの頂点は母線2から見て最大 atan2(t, ins) の角度(頂点側の斜辺端)。これが隙間(2π-θ)から余裕0.2°を引いた角度以内なら収まる。
+      // 斜辺の食い込み ins は既定 t/2、隙間が狭いほど大きくし、l/2(=三角形)を超えるなら収まらない
+      const gapUse = 2 * Math.PI - th - 0.2 * Math.PI / 180;
+      // 幅tが大きいほど収まりにくい(単調)ので、[1, 要求幅] で収まる最大幅を二分探索する(l/2の上限が1mm未満でも1mmは試す)
+      const fits = t => {
+        if (!(gapUse > 0)) return null;
+        const ins = Math.max(t / 2, gapUse >= Math.PI / 2 ? 0 : t / Math.tan(gapUse));
+        return ins <= l / 2 ? { t: t, ins: ins } : null;
+      };
+      const tMax = Math.max(1, Math.min(tabIn, l / 2));
+      coneTab = fits(tMax);
+      if (!coneTab && fits(1)) {
+        let lo = 1, hi = tMax;
+        for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+        coneTab = fits(lo);
+      }
+      if (!coneTab) toast('円錐の中心角が360°に近くのりしろを付けられないため、のりしろなしで作成しました');
+    }
+    lines.push({ x1: 0, y1: 0, x2: e2.x, y2: e2.y, fold: !!coneTab });         // 母線2(のりしろ側は折り線)
+    if (coneTab) {
+      const a = th / 2;
+      const tp = netTabPoints({ x: 0, y: 0 }, e2, { x: Math.cos(a), y: -Math.sin(a) }, coneTab.t, coneTab.ins);
+      if (l - 2 * coneTab.ins < 0.01) {
+        // 台形の外辺がほぼ0(最大幅で収めた時)は三角形ののりしろにして長さ0の切り線を作らない
+        const pk = { x: (tp[2].x + tp[3].x) / 2, y: (tp[2].y + tp[3].y) / 2 };
+        lines.push({ x1: tp[1].x, y1: tp[1].y, x2: pk.x, y2: pk.y, fold: false });
+        lines.push({ x1: pk.x, y1: pk.y, x2: tp[0].x, y2: tp[0].y, fold: false });
+      } else {
+        for (let i = 1; i < 4; i++) lines.push({ x1: tp[i].x, y1: tp[i].y, x2: tp[(i + 1) % 4].x, y2: tp[(i + 1) % 4].y, fold: false });
+      }
+    }
     circles.push({ cx: 0, cy: l + R, r: R });                                  // 底面円
-    if (withDim) dims.push({ x1: -R, y1: l + R, x2: R, y2: l + R });           // 底面直径
+    if (withDim) {
+      dims.push({ x1: -R, y1: l + R, x2: R, y2: l + R });                      // 底面直径
+      const a = -th / 2, nx = -Math.cos(a) * 10, ny = Math.sin(a) * 10;        // 母線1の外側へ10mmずらして斜辺長 l
+      dims.push({ x1: nx, y1: ny, x2: e1.x + nx, y2: e1.y + ny });
+      texts.push({ x: -12, y: l * 0.4, text: 'θ=' + (th * 180 / Math.PI).toFixed(1) + '°' }); // 扇形の中心角
+    }
   }
 
   // 多面体の面 → 辺の重複数で実線/折り線を判定
@@ -8784,16 +8899,18 @@ function runNet() {
   const acc = (x, y) => { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; };
   for (let i = 0; i < lines.length; i++) { acc(lines[i].x1, lines[i].y1); acc(lines[i].x2, lines[i].y2); }
   for (let i = 0; i < circles.length; i++) { acc(circles[i].cx - circles[i].r, circles[i].cy - circles[i].r); acc(circles[i].cx + circles[i].r, circles[i].cy + circles[i].r); }
-  for (let i = 0; i < polys.length; i++) { const p = polys[i].points; for (let j = 0; j < p.length; j++) acc(p[j].x, p[j].y); }
+  for (let i = 0; i < arcs.length; i++) { const p = arcs[i]; for (let k = 0; k <= 24; k++) { const g = p.a0 + (p.a1 - p.a0) * k / 24; acc(p.cx + p.r * Math.cos(g), p.cy + p.r * Math.sin(g)); } }
   for (let i = 0; i < dims.length; i++) { acc(dims[i].x1, dims[i].y1); acc(dims[i].x2, dims[i].y2); } // 寸法線も含めて中央寄せ
+  for (let i = 0; i < texts.length; i++) acc(texts[i].x, texts[i].y);
   if (!Number.isFinite(minX)) { closeNetDlg(); return; }
   const dx = S2Wx(viewW / 2) - (minX + maxX) / 2, dy = S2Wy(viewH / 2) - (minY + maxY) / 2;
 
   const out = [];
-  for (let i = 0; i < lines.length; i++) { const L = lines[i]; out.push({ id: uid(), type: 'line', x1: L.x1 + dx, y1: L.y1 + dy, x2: L.x2 + dx, y2: L.y2 + dy, stroke: color, strokeWidth: 1.5, fill: null, dash: L.fold ? 'dashed' : 'solid', layer: layer }); }
+  for (let i = 0; i < lines.length; i++) { const L = lines[i]; if (Math.hypot(L.x2 - L.x1, L.y2 - L.y1) < 1e-6) continue; out.push({ id: uid(), type: 'line', x1: L.x1 + dx, y1: L.y1 + dy, x2: L.x2 + dx, y2: L.y2 + dy, stroke: color, strokeWidth: 1.5, fill: null, dash: L.fold ? 'dashed' : 'solid', layer: layer }); }
   for (let i = 0; i < circles.length; i++) { const c = circles[i]; out.push({ id: uid(), type: 'circle', cx: c.cx + dx, cy: c.cy + dy, r: c.r, stroke: color, strokeWidth: 1.5, fill: null, dash: 'solid', layer: layer }); }
-  for (let i = 0; i < polys.length; i++) { const pts = []; const p = polys[i].points; for (let j = 0; j < p.length; j++) pts.push({ x: p[j].x + dx, y: p[j].y + dy }); out.push({ id: uid(), type: 'polyline', points: pts, closed: !!polys[i].closed, stroke: color, strokeWidth: 1.5, fill: null, dash: 'solid', layer: layer }); }
-  for (let i = 0; i < dims.length; i++) { const d = dims[i]; out.push({ id: uid(), type: 'dim', x1: d.x1 + dx, y1: d.y1 + dy, x2: d.x2 + dx, y2: d.y2 + dy, stroke: '#fbbf24', strokeWidth: 1.5, fill: null, dash: 'solid', layer: layer }); }
+  for (let i = 0; i < arcs.length; i++) { const c = arcs[i]; out.push({ id: uid(), type: 'arc', cx: c.cx + dx, cy: c.cy + dy, r: c.r, a0: c.a0, a1: c.a1, stroke: color, strokeWidth: 1.5, fill: null, dash: 'solid', layer: layer }); }
+  for (let i = 0; i < dims.length; i++) { const d = dims[i]; out.push({ id: uid(), type: 'dim', x1: d.x1 + dx, y1: d.y1 + dy, x2: d.x2 + dx, y2: d.y2 + dy, stroke: color, strokeWidth: 1.5, fill: null, dash: 'solid', layer: layer }); }
+  for (let i = 0; i < texts.length; i++) { const t = texts[i]; out.push({ id: uid(), type: 'text', x: t.x + dx, y: t.y + dy, text: t.text, fontSize: 10, stroke: color, layer: layer }); }
 
   // 図形上限に収まらない場合は中途半端な展開図を作らず中止
   if (out.length > remainingShapeSlots()) {
@@ -8807,7 +8924,7 @@ function runNet() {
     const sel = ensureSelectionSet();
     sel.clear();
     for (let i = 0; i < created.length; i++) sel.add(created[i]);
-    pushHistory();
+    pushHistory(); // 展開図全体で1回の取り消し単位
     fitView(); // 生成した展開図が画面外に出ないよう全体をフィット(取込処理と同じ慣例)
   }
   closeNetDlg(); draw();
@@ -8815,12 +8932,14 @@ function runNet() {
 safeSetHandlerById('btnNet', 'onclick', e => openNetDlg(safeEventCurrentTarget(e, safeGetElementById('btnNet'))));
 safeSetHandlerById('netClose', 'onclick', closeNetDlg);
 safeSetHandlerById('netOk', 'onclick', runNet);
-safeSetHandler(safeGetElementById('netType'), 'onchange', netSyncFields);
+safeSetHandler(safeGetElementById('netType'), 'onchange', () => { netSyncFields(); netSetError(''); });
 safeAddEventListener(netDlg, 'click', e => { if (safeEventTarget(e) === netDlg) closeNetDlg(); });
 safeAddEventListener(netDlg, 'keydown', e => {
   stopKeyPropagation(e);
+  if (dialogIsOpen(netDlg) && (keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey')) && !keyEventFlag(e, 'altKey') && /^[so]$/i.test(keyEventKey(e))) { preventKeyDefault(e); return; } // ブラウザ標準の保存/開くを抑止(アプリの保存/読込も実行しない)
   trapFocus(netDlg, e);
   if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); closeNetDlg(); }
+  else if (keyEventKey(e) === 'Enter' && keyEventTargetTag(keyEventTarget(e)) === 'INPUT' && !keyEventFlag(e, 'isComposing') && safeProp(e, 'keyCode', 0) !== 229) { preventKeyDefault(e); runNet(); }
 });
 
 const selActions = safeGetElementById('selActions');
@@ -8926,6 +9045,19 @@ safeAddEventListener(window, 'keydown', e => {
   const mod = keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey');
   if (key === 'Shift') shiftHeld = true;
   if (key === ' ') spaceDown = true;
+  // Ctrl/Cmd+S = JSON保存、Ctrl/Cmd+O = JSON読込(ブラウザ標準の「ページを保存」「開く」を抑止)
+  // モーダル表示中は図面を変更するキーを無効化(Escapeで閉じるのみ)
+  if (dialogIsOpen(arrayDlg) || dialogIsOpen(netDlg) || dialogIsOpen(helpEl)) {
+    if (key === 'Escape') {
+      if (dialogIsOpen(arrayDlg)) closeArrayDlg();
+      else if (dialogIsOpen(netDlg)) closeNetDlg();
+      else toggleHelp(false);
+    } else if (key === '?' && dialogIsOpen(helpEl)) { preventKeyDefault(e); toggleHelp(false); }
+    else if (mod && !alt && (keyLower === 's' || keyLower === 'o')) preventKeyDefault(e); // ブラウザ標準動作のみ抑止(保存/読込は実行しない)
+    return;
+  }
+  if (mod && !alt && keyLower === 's') { preventKeyDefault(e); downloadProjectJSON(); return; }
+  if (mod && !alt && keyLower === 'o') { preventKeyDefault(e); openFilePicker('fileInput', '読み込み失敗: ファイル選択を開始できませんでした'); return; }
   if (mod && keyLower === 'z') { preventKeyDefault(e); shift ? redo() : undo(); }
   if (mod && keyLower === 'y') { preventKeyDefault(e); redo(); }
   if (mod && keyLower === 'c') { preventKeyDefault(e); copySelection(); }
@@ -8955,8 +9087,6 @@ safeAddEventListener(window, 'keydown', e => {
   if (key === 'Enter' && chainPts) commitChain();
   if (key === 'Escape') {
     if (isExportMenuOpen()) { setExportMenuOpen(false); return; }
-    if (dialogIsOpen(arrayDlg)) { closeArrayDlg(); return; }
-    if (dialogIsOpen(helpEl)) { toggleHelp(false); return; }
     cancelActivePointerInteraction(true);
     ensureSelectionSet().clear(); draw();
   }
@@ -8972,9 +9102,47 @@ function computeExtent(shapes) {
   const len = safeArrayLength(shapes, 0);
   for (let i = 0; i < len; i++) {
     const s = shapes[i];
-    const b = shapeExtent(s); if (!b) continue;
-    minX = Math.min(minX, b.x); minY = Math.min(minY, b.y);
-    maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h);
+    // 円弧は実範囲(回転は円の中心まわり=角度のずれ)。書き出し範囲とfitViewだけが円全体より狭くなる
+    const b = s.type === 'arc' ? arcBounds(s.cx, s.cy, s.r, s.a0 + (s.rot || 0), s.a1 + (s.rot || 0)) : shapeExtent(s); if (!b) continue;
+    // 線幅の半分×√2だけ広げる(SVGと同じ既定線幅1。角型線端・矩形の90°マイター角の張り出しを含む)。文字・画像は線を描かない
+    const hw = (+s.strokeWidth || 1) / 2, sw = s.type === 'text' || s.type === 'image' ? 0 : hw * Math.SQRT2;
+    minX = Math.min(minX, b.x - sw); minY = Math.min(minY, b.y - sw);
+    maxX = Math.max(maxX, b.x + b.w + sw); maxY = Math.max(maxY, b.y + b.h + sw);
+    if (s.type === 'polyline' && safeLineJoin(s.lineJoin, 'round') === 'miter') {
+      // 折れ線のマイター結合は頂点ごとに先端を求める(閉じていれば閉じ側の結合も。開いた端は線端なので上の√2で足りる)。
+      // 内角θで比 1/sin(θ/2) が書き出すmiterLimitを超えるとSVGはベベルになり、先端は線幅の半分以内に収まる(境界付近は安全側で先端を含める)
+      const lim = Number(exportMiterLimitText(s.miterLimit)), src = safeArrayItems(s.points, MAX_POLYLINE_POINTS), pts = [];
+      for (let k = 0; k < src.length; k++) {
+        const p = src[k];
+        if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && !(pts.length && Math.hypot(p.x - pts[pts.length - 1].x, p.y - pts[pts.length - 1].y) < 1e-9)) pts.push(p);
+      }
+      if (s.closed && pts.length > 1 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1e-9) pts.pop();
+      const c = s.rot ? shapeCenter(s) : null, n = pts.length;
+      for (let k = 0; k < n && n >= 3; k++) {
+        if (!s.closed && (k === 0 || k === n - 1)) continue;
+        const P = pts[k], A = pts[(k - 1 + n) % n], B = pts[(k + 1) % n];
+        const la = Math.hypot(A.x - P.x, A.y - P.y), lb = Math.hypot(B.x - P.x, B.y - P.y);
+        const ux = (A.x - P.x) / la, uy = (A.y - P.y) / la, vx = (B.x - P.x) / lb, vy = (B.y - P.y) / lb;
+        const sinHalf = Math.sqrt(Math.max(0, (1 - (ux * vx + uy * vy)) / 2)); // sin(θ/2)
+        const bl = Math.hypot(ux + vx, uy + vy);
+        if (sinHalf < 1e-12 || 1 / sinHalf > lim * (1 + 1e-9) || bl < 1e-12) continue; // 折り返し(θ≈0)はベベル、一直線(θ≈180°)は先端なし
+        const m = hw / sinHalf;
+        let tx = P.x - (ux + vx) / bl * m, ty = P.y - (uy + vy) / bl * m;
+        if (c) { const q = rotatePt(tx, ty, c.x, c.y, s.rot); tx = q.x; ty = q.y; }
+        minX = Math.min(minX, tx); minY = Math.min(minY, ty); maxX = Math.max(maxX, tx); maxY = Math.max(maxY, ty);
+      }
+    }
+    if (s.type === 'dim') {
+      // 寸法ラベル(SVGと同じ: 字高10・中央揃え・線の外側3mm・線に沿って回転)の四隅も含め、用紙外へはみ出さないようにする
+      const lp = dimensionLabelAnchor(s), hw = textSize({ text: dimensionLabel(s), fontSize: 10 }).w / 2, hh = 5;
+      const ra = dimensionLabelRotationDeg(s) * Math.PI / 180, ca = Math.cos(ra), sa = Math.sin(ra);
+      const c = s.rot ? shapeCenter(s) : null;
+      for (const [u, v] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+        let px = lp.x + u * ca - v * sa, py = lp.y + u * sa + v * ca;
+        if (c) { const q = rotatePt(px, py, c.x, c.y, s.rot); px = q.x; py = q.y; }
+        minX = Math.min(minX, px); minY = Math.min(minY, py); maxX = Math.max(maxX, px); maxY = Math.max(maxY, py);
+      }
+    }
   }
   return isFinite(minX) ? { minX, minY, maxX, maxY } : null;
 }
@@ -9336,7 +9504,8 @@ function buildSVGString(options = {}) {
   const e = computeExtent(shapes);
   if (!e) return '';
   const { minX, minY, maxX, maxY } = e;
-  const pad = 10;
+  const padOpt = Number(safeProp(options, 'pad', NaN));
+  const pad = Number.isFinite(padOpt) && padOpt >= 0 ? padOpt : 10; // PDFはページと同じ余白を渡して実寸1:1にする
   const W = (maxX - minX) + pad * 2, H = (maxY - minY) + pad * 2;
   const ox = minX - pad, oy = minY - pad;
   let body = '';
@@ -9357,7 +9526,7 @@ function buildSVGString(options = {}) {
     // 線種(寸法は常に実線)
     const da = (s.type !== 'dim' && s.dash === 'dashed') ? ' stroke-dasharray="5,3"' : (s.type !== 'dim' && s.dash === 'dotted') ? ' stroke-dasharray="0.6,2"' : '';
     const dOffset = da && Math.abs(safeDashOffset(s.dashOffset, 0)) > 1e-9 ? ` stroke-dashoffset="${esc(safeDashOffset(s.dashOffset, 0))}"` : '';
-    const lj = ` stroke-linecap="${safeLineCap(s.lineCap, 'round')}" stroke-linejoin="${safeLineJoin(s.lineJoin, 'round')}" stroke-miterlimit="${esc(safeMiterLimit(s.miterLimit, 4))}"`;
+    const lj = ` stroke-linecap="${safeLineCap(s.lineCap, 'round')}" stroke-linejoin="${safeLineJoin(s.lineJoin, 'round')}" stroke-miterlimit="${exportMiterLimitText(s.miterLimit)}"`;
     // 回転図形はグループに rotate transform を付与(arc/angleはサンプリング時に回転済みのため除外)
     let gOpen = '', gClose = '';
     if (s.rot && s.type !== 'arc' && s.type !== 'angle') {
@@ -9387,8 +9556,16 @@ function buildSVGString(options = {}) {
     } else if (s.type === 'ellipse') {
       body += `<ellipse cx="${esc(s.cx - ox)}" cy="${esc(s.cy - oy)}" rx="${esc(s.rx)}" ry="${esc(s.ry)}" stroke="${st}" stroke-width="${sw}" fill="${fl}"${da}${dOffset}${lj}/>\n`;
     } else if (s.type === 'arc') {
-      const pts = pointAttrList(arcSamplePoints(s));
-      body += `<polyline points="${pts}" stroke="${st}" stroke-width="${sw}" fill="none"${da}${dOffset}${lj}/>\n`;
+      // 折れ線近似ではなくSVGの円弧コマンド(A)で正確に出力(回転は円の中心まわり=角度のずれ)。
+      // 1区間90°以下に分割し4桁で書く: 180°ちょうどの区間は半径の丸め(半弦長との大小)で中点が大きくずれるため
+      const sweep = arcSweep(s.a0, s.a1), start = s.a0 + (s.rot || 0), n = Math.max(1, Math.ceil(sweep / (Math.PI / 2) - 1e-9));
+      const e4 = v => (+v).toFixed(4);
+      let d = `M ${e4(s.cx + s.r * Math.cos(start) - ox)} ${e4(s.cy + s.r * Math.sin(start) - oy)}`;
+      for (let k = 1; k <= n; k++) {
+        const g = start + sweep * k / n;
+        d += ` A ${e4(s.r)} ${e4(s.r)} 0 0 1 ${e4(s.cx + s.r * Math.cos(g) - ox)} ${e4(s.cy + s.r * Math.sin(g) - oy)}`;
+      }
+      body += `<path d="${d}" stroke="${st}" stroke-width="${sw}" fill="none"${da}${dOffset}${lj}/>\n`;
     } else if (s.type === 'polyline') {
       const pts = pointAttrList(safeArrayItems(s.points, MAX_POLYLINE_POINTS));
       const tag = s.closed ? 'polygon' : 'polyline';
@@ -9493,21 +9670,6 @@ function buildSVGString(options = {}) {
   }
 
 // 円弧を点列にサンプリング(SVG/DXF出力用。回転考慮)
-function arcSamplePoints(s) {
-  // ctx.arc 既定(anticlockwise=false)は常に角度増加方向に掃引し、a1<a0なら2π加算で長い側を描く。これに一致させる
-  let span = s.a1 - s.a0; if (span < 0) span += 2 * Math.PI;
-  const seg = Math.max(2, Math.ceil(span / (Math.PI / 32)));
-  const c = s.rot ? shapeCenter(s) : null;
-  const pts = [];
-  for (let i = 0; i <= seg; i++) {
-    const a = s.a0 + span * (i / seg);
-    let x = s.cx + s.r * Math.cos(a), y = s.cy + s.r * Math.sin(a);
-    if (c) { const r = rotatePt(x, y, c.x, c.y, s.rot); x = r.x; y = r.y; }
-    pts.push({ x, y });
-  }
-  return pts;
-}
-
 // 書き出し対象の図形(可視。「選択範囲のみ」ONかつ選択ありなら選択図形に限定)
 function exportShapes() {
   normalizeRuntimeCollections();
@@ -9656,6 +9818,16 @@ function buildDXF() {
   const fy = y => (Number.isFinite(y) ? -y : 0).toFixed(4);
   const fx = x => (Number.isFinite(x) ? x : 0).toFixed(4);
   const fr = r => (Number.isFinite(r) ? r : 0).toFixed(4);
+  // 円弧の始終角: [0,360)へ正規化して書く(丸めで360になったら0)。
+  // 0°/360°付近の始終角が丸めで同方向に潰れる場合(掃引角が0でない時)だけ、区別できるまで桁数を最大10桁まで増やす
+  const faNorm = (v, d) => { const t = (Number.isFinite(v) ? v : 0).toFixed(d); return Number(t) >= 360 ? (Number(t) - 360).toFixed(d) : t; };
+  const faPair = (st, en) => {
+    const sweep = ((en - st) % 360 + 360) % 360;
+    let d = 4, a = faNorm(st, d), b = faNorm(en, d);
+    while (a === b && sweep > 0 && d < 10) { d++; a = faNorm(st, d); b = faNorm(en, d); }
+    if (a === b && sweep > 180) return null; // 10桁でも区別できないほぼ360°の円弧 → 呼び出し側でCIRCLEとして書く
+    return [a, b];
+  };
   const writeLtype = (name, desc, pattern) => {
     let total = 0;
     for (let i = 0; i < pattern.length; i++) total += Math.abs(Number(pattern[i]) || 0);
@@ -9769,7 +9941,8 @@ function buildDXF() {
     } else if (s.type === 'arc') {
       const c = tp(s, s.cx, s.cy);
       const a = dxfExportArcAngles(s);
-      e(0, 'ARC'); e(8, layer); writeEntityStyle(s); e(10, fx(c.x)); e(20, fy(c.y)); e(40, fr(s.r)); e(50, fr(a.start)); e(51, fr(a.end));
+      const ap = arcSweep(geomAngle(safeProp(s, 'a0', 0), 0), geomAngle(safeProp(s, 'a1', 0), 0)) >= 2 * Math.PI - 1e-9 ? null : faPair(a.start, a.end); // 全周(0→360°等)は正規化で始終角が一致するので先に判定しCIRCLE
+      e(0, ap ? 'ARC' : 'CIRCLE'); e(8, layer); writeEntityStyle(s); e(10, fx(c.x)); e(20, fy(c.y)); e(40, fr(s.r)); if (ap) { e(50, ap[0]); e(51, ap[1]); }
     } else if (s.type === 'angle') {
       const v = tp(s, s.vx, s.vy), p1 = tp(s, s.x1, s.y1), p2 = tp(s, s.x2, s.y2);
       line(s, layer, v.x, v.y, p1.x, p1.y);
@@ -13490,10 +13663,11 @@ const PDF_IMAGE_LOAD_TIMEOUT_MS = 5000;
 const PDF_IMAGE_LOAD_TIMEOUT_MAX_MS = 60000;
 const PDF_DEFLATE_TIMEOUT_MS = 5000;
 const PDF_DEFLATE_TIMEOUT_MAX_MS = 60000;
+const PDF_PAGE_PAD_MM = 5; // PDFページの余白。埋め込むSVGにも同じ値を渡す(違うと縮小されて実寸にならない)
 function drawingExtentMM() {
   const e = computeExtent(exportShapes());
   if (!e) return null;
-  const pad = 5;
+  const pad = PDF_PAGE_PAD_MM;
   return { Wmm: (e.maxX - e.minX) + pad * 2, Hmm: (e.maxY - e.minY) + pad * 2 };
 }
 function pdfRasterSize(Wmm, Hmm) {
@@ -13694,7 +13868,7 @@ async function buildPDFBlob(options = {}) {
   if (!raster) throw new Error('PDF_INVALID_SIZE');
   const { iw, ih } = raster;
   // SVGを画像化して高解像度キャンバスへ描画(日本語テキストもブラウザが描く)
-  const svg = buildSVGString({ pixelWidth: iw, pixelHeight: ih });
+  const svg = buildSVGString({ pixelWidth: iw, pixelHeight: ih, pad: PDF_PAGE_PAD_MM });
   const img = await loadImageWithTimeout(
     'data:image/svg+xml;charset=utf-8,' + percentEncodeUtf8String(svg),
     pdfOptions.imageLoadTimeoutMs
