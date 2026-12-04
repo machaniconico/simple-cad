@@ -27007,6 +27007,198 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
 }
 
+// --- オブジェクトスナップの種類(S) / DXF取り込みレポート(I) / PDF縮尺(P) ---
+{
+  const OSK = 'simplecad.osnapKinds.v1';
+  const sv = (x, y) => page.evaluate(([x, y]) => { const v = window.SimpleCAD.state.view; const o = window.SimpleCAD.resolvePoint(x * v.scale + v.offsetX, y * v.scale + v.offsetY); return o && [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || '']; }, [x, y]);
+  const prep = (shapes, tool) => page.evaluate(([shapes, tool, ST]) => { const S = window.SimpleCAD; S.clearAll(); S.setTool(tool); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: true, iso: false }); shapes.forEach(s => S.addShape({ ...ST, ...s })); S.draw(); }, [shapes, tool, ST]);
+  const kind = (k) => page.evaluate((k) => { const i = document.querySelector(`[data-osk="${k}"]`); if (i) i.click(); return i ? i.checked : null; }, k);
+  const line = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.filter(s => s.type === 'line').map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 100) / 100)));
+  const os = {};
+  await prep([{ id: 'pb', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 }], 'line');
+  { const [ax, ay] = await w2c(40, 50), [bx, by] = await w2c(38, 2); await drawDrag(page, mbox, ax, ay, bx, by); }
+  os.perp = (await line())[1];
+  os.texts = await page.evaluate(() => { const S = window.SimpleCAD, P = CanvasRenderingContext2D.prototype, f = P.fillText, out = []; P.fillText = function (t, ...a) { out.push(String(t)); return f.call(this, t, ...a); }; S.setTool('line'); const v = S.state.view; S.resolvePoint(51 * v.scale + v.offsetX, 1 * v.scale + v.offsetY); S.draw(); P.fillText = f; return out.filter(t => /端点|中点|中心|交点|垂線|近接点|接線/.test(t)); });
+  os.midOn = await sv(51, 1);
+  os.midChk = await kind('mid'); os.midOff = await sv(51, 1); os.stored = await page.evaluate((k) => localStorage.getItem(k), OSK);
+  await prep([{ id: 'pc', type: 'circle', cx: 0, cy: 0, r: 50 }], 'line');
+  os.nearDefault = await sv(36, 36);
+  os.nearChk = await kind('near'); os.near = await sv(36, 36);
+  os.nearDist = os.near && Math.round(Math.hypot(os.near[0], os.near[1]) * 100) / 100;
+  { const [ax, ay] = await w2c(100, 0), [bx, by] = await w2c(26, 42); await drawDrag(page, mbox, ax, ay, bx, by); }
+  os.tan = (await line())[0];
+  check('スナップ: 線の作図中は前の点(40,50)から線分(0,0)-(100,0)への垂線の足(40,0)に吸着し、マーカーに種類名(中点)を表示',
+    JSON.stringify(os.perp) === '[40,50,40,0]' && os.texts.includes('中点'), JSON.stringify(os));
+  check('スナップ: 中点をOFFにすると中点に吸着しない(設定はlocalStorageに保存)、近接点は既定OFFでONにすると円周上(半径50)に吸着',
+    JSON.stringify(os.midOn) === '[50,0,"mid"]' && os.midChk === false && os.midOff && os.midOff[2] === '' && typeof os.stored === 'string' && !os.stored.includes('mid') && os.stored.includes('near') === false &&
+    os.nearDefault && os.nearDefault[2] === '' && os.nearChk === true && os.near && os.near[2] === 'near' && Math.abs(os.nearDist - 50) < 0.05, JSON.stringify(os));
+  check('スナップ: 前の点(100,0)から円(r=50)への接点(25,43.3)に吸着', JSON.stringify(os.tan) === '[100,0,25,43.3]', JSON.stringify(os.tan));
+  const reload = async () => { await page.reload(); await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 }); };
+  await reload();
+  os.reload = await page.evaluate(() => ['end', 'mid', 'cen', 'int', 'perp', 'near', 'tan'].map(k => { const i = document.querySelector(`[data-osk="${k}"]`); return i ? i.checked : null; }));
+  const p3 = await browser.newPage({ viewport: { width: 600, height: 420 } }); const p3err = [];
+  p3.on('pageerror', e => p3err.push(e.message));
+  await p3.addInitScript(() => { Storage.prototype.getItem = () => { throw new Error('ls get'); }; Storage.prototype.setItem = () => { throw new Error('ls set'); }; });
+  await p3.goto(url);
+  try {
+    await p3.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 });
+    os.broken = await p3.evaluate(() => { const g = k => { const i = document.querySelector(`[data-osk="${k}"]`); return i ? i.checked : null; }; const d = [g('mid'), g('perp'), g('near')]; document.querySelector('[data-osk="near"]')?.click(); return [...d, g('near')]; });
+  } catch (e) { os.broken = String(e); }
+  await p3.close();
+  check('スナップ種類: 設定は再読み込み後も保持(中点OFF・近接点ON)、localStorageが例外を投げても既定値で動作し切り替えられる',
+    JSON.stringify(os.reload) === '[true,false,true,true,true,true,true]' && JSON.stringify(os.broken) === '[true,true,false,true]' && p3err.length === 0, JSON.stringify({ reload: os.reload, broken: os.broken, p3err }));
+  await kind('mid'); await kind('near'); await page.evaluate((k) => localStorage.removeItem(k), OSK);
+  // DXF取り込みレポート
+  const dxf = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '10', '21', '0', '0', 'CIRCLE', '8', '0', '10', '0', '20', '0', '40', '5', '0', 'MLEADER', '8', '0', '0', '3DSOLID', '8', '0', '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  const imp = async (name, text) => { await page.evaluate(() => { window.SimpleCAD.clearAll(); document.getElementById('toast').textContent = ''; }); await page.setInputFiles('#importInput', { name, mimeType: 'application/dxf', buffer: Buffer.from(text) }); await page.waitForFunction(() => document.getElementById('toast').textContent, null, { timeout: 10000 }).catch(() => {}); return page.evaluate(() => [document.getElementById('toast').textContent, window.SimpleCAD.shapeCount()]); };
+  const di = {};
+  di.small = await imp('r.dxf', dxf);
+  const many = ['0', 'SECTION', '2', 'ENTITIES'];
+  for (let i = 0; i < 5003; i++) many.push('0', 'LINE', '8', '0', '10', String(i), '20', '0', '11', String(i), '21', '5');
+  many.push('0', 'ENDSEC', '0', 'EOF');
+  di.cap = await imp('m.dxf', many.join('\n'));
+  check('DXF取り込み: 読み込み数と未対応図形の種類別件数(MLEADER×1, 3DSOLID×1)、図形数上限で省略した件数を通知',
+    di.small[0] === 'DXFを読み込みました: 2 図形(未対応 2: MLEADER×1, 3DSOLID×1)' && di.small[1] === 2 &&
+    di.cap[0] === 'DXFを読み込みました: 5000 図形(上限超過 3)' && di.cap[1] === 5000, JSON.stringify(di));
+  // PDF縮尺
+  const pdfW = (scale) => page.evaluate(async ([scale, ST]) => {
+    const S = window.SimpleCAD; S.clearAll(); S.addShape({ ...ST, id: 'ps', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 });
+    const sel = document.getElementById('expPdfScale');
+    if (scale && sel) { sel.value = scale; sel.dispatchEvent(new Event('change')); }
+    const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer());
+    const txt = new TextDecoder('latin1').decode(bytes);
+    const mb = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(txt), im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt);
+    if (!mb || !im) return { err: 'parse' };
+    const iw = +im[1], ih = +im[2], start = im.index + im[0].length;
+    let raw = bytes.slice(start, start + +im[4]);
+    if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    let best = 0, w = 0;
+    for (let y = 0; y < ih; y++) { let n = 0, a = Infinity, b = -1; for (let x = 0; x < iw; x++) if (raw[(y * iw + x) * 3] < 128) { n++; a = Math.min(a, x); b = x; } if (n > best) { best = n; w = b - a + 1; } }
+    const pageWmm = +mb[1] * 25.4 / 72;
+    return { sel: sel ? sel.value : null, stored: localStorage.getItem('simplecad.pdfScale.v1'), pageWmm: Math.round(pageWmm * 10) / 10, lineMM: Math.round(w / (iw / pageWmm) * 10) / 10, meta: /scale 1:2/.test(txt) };
+  }, [scale, ST]);
+  const ps = { def: await pdfW(null) };
+  await page.click('#btnExport'); await page.click('#expPdfScale'); await page.keyboard.press('ArrowDown');
+  ps.menu = await page.evaluate(() => [document.getElementById('exportMenu').style.display, document.activeElement && document.activeElement.id]);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  ps.half = await pdfW('1:2');
+  await reload(); ps.reload = await page.evaluate(() => document.getElementById('expPdfScale')?.value);
+  ps.back = await pdfW('1:1');
+  await page.evaluate(() => { localStorage.removeItem('simplecad.pdfScale.v1'); window.SimpleCAD.clearAll(); });
+  check('PDF縮尺: 既定は1:1(100mm線≈100mm)、1:2を選ぶと100mm線がPDF上で約50mm・用紙も縮小・メタデータに縮尺、選択は端末に保存、書出メニュー内の選択欄はクリック・矢印キーでメニューを閉じない',
+    ps.def.sel === '1:1' && Math.abs(ps.def.lineMM - 100) < 1.5 && ps.half.sel === '1:2' && ps.half.stored === '1:2' && Math.abs(ps.half.lineMM - 50) < 1 &&
+    ps.half.pageWmm < ps.def.pageWmm - 45 && ps.half.meta === true && ps.reload === '1:2' && JSON.stringify(ps.menu) === '["block","expPdfScale"]' && Math.abs(ps.back.lineMM - 100) < 1.5, JSON.stringify(ps));
+  // --- 独立レビュー指摘(3b): PDF用紙上限・ブロック内未対応・配列INSERTの上限超過・直交時の接線表示・近接点の端点・候補上限・縮尺表記の欠け ---
+  const rv = {};
+  const toastOf = async (fn) => { await page.evaluate(() => { document.getElementById('toast').textContent = ''; }); await fn(); await page.waitForFunction(() => document.getElementById('toast').textContent, null, { timeout: 10000 }).catch(() => {}); return page.evaluate(() => document.getElementById('toast').textContent); };
+  await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.addShape({ ...ST, id: 'big', type: 'line', x1: 0, y1: 0, x2: 3000, y2: 0 }); const sel = document.getElementById('expPdfScale'); sel.value = '2:1'; sel.dispatchEvent(new Event('change')); }, ST);
+  rv.big = await toastOf(async () => { await page.click('#btnExport'); await page.click('button[data-exp="pdf"]'); });
+  rv.bigErr = await page.evaluate(() => window.SimpleCAD.buildPDFBlob().then(() => 'ok', e => e.code));
+  await page.click('#btnExport'); await page.click('label:has(#expPdfScale)', { position: { x: 12, y: 8 } });
+  rv.labelMenu = await page.evaluate(() => document.getElementById('exportMenu').style.display); await page.keyboard.press('Escape');
+  check('PDF縮尺: 用紙が14400pt(5080mm)を超える縮尺は書き出さず収まる縮尺(1:1)を案内、縮尺ラベルのクリックで書出メニューを閉じない',
+    rv.big.includes('5080mm') && rv.big.includes('1:1') && rv.bigErr === 'PDF_PAGE_TOO_LARGE' && rv.labelMenu === 'block', JSON.stringify(rv));
+  rv.label = await page.evaluate(async (ST) => {
+    const S = window.SimpleCAD; S.clearAll(); S.addShape({ ...ST, id: 'sm', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 });
+    const sel = document.getElementById('expPdfScale'); sel.value = '1:100'; sel.dispatchEvent(new Event('change'));
+    const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer()), txt = new TextDecoder('latin1').decode(bytes);
+    const im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt), iw = +im[1], ih = +im[2], st = im.index + im[0].length;
+    let raw = bytes.slice(st, st + +im[4]);
+    if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    let n = 0, a = iw, b = -1;
+    for (let y = Math.ceil(ih * 0.6); y < ih; y++) for (let x = 0; x < iw; x++) if (raw[(y * iw + x) * 3] < 160) { n++; a = Math.min(a, x); b = Math.max(b, x); }
+    sel.value = '1:1'; sel.dispatchEvent(new Event('change'));
+    return { iw, ih, n, a, b };
+  }, ST);
+  check('PDF縮尺: 1:100で用紙が狭くても右下の縮尺表記は用紙内に収まり欠けない', rv.label.n > 0 && rv.label.a >= 2 && rv.label.b <= rv.label.iw - 2, JSON.stringify(rv.label));
+  const block = (name, ents) => ['0', 'BLOCK', '8', '0', '2', name, '10', '0', '20', '0', ...ents, '0', 'ENDBLK'];
+  const insert = (name, cols, rows) => ['0', 'INSERT', '8', '0', '2', name, '10', '0', '20', '0', '70', String(cols), '71', String(rows), '44', '20', '45', '20'];
+  const blk = (blocks, ents) => ['0', 'SECTION', '2', 'BLOCKS', ...blocks, '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES', ...ents, '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  const ln = ['0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '10', '21', '0'];
+  rv.blk = await imp('b.dxf', blk(block('B1', [...ln, '0', '3DSOLID', '8', '0']), insert('B1', 1, 1)));
+  rv.arr = await imp('a.dxf', blk(block('B1', ln), insert('B1', 100, 51)));
+  check('DXF取り込み: ブロック定義内の未対応図形も数え(定義ごとに1回)、配列INSERTで上限に達した残り(100)も上限超過に数える',
+    rv.blk[0] === 'DXFを読み込みました: 1 図形(未対応 1: 3DSOLID(ブロック)×1)' && rv.arr[0] === 'DXFを読み込みました: 5000 図形(上限超過 100)' && rv.arr[1] === 5000, JSON.stringify({ blk: rv.blk, arr: rv.arr }));
+  const nested = await imp('nested.dxf', blk([...block('B1', insert('B2', 1, 1)), ...block('B2', [...ln, ...ln])], insert('B1', 100, 26)));
+  const wide = await imp('wide.dxf', blk(block('B1', ln), insert('B1', 5100, 1)));
+  check('DXF取り込み: 入れ子と1行の配列INSERTでも上限超過を数える',
+    nested[0] === 'DXFを読み込みました: 5000 図形(上限超過 200)' && nested[1] === 5000 &&
+    wide[0] === 'DXFを読み込みました: 5000 図形(上限超過 100)' && wide[1] === 5000, JSON.stringify({ nested, wide }));
+  const afterCap = await imp('after-cap.dxf', blk(block('B1', ln), [...many.slice(4, 4 + 5000 * ln.length), ...insert('B1', 100, 1), '0', '3DSOLID', '8', '0']));
+  check('DXF取り込み: 上限到達後も配列INSERTの展開数と未対応図形を数える',
+    afterCap[0] === 'DXFを読み込みました: 5000 図形(未対応 1: 3DSOLID×1、上限超過 100)' && afterCap[1] === 5000, JSON.stringify(afterCap));
+  const fullCap = many.slice(4, 4 + 5000 * ln.length);
+  const dag = (depth, width, cycle = false) => {
+    const blocks = [];
+    for (let level = 0; level < depth; level++) {
+      const entities = [...ln];
+      if (level + 1 < depth) {
+        for (let child = 0; child < width; child++) entities.push(...insert(`D${level + 1}_${child}`, 1, 1));
+      } else if (cycle) entities.push(...insert('D0_0', 1, 1));
+      for (let i = 0; i < width; i++) blocks.push(...block(`D${level}_${i}`, entities));
+    }
+    return blk(blocks, [...fullCap, ...insert('D0_0', 1, 1)]);
+  };
+  const dagDxf = dag(14, 4);
+  const dagStart = performance.now();
+  const dagImport = await imp('dag.dxf', dagDxf);
+  const dagMs = Math.round(performance.now() - dagStart);
+  check('DXF取り込み: 上限到達後も共有ブロックが多いDXFを2秒以内に読み込み、省略件数を表示する',
+    dagImport[1] === 5000 && dagImport[0] === 'DXFを読み込みました: 5000 図形(上限超過 89478485)' && dagMs < 2000,
+    JSON.stringify({ dagImport, dagMs }));
+  const bounded = await imp('dag-cycle.dxf', dag(14, 4, true));
+  check('DXF取り込み: 省略件数の計数が作業上限に達した場合は下限を表示する',
+    bounded[1] === 5000 && /上限超過 ≥[1-9]\d*\)/.test(bounded[0]), JSON.stringify(bounded));
+  const cyclic = await imp('cycle.dxf', blk([
+    ...block('A', [...ln, ...insert('C', 3000, 1)]),
+    ...block('C', [...ln, ...insert('A', 2, 1)]),
+  ], insert('A', 2, 1)));
+  const bigArray = await imp('big-array.dxf', blk(block('B1', ln), insert('B1', 10000, 10000)));
+  const nestedBigArray = await imp('nested-big-array.dxf', blk([
+    ...block('B1', insert('B2', 10000, 10000)), ...block('B2', ln),
+  ], insert('B1', 10000, 10000)));
+  check('DXF取り込み: 循環参照を除外し、大きな配列の省略件数を正確に表示する',
+    cyclic[0] === 'DXFを読み込みました: 5000 図形(上限超過 1002)' &&
+    bigArray[0] === 'DXFを読み込みました: 5000 図形(上限超過 99995000)' &&
+    nestedBigArray[0] === 'DXFを読み込みました: 5000 図形(上限超過 9999999999995000)',
+    JSON.stringify({ cyclic, bigArray, nestedBigArray }));
+  // 直交ONで接線スナップ点が拘束により動く場合は種類表示を出さない
+  await prep([{ id: 'oc', type: 'circle', cx: 0, cy: 0, r: 50 }], 'line'); await page.keyboard.press('F8');
+  { const [ax, ay] = await w2c(100, 0), [bx, by] = await w2c(26, 42); await page.mouse.move(mbox.x + ax, mbox.y + ay); await page.mouse.down(); await page.mouse.move(mbox.x + (ax + bx) / 2, mbox.y + (ay + by) / 2); await page.mouse.move(mbox.x + bx, mbox.y + by);
+    rv.orthoTexts = await page.evaluate(() => { const P = CanvasRenderingContext2D.prototype, f = P.fillText, out = []; P.fillText = function (t, ...a) { out.push(String(t)); return f.call(this, t, ...a); }; window.SimpleCAD.draw(); P.fillText = f; return out.filter(t => /端点|中点|中心|交点|垂線|近接点|接線/.test(t)); });
+    await page.mouse.up(); }
+  rv.orthoLine = (await line())[0]; await page.keyboard.press('F8'); await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  check('スナップ: 直交で点が拘束されて接点から外れるときは接線マーカーを出さない(線は(100,0)-(25,0))',
+    JSON.stringify(rv.orthoTexts) === '[]' && JSON.stringify(rv.orthoLine) === '[100,0,25,0]', JSON.stringify(rv));
+  // 近接点のみ有効: 線分・円弧の範囲外では端点に吸着、平行線が多くても近い線を見落とさない
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan']) await kind(k); await kind('near');
+  await prep([{ id: 'nl', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 }, { id: 'na', type: 'arc', cx: 200, cy: 0, r: 50, a0: 0, a1: Math.PI / 2 }], 'select');
+  rv.nearEnd = await sv(-2, 1); rv.nearArc = await sv(250, -2.6);
+  await prep([...Array.from({ length: 48 }, (_, i) => ({ id: 'pl' + i, type: 'line', x1: 0, y1: -(7 + i * 5 / 47), x2: 100, y2: -(7 + i * 5 / 47) })), { id: 'pz', type: 'line', x1: 0, y1: 1, x2: 100, y2: 1 }], 'line');
+  rv.nearCap = await sv(50, 0);
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan', 'near']) await kind(k);
+  check('スナップ: 近接点は線分・円弧の範囲外なら端点に吸着し、7〜12mm先の平行線48本があっても1mm先の線に吸着',
+    JSON.stringify(rv.nearEnd) === '[0,0,"near"]' && JSON.stringify(rv.nearArc) === '[250,0,"near"]' && JSON.stringify(rv.nearCap) === '[50,1,"near"]', JSON.stringify(rv));
+  await prep([], 'line');
+  const fullArc = await imp('full-arc.dxf', ['0', 'SECTION', '2', 'ENTITIES', '0', 'ARC', '8', '0', '10', '0', '20', '0', '40', '50', '50', '0', '51', '360', '0', 'ENDSEC', '0', 'EOF'].join('\n'));
+  await page.evaluate(() => { const S = window.SimpleCAD; S.setTool('line'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); });
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan', 'near']) await kind(k);
+  const fullNear = await sv(36, 36);
+  await kind('near'); await kind('tan');
+  { const [ax, ay] = await w2c(100, 0), [bx, by] = await w2c(26, 42); await drawDrag(page, mbox, ax, ay, bx, by); }
+  const fullTan = (await line())[0];
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp']) await kind(k);
+  check('スナップ: DXFの全周円弧に近接点と接点で吸着',
+    fullArc[1] === 1 && JSON.stringify(fullNear) === '[35.36,35.36,"near"]' && JSON.stringify(fullTan) === '[100,0,25,43.3]', JSON.stringify({ fullArc, fullNear, fullTan }));
+  // 壊れた種類設定は既定値に戻し、空(すべてOFF)は有効な選択として保持
+  const kinds = () => page.evaluate(() => ['end', 'mid', 'cen', 'int', 'perp', 'near', 'tan'].map(k => document.querySelector(`[data-osk="${k}"]`)?.checked));
+  await page.evaluate((k) => localStorage.setItem(k, 'garbage'), OSK); await reload(); rv.garbage = await kinds();
+  await page.evaluate((k) => localStorage.setItem(k, ''), OSK); await reload(); rv.empty = await kinds();
+  await page.evaluate((k) => localStorage.removeItem(k), OSK); await reload();
+  check('スナップ種類: 解釈できない保存値は既定値、空の保存値はすべてOFFとして復元',
+    JSON.stringify(rv.garbage) === '[true,true,true,true,true,false,true]' && JSON.stringify(rv.empty) === '[false,false,false,false,false,false,false]', JSON.stringify({ g: rv.garbage, e: rv.empty }));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
   // 後始末
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 

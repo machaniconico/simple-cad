@@ -278,7 +278,8 @@
           <label style="display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:12px;color:var(--muted);cursor:pointer"><input type="checkbox" id="expSelOnly" aria-label="選択範囲のみ書き出す"> 選択範囲のみ</label>
           <button data-exp="svg" role="menuitem">SVG (ベクター)</button>
           <button data-exp="png" role="menuitem">PNG (画像)</button>
-          <button data-exp="pdf" role="menuitem">PDF (実寸)</button>
+          <button data-exp="pdf" role="menuitem">PDF (縮尺指定)</button>
+          <label style="display:flex;align-items:center;gap:6px;padding:2px 10px 6px;font-size:12px;color:var(--muted)">PDF縮尺 <select id="expPdfScale" aria-label="PDFの縮尺"><option>1:1</option><option>1:2</option><option>1:5</option><option>1:10</option><option>1:20</option><option>1:50</option><option>1:100</option><option>2:1</option></select></label>
           <button data-exp="dxf" role="menuitem">DXF (CAD連携)</button>
           <button data-exp="print" role="menuitem">🖨 印刷 (実寸)</button>
         </div>
@@ -332,6 +333,7 @@
         <label class="chk"><input type="checkbox" id="cGrid" checked> グリッド</label>
         <label class="chk"><input type="checkbox" id="cSnap" checked> グリッド吸着</label>
         <label class="chk"><input type="checkbox" id="cOsnap" checked> 端点スナップ</label>
+        <details style="font-size:12px;margin:-4px 0 0 22px"><summary>スナップの種類</summary><label class="chk"><input type="checkbox" data-osk="end"> 端点</label><label class="chk"><input type="checkbox" data-osk="mid"> 中点</label><label class="chk"><input type="checkbox" data-osk="cen"> 中心</label><label class="chk"><input type="checkbox" data-osk="int"> 交点</label><label class="chk"><input type="checkbox" data-osk="perp"> 垂線</label><label class="chk"><input type="checkbox" data-osk="near"> 近接点</label><label class="chk"><input type="checkbox" data-osk="tan"> 接線</label></details>
         <label class="chk"><input type="checkbox" id="cOrtho"> 直交モード (F8)</label>
         <label class="chk"><input type="checkbox" id="cIso"> 等角(アイソメ)グリッド</label>
         <label class="chk"><input type="checkbox" id="cLight" checked> 用紙(白)モード</label>
@@ -513,6 +515,9 @@
           <li><b>作図中の数値入力</b>: 線・連線・矩形・円で数字を打つと入力欄が開きます。始点 <b>x,y</b>、線・連線の次点は <b>長さ</b>(カーソル方向)/ <b>長さ&lt;角度</b>(右=0°・上=90°の反時計回り)/ <b>@dx,dy</b>(相対)/ <b>x,y</b>(絶対)、矩形は <b>幅,高さ</b>(符号付き)、円は <b>半径</b>。Enterで確定(連線は続行、作図中の <b>c</b>→Enterで閉じる、空のEnterで終了。タッチはステータスバーの <b>123</b>)、Escで入力取消、もう一度Escで作図取消</li>
           <li><b>直交モード</b>(<b>F8</b> / 右パネル): 線・連線・移動ドラッグを前の点から水平/垂直に拘束。Shiftを押している間は直交を外し、線は従来どおり45°刻み</li>
           <li><b>測定</b>(📏 / <b>Shift+M</b>): 2点をクリック(スナップ有効)で距離・ΔX/ΔY・角度をステータスバーに表示(図形は作らない)。Escで終了</li>
+          <li><b>スナップの種類</b>(右パネル「スナップの種類」): 端点□・中点△・中心○・交点×・垂線(作図中の前の点からの垂線の足)・接線(前の点から円/円弧への接点)・近接点(線/円/円弧/矩形の辺上の最寄り点、他より低優先・既定OFF)を個別にON/OFF。吸着点に種類名を表示。設定は端末ごとに保存</li>
+          <li><b>DXF取り込み</b>: 取り込み後に図形数と、未対応で読み飛ばした図形の種類別件数・上限超過で省略した件数を通知</li>
+          <li><b>PDF縮尺</b>(書出メニュー): 1:1〜1:100・2:1 から選ぶと図面をその縮尺でPDF化(余白5mmは同じ)。1:1以外は右下に「縮尺」を記入。選択は端末ごとに保存</li>
           <li><b>フィレット</b>(◠ / <b>N</b>)・<b>面取り</b>(◿ / <b>K</b>): 半径/距離を入力し線を2本クリック(残す側をクリック、0で角に揃える)</li>
         </ul>
         <h3>ショートカット</h3>
@@ -3937,36 +3942,67 @@ function snapToGrid(w) {
   const s = gridStepValue();
   return { x: Math.round(w.x / s) * s, y: Math.round(w.y / s) * s };
 }
-// 既存図形の端点・中心に吸着（pxしきい値）
+// ---- オブジェクトスナップの種類(端末ごとにlocalStorageへ保存。図面データには含めない) ----
+const OSNAP_KINDS_KEY = 'simplecad.osnapKinds.v1';
+const OSNAP_LABEL = { end: '端点', mid: '中点', cen: '中心', int: '交点', perp: '垂線', near: '近接点', tan: '接線' };
+let osnapKinds = null;
+function osnapKindSet() {
+  if (!osnapKinds) { const v = safeStorageGet(OSNAP_KINDS_KEY), a = typeof v === 'string' ? v.split(',').filter(k => Object.keys(OSNAP_LABEL).includes(k)) : []; osnapKinds = new Set(v === '' || a.length ? a : ['end', 'mid', 'cen', 'int', 'perp', 'tan']); } // 壊れた値は既定値、空は「すべてOFF」
+  return osnapKinds;
+}
+function syncOsnapKinds() { const ks = safeQueryAll(document, '[data-osk]'); for (let i = 0; i < ks.length; i++) { const k = ks[i]; k.checked = osnapKindSet().has(safeGetDataset(k, 'osk', '')); safeSetHandler(k, 'onchange', () => { const s = osnapKindSet(); if (k.checked) s.add(safeGetDataset(k, 'osk', '')); else s.delete(safeGetDataset(k, 'osk', '')); safeStorageSet(OSNAP_KINDS_KEY, Array.from(s).join(',')); }); } }
+// 作図中の前の点(垂線・接線スナップの基点)
+function snapPrevPt() {
+  if (draft && (draft.type === 'line' || draft.type === 'dim')) return { x: draft.x1, y: draft.y1 };
+  const p = polyPts || chainPts;
+  return p && p.length ? p[p.length - 1] : null;
+}
+// 既存図形の端点・中点・中心・交点・垂線の足・接点に吸着、なければ近接点(pxしきい値)
 function snapToObjects(w) {
   if (!gridOsnapEnabled()) return null;
   const thr = 12 / viewScale(); // px→world
-  let best = null, bestD = thr;
-  const considerRaw = (px, py) => {
+  const on = osnapKindSet(), prev = snapPrevPt(), TAU = 2 * Math.PI;
+  let best = null, bestD = thr, nearP = null, nearD = thr;
+  const considerRaw = (px, py, k = 'end') => {
+    if (!on.has(k)) return;
     const d = Math.hypot(px - w.x, py - w.y);
-    if (d < bestD) { bestD = d; best = { x: px, y: py }; }
+    if (k === 'near') { if (d < nearD) { nearD = d; nearP = { x: px, y: py, k }; } }
+    else if (d < bestD) { bestD = d; best = { x: px, y: py, k }; }
   };
   const shapes = shapeItems();
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
     if (!isVisible(s)) continue; // 非表示レイヤーはスナップ対象外
-    // 回転図形はスナップ候補点も中心まわりに回転させてから判定
-    let consider = considerRaw;
-    if (s.rot) { const ctr = shapeCenter(s); consider = (px, py) => { const r = rotatePt(px, py, ctr.x, ctr.y, s.rot); considerRaw(r.x, r.y); }; }
+    // 回転図形はスナップ候補点も中心まわりに回転させてから判定(lw/lpはローカル座標のカーソル・前の点)
+    let consider = considerRaw, lw = w, lp = prev;
+    if (s.rot) { const ctr = shapeCenter(s); consider = (px, py, k) => { const r = rotatePt(px, py, ctr.x, ctr.y, s.rot); considerRaw(r.x, r.y, k); }; lw = rotatePt(w.x, w.y, ctr.x, ctr.y, -s.rot); lp = prev && rotatePt(prev.x, prev.y, ctr.x, ctr.y, -s.rot); }
     if (s.type === 'line' || s.type === 'dim') {
       consider(s.x1, s.y1); consider(s.x2, s.y2);
-      consider((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2);
+      consider((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, 'mid');
     } else if (s.type === 'rect') {
       const x = s.x, y = s.y, w2 = s.w, h2 = s.h;
       consider(x, y); consider(x + w2, y); consider(x, y + h2); consider(x + w2, y + h2);
-      consider(x + w2 / 2, y); consider(x + w2 / 2, y + h2); consider(x, y + h2 / 2); consider(x + w2, y + h2 / 2); // 辺中点
-      consider(x + w2 / 2, y + h2 / 2);
-    } else if (s.type === 'circle') {
-      consider(s.cx, s.cy);
-      consider(s.cx + s.r, s.cy); consider(s.cx - s.r, s.cy);
-      consider(s.cx, s.cy + s.r); consider(s.cx, s.cy - s.r);
+      consider(x + w2 / 2, y, 'mid'); consider(x + w2 / 2, y + h2, 'mid'); consider(x, y + h2 / 2, 'mid'); consider(x + w2, y + h2 / 2, 'mid'); // 辺中点
+      consider(x + w2 / 2, y + h2 / 2, 'cen');
+    } else if (s.type === 'circle' || s.type === 'arc') {
+      consider(s.cx, s.cy, 'cen');
+      // 円周上の点(近接点・接点)。円弧は範囲内の角度だけ
+      const sweep = s.type === 'circle' ? TAU : arcSweep(s.a0, s.a1);
+      const inArc = a => sweep >= TAU - 1e-9 || ((a - s.a0) % TAU + TAU) % TAU <= sweep;
+      const onC = (a, k) => { if (inArc(a)) consider(s.cx + s.r * Math.cos(a), s.cy + s.r * Math.sin(a), k); };
+      onC(Math.atan2(lw.y - s.cy, lw.x - s.cx), 'near');
+      const d = lp ? Math.hypot(lp.x - s.cx, lp.y - s.cy) : 0;
+      if (d > s.r) { const a = Math.atan2(lp.y - s.cy, lp.x - s.cx), b = Math.acos(s.r / d); onC(a + b, 'tan'); onC(a - b, 'tan'); }
+      if (s.type === 'circle') {
+        consider(s.cx + s.r, s.cy); consider(s.cx - s.r, s.cy);
+        consider(s.cx, s.cy + s.r); consider(s.cx, s.cy - s.r);
+      } else {
+        for (const k of ['end', 'near']) { consider(s.cx + s.r * Math.cos(s.a0), s.cy + s.r * Math.sin(s.a0), k); consider(s.cx + s.r * Math.cos(s.a1), s.cy + s.r * Math.sin(s.a1), k); } // 始点・終点(近接点は範囲外なら端点)
+        let mid = s.a1 - s.a0; if (mid < 0) mid += TAU; mid = s.a0 + mid / 2;
+        consider(s.cx + s.r * Math.cos(mid), s.cy + s.r * Math.sin(mid), 'mid'); // 弧中点
+      }
     } else if (s.type === 'ellipse') {
-      consider(s.cx, s.cy);
+      consider(s.cx, s.cy, 'cen');
       consider(s.cx + s.rx, s.cy); consider(s.cx - s.rx, s.cy);
       consider(s.cx, s.cy + s.ry); consider(s.cx, s.cy - s.ry);
     } else if (s.type === 'polyline') {
@@ -3974,30 +4010,24 @@ function snapToObjects(w) {
       for (let i = 0; i < pts.length; i++) {
         consider(pts[i].x, pts[i].y);
         const n = pts[i + 1] || (s.closed ? pts[0] : null); // 辺中点
-        if (n) consider((pts[i].x + n.x) / 2, (pts[i].y + n.y) / 2);
+        if (n) consider((pts[i].x + n.x) / 2, (pts[i].y + n.y) / 2, 'mid');
       }
-    } else if (s.type === 'arc') {
-      consider(s.cx, s.cy); // 中心
-      consider(s.cx + s.r * Math.cos(s.a0), s.cy + s.r * Math.sin(s.a0)); // 始点
-      consider(s.cx + s.r * Math.cos(s.a1), s.cy + s.r * Math.sin(s.a1)); // 終点
-      let mid = s.a1 - s.a0; if (mid < 0) mid += 2 * Math.PI; mid = s.a0 + mid / 2;
-      consider(s.cx + s.r * Math.cos(mid), s.cy + s.r * Math.sin(mid)); // 弧中点
     } else if (s.type === 'angle') {
       consider(s.vx, s.vy); consider(s.x1, s.y1); consider(s.x2, s.y2);
     } else if (s.type === 'text' || s.type === 'image') {
       const b = bbox(s);
       if (b) {
         consider(b.x, b.y); consider(b.x + b.w, b.y); consider(b.x, b.y + b.h); consider(b.x + b.w, b.y + b.h);
-        consider(b.x + b.w / 2, b.y + b.h / 2);
+        consider(b.x + b.w / 2, b.y + b.h / 2, 'cen');
       }
     }
   }
-  // 交点スナップ: カーソル近傍の線分同士の交点に吸着(回転は実world座標化してから判定)
+  // 交点・垂線の足・近接点: カーソル近傍の線分で判定(回転は実world座標化してから判定)
   // near は上限付き(密な図面でも総当たりO(k^2)が暴走しないよう抑制。スナップは最善努力で可)
   const near = [], NEAR_CAP = 48;
+  const footOn = (p, sg, c) => { const dx = sg[2] - sg[0], dy = sg[3] - sg[1], L = dx * dx + dy * dy; let t = L ? ((p.x - sg[0]) * dx + (p.y - sg[1]) * dy) / L : 0; if (c) t = Math.max(0, Math.min(1, t)); if (t >= 0 && t <= 1) return { x: sg[0] + t * dx, y: sg[1] + t * dy }; }; // c=線分内へクランプ
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
-    if (near.length >= NEAR_CAP) break;
     if (!isVisible(s)) continue;
     const tw = s.rot ? (() => { const c = shapeCenter(s); return (x, y) => rotatePt(x, y, c.x, c.y, s.rot); })() : (x, y) => ({ x, y });
     const segs = [];
@@ -4024,12 +4054,17 @@ function snapToObjects(w) {
     else if (s.type === 'angle') { const v = tw(s.vx, s.vy), p1 = tw(s.x1, s.y1), p2 = tw(s.x2, s.y2); segs.push([v.x, v.y, p1.x, p1.y], [v.x, v.y, p2.x, p2.y]); }
     for (let si = 0; si < segs.length; si++) {
       const sg = segs[si];
-      if (near.length >= NEAR_CAP) break;
-      if (distToSeg(w.x, w.y, sg[0], sg[1], sg[2], sg[3]) < thr * 3) near.push(sg);
+      if (distToSeg(w.x, w.y, sg[0], sg[1], sg[2], sg[3]) < thr * 3) {
+        if (near.length < NEAR_CAP) near.push(sg); // 上限は交点の総当たりだけに掛ける
+        if (s.type === 'angle') continue;
+        const n = footOn(w, sg, 1), f = prev && footOn(prev, sg);
+        if (n) considerRaw(n.x, n.y, 'near');
+        if (f) considerRaw(f.x, f.y, 'perp');
+      }
     }
   }
-  for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) { const p = segIntersect(near[i], near[j]); if (p) considerRaw(p.x, p.y); }
-  return best;
+  for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) { const p = segIntersect(near[i], near[j]); if (p) considerRaw(p.x, p.y, 'int'); }
+  return best || nearP;
 }
 // 線分どうしの交点(両線分内のみ)。平行・線分外はnull
 function segIntersect(s1, s2) {
@@ -4085,6 +4120,9 @@ const SVG_USE_EXPANSION_MAX = MAX_SHAPES;
 const SVG_USE_NODE_MAX = MAX_SHAPES * 2;
 const SVG_PATTERN_COLOR_MAX = 64;
 const DXF_INSERT_NEST_MAX = 16;
+const DXF_INSERT_COUNT_WORK_MAX = 50000;
+const DXF_INSERT_DIRECT_TYPES = new Set(['line', 'dim', 'angle', 'text']);
+const DXF_INSERT_SAMPLED_TYPES = new Set(['polyline', 'circle', 'arc', 'ellipse']);
 const SVG_STYLE_PROP_LIST = ['color', 'stroke', 'fill', 'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-opacity', 'fill-opacity', 'opacity', 'display', 'visibility', 'font-size', 'text-anchor', 'dominant-baseline', 'alignment-baseline', 'white-space', 'vector-effect', 'stop-color', 'stop-opacity'];
 const SVG_STYLE_PROPS = setFromList(SVG_STYLE_PROP_LIST);
 const SVG_USE_COPY_ATTR_LIST = ['id', 'class', 'style'].concat(SVG_STYLE_PROP_LIST);
@@ -5083,7 +5121,7 @@ function draw() {
       ctx.stroke();
       ctx.restore();
     }
-    if (snapMarker) drawSnapMarker(snapMarker);
+    if (snapMarker && !snapMarker.off) drawSnapMarker(snapMarker);
     rendered = true;
   } catch (e) {}
   try { updateStatusCounts(); } catch (e) {}
@@ -5616,8 +5654,14 @@ function drawMarquee() {
 function drawSnapMarker(w) {
   const x = W2Sx(w.x), y = W2Sy(w.y);
   ctx.save();
-  ctx.strokeStyle = '#34d399'; ctx.lineWidth = 1.5;
-  ctx.strokeRect(x - 5, y - 5, 10, 10);
+  ctx.strokeStyle = ctx.fillStyle = '#34d399'; ctx.lineWidth = 1.5;
+  const k = w.k; ctx.beginPath(); // 種類ごとの記号+名前(端点=□ 中点=△ 中心=○ 交点=× ほか□)
+  if (k === 'mid') { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y + 5); ctx.lineTo(x - 6, y + 5); ctx.closePath(); }
+  else if (k === 'cen') ctx.arc(x, y, 6, 0, 2 * Math.PI);
+  else if (k === 'int') { ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); }
+  else ctx.rect(x - 5, y - 5, 10, 10);
+  ctx.stroke();
+  if (k) { ctx.font = '11px sans-serif'; safeFillText(OSNAP_LABEL[k], x + 8, y - 8); }
   ctx.restore();
 }
 
@@ -6774,7 +6818,7 @@ function onToolMove(p) {
   if (angleDraft) { const w = resolvePoint(p.x, p.y); updateAngleDraft(w); scheduleDraw(); return; }
   if (!draft) {
     // 選択ツールでなければスナップマーカーだけ更新
-    if (t !== 'select') { resolvePoint(p.x, p.y); scheduleDraw(); }
+    if (t !== 'select') { resolvePoint(p.x, p.y); const b = polyPts && polyPts[polyPts.length - 1], q = b && snapMarker && orthoActive() && orthoPt(b, snapMarker); if (q && (q.x !== snapMarker.x || q.y !== snapMarker.y)) snapMarker.off = 1; scheduleDraw(); }
     return;
   }
   const w = resolvePoint(p.x, p.y);
@@ -6791,6 +6835,7 @@ function onToolMove(p) {
       ex = draft.x1 + len * Math.cos(a); ey = draft.y1 + len * Math.sin(a);
     } else if (draft.type === 'line' && orthoEnabled()) ({ x: ex, y: ey } = orthoPt({ x: draft.x1, y: draft.y1 }, { x: ex, y: ey }));
     draft.x2 = ex; draft.y2 = ey;
+    if (snapMarker && (ex !== w.x || ey !== w.y)) snapMarker.off = 1; // 拘束で動いた点にはスナップ表示を出さない
   } else if (draft.type === 'rect') {
     let ex = w.x, ey = w.y;
     if (shiftHeld) { // 正方形に拘束
@@ -8265,7 +8310,11 @@ safeSetHandlerById('importInput', 'onchange', e => {
         ensureSelectionSet().clear();
         if (layersPanelOpen()) renderLayers();
         updateZoomLabel();
-        toast(n ? `${kind.toUpperCase()}から${n}個の図形を取り込みました` : '取り込める図形がありませんでした');
+        const r = dxfImportReport, a = [], p = [];
+        let u = 0; r.skip.forEach((c, t) => { u += c; a.push(t + '×' + c); });
+        if (u) p.push(`未対応 ${u}: ${a.slice(0, 8).join(', ')}`);
+        if (r.cap || r.capLowerBound) p.push(`上限超過 ${r.capLowerBound ? '≥' : ''}${r.cap}`);
+        toast(kind === 'dxf' && (n || p.length) ? `DXFを読み込みました: ${n} 図形` + (p.length ? `(${p.join('、')})` : '') : n ? `${kind.toUpperCase()}から${n}個の図形を取り込みました` : '取り込める図形がありませんでした');
       } catch (err) {
         const message = '取り込み失敗: ' + errorMessage(err, '不明なエラー');
         rememberFileOperationFailure(message, err);
@@ -8332,6 +8381,7 @@ safeAddEventListener(exportMenu, 'keydown', e => {
   if (key === 'Escape') {
     preventKeyDefault(e);
     setExportMenuOpen(false);
+  } else if (safeProp(e, 'target', null) === safeGetElementById('expPdfScale')) { // 縮尺の選択は矢印キーで値を変える
   } else if (key === 'ArrowDown' && items.length) {
     preventKeyDefault(e);
     focusElement(items[(index + 1 + items.length) % items.length]);
@@ -12927,16 +12977,67 @@ function dxfTransformShape(s, xf) {
   }
   return null;
 }
-  function dxfExpandInsert(c, blocks, layerColors = null, layerDashes = null, ltypeDashes = null, layerStrokeWidths = null, parentXf = null, stack = [], options = null) {
-    if (!dxfEntityVisible(c)) return [];
-    const name = c[2] && c[2][0];
-    const key = dxfBlockKey(name);
-    if (!key || safeListIncludes(stack, key, DXF_INSERT_NEST_MAX) || stack.length >= DXF_INSERT_NEST_MAX) return [];
-  const block = blocks && blocks.get(key);
-  if (!block || !block.shapes || !block.shapes.length) return [];
+function dxfInsertArraySize(c, code) {
+  const raw = (c[code] || [])[0];
+  const n = parseInt(raw, 10);
+  if (!Number.isFinite(n) || n <= 0) return 1n;
+  return Number.isSafeInteger(n) ? BigInt(n) : BigInt(/^\s*\+?(\d+)/.exec(raw)[1]);
+}
+function dxfInsertBlock(c, blocks, stack) {
+  const key = dxfBlockKey((c[2] || [])[0]);
+  if (dxfEntityVisible(c) && dxfCanEnterBlock(key, stack)) return blocks && blocks.get(key);
+}
+function dxfCanEnterBlock(key, stack) {
+  return key && stack.length < DXF_INSERT_NEST_MAX && !safeListIncludes(stack, key, DXF_INSERT_NEST_MAX);
+}
+function dxfInsertSkipsAttdef(src, tags) {
+  return src.type === '_dxfAttdef' && (tags === true || (tags && tags.has(dxfAttrTagFromShape(src.shape))));
+}
+// 配列の1要素分だけ数え、行数・列数を掛ける。
+function dxfCountInsert(c, blocks, stack, tags, report) {
+  const key = dxfBlockKey((c[2] || [])[0]);
+  const block = dxfEntityVisible(c) && blocks.get(key);
+  if (!block) return { count: 0n, minimum: 0n, height: 0 };
+  if (!dxfCanEnterBlock(key, stack)) return { count: 0n, minimum: 0n, height: Infinity };
+  let result = tags ? null : report.insertCounts.get(key);
+  if (!result || stack.length + result.height > DXF_INSERT_NEST_MAX) {
+    const next = stack.concat(key);
+    let count = 0n, minimum = 0n, height = 1;
+    dxfForEachArrayItem(block.shapes, src => {
+      if (report.insertCountWork === 0) {
+        report.capLowerBound = true;
+        height = Infinity;
+        return false;
+      }
+      report.insertCountWork--;
+      if (src.type === '_dxfInsert') {
+        const child = dxfCountInsert(src.c, blocks, next, null, report);
+        count += child.count;
+        minimum += child.minimum;
+        height = Math.max(height, child.height + 1);
+      } else if (!dxfInsertSkipsAttdef(src, tags)) {
+        const shape = src.type === '_dxfAttdef' ? src.shape : src;
+        if (DXF_INSERT_DIRECT_TYPES.has(shape.type)) {
+          count++;
+          minimum++;
+        } else if (DXF_INSERT_SAMPLED_TYPES.has(shape.type) &&
+          (shape.type !== 'polyline' || shape.points.length >= 2) &&
+          (shape.type !== 'arc' || Number.isFinite(shape.a0))) count++;
+      }
+    });
+    result = { count, minimum, height };
+    // 循環・深さ・作業量の上限で打ち切った結果はほかの挿入に再利用しない。
+    if (!tags && Number.isFinite(height)) report.insertCounts.set(key, result);
+  }
+  const cells = dxfInsertArraySize(c, 70) * dxfInsertArraySize(c, 71);
+  return { count: result.count * cells, minimum: result.minimum * cells, height: result.height };
+}
+function dxfExpandInsert(c, blocks, layerColors = null, layerDashes = null, ltypeDashes = null, layerStrokeWidths = null, parentXf = null, stack = [], options = null, limit = MAX_SHAPES) {
+  const block = dxfInsertBlock(c, blocks, stack);
+  if (!block || !block.shapes.length) return [];
+  const next = stack.concat(dxfBlockKey(block.name));
   const nf = (code, d = 0) => { const v = parseFloat((c[code] || [])[0]); return Number.isFinite(v) ? v : d; };
-  const ni = (code, d = 1) => { const v = parseInt((c[code] || [])[0], 10); return Number.isFinite(v) && v > 0 ? Math.min(v, MAX_SHAPES) : d; };
-  const cols = ni(70, 1), rows = ni(71, 1);
+  const cols = Math.min(Number(dxfInsertArraySize(c, 70)), MAX_SHAPES), rows = Math.min(Number(dxfInsertArraySize(c, 71)), MAX_SHAPES);
   const colStep = nf(44, 0), rowStep = nf(45, 0);
   const sx = nf(41, 1), sy = nf(42, 1);
   const rot = -nf(50, 0) * Math.PI / 180;
@@ -12947,31 +13048,34 @@ function dxfTransformShape(s, xf) {
   const strokeWidth = insertStyle.strokeWidth;
   const skipAttdefTags = options && options.skipAttdefTags;
   const out = [];
-  for (let r = 0; r < rows && out.length < MAX_SHAPES; r++) {
-    for (let col = 0; col < cols && out.length < MAX_SHAPES; col++) {
+  for (let r = 0; r < rows && out.length < limit; r++) {
+    for (let col = 0; col < cols && out.length < limit; col++) {
       const insert = { x: nf(10) + col * colStep, y: -(nf(20) + r * rowStep) };
       const localMatrix = dxfInsertMatrix(block, insert, sx, sy, rot);
       const matrix = parentXf && parentXf.matrix ? dxfMatrixMultiply(parentXf.matrix, localMatrix) : localMatrix;
       const info = dxfMatrixScaleRot(matrix);
       const xf = { base: block.base, insert, sx: info.sx, sy: info.sy, rot: info.rot, layerName, stroke, dash, strokeWidth, matrix };
       dxfForEachArrayItem(block.shapes, src => {
-        if (out.length >= MAX_SHAPES) return false;
-        if (src.type === '_dxfAttdef') {
-          const tag = dxfAttrTagFromShape(src.shape);
-          if (skipAttdefTags === true || (skipAttdefTags && tag && skipAttdefTags.has(tag))) return;
-          const sh = dxfTransformShape(src.shape, xf);
-          if (sh) out.push(sh);
-        } else if (src.type === '_dxfInsert') {
-          dxfForEachArrayItem(dxfExpandInsert(src.c, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, xf, stack.concat(key)), sh => {
-            if (out.length >= MAX_SHAPES) return false;
-            out.push(sh);
-          });
+        if (out.length >= limit) return false;
+        if (dxfInsertSkipsAttdef(src, skipAttdefTags)) return;
+        if (src.type === '_dxfInsert') {
+          const nested = dxfExpandInsert(src.c, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, xf, next, null, limit - out.length);
+          dxfForEachArrayItem(nested, sh => { out.push(sh); });
         } else {
-          const sh = dxfTransformShape(src, xf);
+          const sh = dxfTransformShape(src.type === '_dxfAttdef' ? src.shape : src, xf);
           if (sh) out.push(sh);
         }
       });
     }
+  }
+  if (!stack.length && out.length >= limit) {
+    const report = dxfImportReport;
+    const result = dxfCountInsert(c, blocks, stack, skipAttdefTags, report);
+    const used = BigInt(out.length);
+    const omitted = result.count > used ? result.count - used : 0n;
+    const minimum = result.minimum > used ? result.minimum - used : 0n;
+    report.cap += omitted;
+    report.insertCountUncertain += omitted - minimum;
   }
   return out;
 }
@@ -12979,6 +13083,7 @@ function dxfBlockDefinitions(ls, layerColors, layerDashes, ltypeDashes, layerStr
   const blocks = new Map();
   const entityTypes = dxfEntityTypes();
   let section = '', pendingSection = false, cur = null, curType = null, poly = null, block = null;
+  const bskip = t => { const m = dxfImportReport.skip; t = String(t).slice(0, 24) + '(ブロック)'; m.set(t, (m.get(t) || 0) + 1); }; // 未対応はブロック定義ごとに1回数える
   const addBlockShape = sh => {
     if (!block || !sh) return;
     dxfForEachShapeItem(sh, item => {
@@ -13008,7 +13113,7 @@ function dxfBlockDefinitions(ls, layerColors, layerDashes, ltypeDashes, layerStr
       if (sh) { sh._layerName = dxfEntityLayerName(cur); addBlockShape({ type: '_dxfAttdef', shape: sh }); }
     } else if (safeListIncludes(entityTypes, curType)) {
       const sh = dxfToShape(curType, cur, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, imageDefs, underlayDefs);
-      if (sh) { dxfAssignLayerName(sh, dxfEntityLayerName(cur)); addBlockShape(sh); }
+      if (sh) { dxfAssignLayerName(sh, dxfEntityLayerName(cur)); addBlockShape(sh); } else if (block && dxfEntityVisible(cur)) bskip(curType);
     } else if (curType === 'INSERT') {
       if (dxfEntityVisible(cur)) addBlockShape({ type: '_dxfInsert', c: cur });
     }
@@ -13031,6 +13136,7 @@ function dxfBlockDefinitions(ls, layerColors, layerDashes, ltypeDashes, layerStr
       else if (val === 'SEQEND') { finishPoly(); }
       else if (val === 'INSERT') { curType = val; cur = dxfNewEntityCodes(); }
       else if (safeListIncludes(entityTypes, val)) { curType = val; cur = dxfNewEntityCodes(); }
+      else if (block) bskip(val);
       continue;
     }
     if (section === 'BLOCKS' && cur) dxfAddEntityCode(cur, code, val);
@@ -13038,9 +13144,16 @@ function dxfBlockDefinitions(ls, layerColors, layerDashes, ltypeDashes, layerStr
   flush(); finishPoly();
   return blocks;
 }
+// 直近のDXF取り込みで読み飛ばした図形(種類別件数)と図形数上限で省略した件数(取り込み後の通知用)
+let dxfImportReport = { skip: new Map(), cap: 0n, capLowerBound: false };
 function parseDXF(text) {
   const ls = dxfLines(text);
   const shapes = [];
+  const rep = dxfImportReport = {
+    skip: new Map(), cap: 0n, capLowerBound: false,
+    insertCounts: new Map(), insertCountWork: DXF_INSERT_COUNT_WORK_MAX, insertCountUncertain: 0n,
+  };
+  const skip = t => { t = String(t).slice(0, 24); rep.skip.set(t, (rep.skip.get(t) || 0) + 1); };
   const layerColors = dxfLayerColorMap(ls);
   const ltypeDashes = dxfLtypeDashMap(ls);
   const layerDashes = dxfLayerDashMap(ls, ltypeDashes);
@@ -13055,15 +13168,19 @@ function parseDXF(text) {
       let section = '', pendingSection = false, cur = null, curType = null, poly = null, pendingInsert = null, pendingAttrs = [], skipPendingInsertAttrs = false;
   const addParsedShape = sh => {
     dxfForEachShapeItem(sh, item => {
-      if (shapes.length >= MAX_SHAPES) return false;
+      if (shapes.length >= MAX_SHAPES) { rep.cap++; return; }
       shapes.push(item);
     });
     };
+  const addInsert = (c, options = null) => {
+    const expanded = dxfExpandInsert(c, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, null, [], options, MAX_SHAPES - shapes.length);
+    dxfForEachArrayItem(expanded, sh => { addParsedShape(sh); });
+  };
       const flushPendingInsert = () => {
         if (!pendingInsert) return;
       const tags = setFromList(safeMapFilterItems(pendingAttrs, dxfAttrTagFromShape));
       const options = tags.size ? { skipAttdefTags: tags } : null;
-      dxfForEachArrayItem(dxfExpandInsert(pendingInsert, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, null, [], options), sh => { addParsedShape(sh); });
+      addInsert(pendingInsert, options);
     const xf = dxfInsertStyleContext(pendingInsert, layerColors, layerDashes, ltypeDashes, layerStrokeWidths);
     dxfForEachArrayItem(pendingAttrs, attr => { addParsedShape(dxfApplyShapeStyle(attr, xf)); });
       pendingInsert = null;
@@ -13097,7 +13214,7 @@ function parseDXF(text) {
           pendingInsert = cur;
           pendingAttrs = [];
         } else {
-        dxfForEachArrayItem(dxfExpandInsert(cur, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths), sh => { addParsedShape(sh); });
+        addInsert(cur);
         }
       } else if (curType === 'ATTRIB') {
         const sh = includeImportEntity(cur) ? dxfToShape(curType, cur, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, imageDefs, underlayDefs) : null;
@@ -13108,9 +13225,9 @@ function parseDXF(text) {
           }
         } else if (curType === 'DIMENSION') {
           const sh = includeImportEntity(cur) ? dxfDimensionShapes(cur, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths) : null;
-          if (sh) addParsedShape(sh);
+          if (sh) addParsedShape(sh); else if (includeImportEntity(cur)) skip(curType);
       } else {
-        const sh = includeImportEntity(cur) ? dxfToShape(curType, cur, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, imageDefs, underlayDefs) : null; if (sh) { dxfAssignLayerName(sh, (cur[8] || [])[0]); addParsedShape(sh); }
+        const sh = includeImportEntity(cur) ? dxfToShape(curType, cur, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, imageDefs, underlayDefs) : null; if (sh) { dxfAssignLayerName(sh, (cur[8] || [])[0]); addParsedShape(sh); } else if (includeImportEntity(cur)) skip(curType);
       }
     cur = null; curType = null;
   };
@@ -13128,16 +13245,19 @@ function parseDXF(text) {
       if (val === 'SECTION' && section !== 'ENTITIES') { finishPoly(); pendingSection = true; section = ''; continue; }
       if (val === 'ENDSEC') { finishPoly(); section = ''; continue; }
       if (section !== 'ENTITIES') continue;
-      if (shapes.length >= MAX_SHAPES) break;
       if (val === 'POLYLINE') { finishPoly(); poly = { vertices: [], faces: [], closed: false, isPolyface: false }; curType = 'POLYHEAD'; cur = dxfNewEntityCodes(); }
       else if (val === 'VERTEX') { curType = 'VERTEX'; cur = dxfNewEntityCodes(); }
       else if (val === 'INSERT') { curType = val; cur = dxfNewEntityCodes(); }
       else if (safeListIncludes(entityTypes, val)) { curType = val; cur = dxfNewEntityCodes(); }
+      else skip(val);
       continue;
     }
     if (section === 'ENTITIES' && cur) dxfAddEntityCode(cur, code, val);
   }
   flush(); finishPoly(); flushPendingInsert();
+  // 打ち切り時は変換に依存せず生成される図形だけで下限を求める。
+  if (rep.capLowerBound) rep.cap -= rep.insertCountUncertain;
+  rep.insertCounts.clear();
   return shapes;
 }
 function svgPathTokens(d) {
@@ -14222,7 +14342,7 @@ function parseSVG(text) {
   const rawItems = safeArrayItems(raw, MAX_SHAPES);
   for (let i = 0; i < rawItems.length; i++) {
     const r = rawItems[i];
-    if (remainingShapeSlots() <= 0) { canAddShape(added === 0); break; }
+    if (remainingShapeSlots() <= 0) { canAddShape(added === 0); if (kind === 'dxf') dxfImportReport.cap += BigInt(rawItems.length - i); break; }
     let layerId = activeLayerId();
     const nm = r._layerName != null ? cleanLayerName(r._layerName, '') : '';
     if (kind === 'dxf' && nm && nm !== '0') {
@@ -14267,11 +14387,18 @@ const PDF_IMAGE_LOAD_TIMEOUT_MAX_MS = 60000;
 const PDF_DEFLATE_TIMEOUT_MS = 5000;
 const PDF_DEFLATE_TIMEOUT_MAX_MS = 60000;
 const PDF_PAGE_PAD_MM = 5; // PDFページの余白。埋め込むSVGにも同じ値を渡す(違うと縮小されて実寸にならない)
-function drawingExtentMM() {
+function drawingExtentMM(k = 1) {
   const e = computeExtent(exportShapes());
   if (!e) return null;
   const pad = PDF_PAGE_PAD_MM;
-  return { Wmm: (e.maxX - e.minX) + pad * 2, Hmm: (e.maxY - e.minY) + pad * 2 };
+  return { Wmm: (e.maxX - e.minX) * k + pad * 2, Hmm: (e.maxY - e.minY) * k + pad * 2 };
+}
+// PDFの縮尺(端末ごとにlocalStorageへ保存。図面データには含めない)。'1:2'なら図面を1/2で出力し、余白はページ上で同じmm
+const PDF_SCALE_KEY = 'simplecad.pdfScale.v1';
+function pdfScale() { const v = safeStorageGet(PDF_SCALE_KEY); return /^(1:(1|2|5|10|20|50|100)|2:1)$/.test(v) ? v : '1:1'; }
+{
+  const sel = safeGetElementById('expPdfScale');
+  if (sel) { sel.value = pdfScale(); safeSetHandler(sel, 'onchange', () => safeStorageSet(PDF_SCALE_KEY, sel.value)); safeAddEventListener(sel.parentNode, 'click', stopKeyPropagation); } // ラベル・選択欄のクリックでメニューを閉じない
 }
 function pdfRasterSize(Wmm, Hmm) {
   if (!Number.isFinite(Wmm) || !Number.isFinite(Hmm) || Wmm <= 0 || Hmm <= 0) return null;
@@ -14464,14 +14591,19 @@ function loadImageWithTimeout(src, timeoutMs) {
 async function buildPDFBlob(options = {}) {
   commitTextEditorForDataCapture();
   const pdfOptions = pdfExportOptions(options);
-  const ext = drawingExtentMM();
+  const sc = safeGetElementById('expPdfScale') ? safeString(safeGetElementById('expPdfScale').value, '1:1') : pdfScale(), sp = sc.split(':'), k = sp[0] / sp[1];
+  const ext = drawingExtentMM(k);
   if (!ext) return null;
   const { Wmm, Hmm } = ext;
+  if (k !== 1 && Math.max(Wmm, Hmm) > 5080) { // PDFの用紙上限14400pt。収まる最大の縮尺を案内
+    const e1 = drawingExtentMM(1), m = Math.max(e1.Wmm, e1.Hmm) - 10, fit = ['2:1', '1:1', '1:2', '1:5', '1:10', '1:20', '1:50', '1:100'].find(v => { const q = v.split(':'); return m * q[0] / q[1] + 10 <= 5080; });
+    const err = pdfBuildError('PDF_PAGE_TOO_LARGE'); err.message = `PDFの用紙が最大5080mmを超えます。縮尺${fit ? ' ' + fit + ' 以下' : 'を小さく'}を選んでください`; throw err;
+  }
   const raster = pdfRasterSize(Wmm, Hmm);
   if (!raster) throw new Error('PDF_INVALID_SIZE');
   const { iw, ih } = raster;
-  // SVGを画像化して高解像度キャンバスへ描画(日本語テキストもブラウザが描く)
-  const svg = buildSVGString({ pixelWidth: iw, pixelHeight: ih, pad: PDF_PAGE_PAD_MM });
+  // SVGを画像化して高解像度キャンバスへ描画(日本語テキストもブラウザが描く)。縮尺時はSVG側の余白を1/kにしてページ上の余白を保つ
+  const svg = buildSVGString({ pixelWidth: iw, pixelHeight: ih, pad: PDF_PAGE_PAD_MM / k });
   const img = await loadImageWithTimeout(
     'data:image/svg+xml;charset=utf-8,' + percentEncodeUtf8String(svg),
     pdfOptions.imageLoadTimeoutMs
@@ -14487,6 +14619,11 @@ async function buildPDFBlob(options = {}) {
   try {
     ictx.fillStyle = '#fff'; ictx.fillRect(0, 0, iw, ih);
     ictx.drawImage(img, 0, 0, iw, ih);
+    if (k !== 1) { // 右下に縮尺。用紙が狭ければ文字を縮め、読めないほど小さければ省く(はみ出さない)
+      const u = raster.pxPerMM, t = '縮尺 ' + sc; ictx.fillStyle = '#000'; ictx.font = 2.5 * u + 'px sans-serif';
+      const f = 2.5 * u * Math.min(1, (iw - 2 * u) / ictx.measureText(t).width);
+      if (f >= 6) { ictx.font = f + 'px sans-serif'; ictx.textAlign = 'right'; ictx.fillText(t, iw - u, ih - u); }
+    }
   } catch (e) {
     throw pdfBuildError('PDF_CANVAS_UNSUPPORTED');
   }
@@ -14519,7 +14656,7 @@ async function buildPDFBlob(options = {}) {
     `/Producer ${pdfLiteralString(`${provenance.appName} ${provenance.appVersion}`)}`,
     `/Creator ${pdfLiteralString(provenance.appName)}`,
     `/Title ${pdfLiteralString(`${provenance.appName} drawing`)}`,
-    `/Subject ${pdfLiteralString(`Generated by ${provenance.appName}`)}`,
+    `/Subject ${pdfLiteralString(`Generated by ${provenance.appName}; scale ${sc}`)}`,
     `/Keywords ${pdfLiteralString(`${provenance.appName}; ${provenance.appUrl}`)}`,
     `/CreationDate ${pdfLiteralString(pdfDate)}`,
     `/ModDate ${pdfLiteralString(pdfDate)}`,
@@ -14566,7 +14703,7 @@ async function exportPDF() {
     if (!blob) { toast('図形がありません'); return false; }
     return downloadBlob(blob, exportFilename('pdf'), 'PDF書き出しに失敗しました');
   } catch (e) {
-    toast('PDF書き出しに失敗しました');
+    toast(safeProp(e, 'code', '') === 'PDF_PAGE_TOO_LARGE' ? e.message : 'PDF書き出しに失敗しました');
     return false;
   }
 }
@@ -14959,7 +15096,7 @@ function syncPrefsUI() {
   const style = normalizeStyle();
   safeSetCheckedById('cGrid', gridShowEnabled());
   safeSetCheckedById('cSnap', gridSnapEnabled());
-  safeSetCheckedById('cOsnap', gridOsnapEnabled()); syncOrtho();
+  safeSetCheckedById('cOsnap', gridOsnapEnabled()); syncOrtho(); syncOsnapKinds();
   safeSetCheckedById('cIso', gridIsoEnabled());
   safeSetCheckedById('cLight', lightModeEnabled());
   safeSetValueById('gPrec', String(Number.isInteger(safeProp(ui, 'precision', 1)) ? safeProp(ui, 'precision', 1) : 1));
