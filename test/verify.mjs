@@ -26512,6 +26512,311 @@ check('ミラー: 画像はy=x軸でも位置(中心)のみ反転し回転は変
   Math.abs(mirImg.rot - 0.3) < 1e-12 && Math.abs(mirImg.cx - 5) < 1e-9 && Math.abs(mirImg.cy - 20) < 1e-9, JSON.stringify(mirImg));
 await page.evaluate(() => window.SimpleCAD.clearAll());
 
+// --- トリム / 延長 / フィレット / 面取り ---
+const trimL = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'tl', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+  S.addShape({ id: 'tv1', type: 'line', x1: 30, y1: -10, x2: 30, y2: 10, ...ST });
+  S.addShape({ id: 'tv2', type: 'line', x1: 60, y1: -10, x2: 60, y2: 10, ...ST });
+  const L = () => S.dumpJSON().shapes.filter(s => s.y1 === 0 && s.y2 === 0).map(s => [s.x1, s.x2].sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]);
+  const e1 = S.trimAPI.trim({ x: 45, y: 0 }), a = L();
+  S.undo(); const u = L();
+  const e2 = S.trimAPI.trim({ x: 10, y: 0 }), b = L();
+  S.clearAll(); S.addShape({ id: 'tn', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+  const e3 = S.trimAPI.trim({ x: 50, y: 0 });
+  return { e1, a, u, e2, b, e3, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: 2本の交差線の間をクリックで線が2本に分割、端側クリックで短縮、取消1回で戻る、交点なしはメッセージで変更なし',
+  trimL.e1 === '' && JSON.stringify(trimL.a) === '[[0,30],[60,100]]' && JSON.stringify(trimL.u) === '[[0,100]]' &&
+  trimL.e2 === '' && JSON.stringify(trimL.b) === '[[30,100]]' && typeof trimL.e3 === 'string' && trimL.e3.length > 0 && trimL.n === 1, JSON.stringify(trimL));
+const trimC = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'tc', type: 'circle', cx: 0, cy: 0, r: 50, ...ST });
+  S.addShape({ id: 'tcl', type: 'line', x1: -80, y1: 0, x2: 80, y2: 0, ...ST });
+  const e = S.trimAPI.trim({ x: 0, y: 50 });
+  const c = S.dumpJSON().shapes.find(s => s.id === 'tc');
+  let maxY = -Infinity, ends = [];
+  if (c && c.type === 'arc') { const sw = ((c.a1 - c.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); for (let k = 0; k <= 32; k++) maxY = Math.max(maxY, c.cy + c.r * Math.sin(c.a0 + sw * k / 32)); ends = [Math.cos(c.a0), Math.cos(c.a0 + sw)].map(v => Math.round(v)); }
+  S.undo(); const u = S.dumpJSON().shapes.find(s => s.id === 'tc');
+  return { e, type: c && c.type, maxY, ends, ut: u && u.type };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: 円を直径線で切り上側をクリックすると下半分の円弧が残り(y≦0)、取消で円に戻る',
+  trimC.e === '' && trimC.type === 'arc' && trimC.maxY < 1e-6 && JSON.stringify(trimC.ends.sort()) === '[-1,1]' && trimC.ut === 'circle', JSON.stringify(trimC));
+const trimP = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'tp', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], closed: false, ...ST });
+  S.addShape({ id: 'tpc', type: 'line', x1: 50, y1: -10, x2: 50, y2: 10, ...ST });
+  S.addShape({ id: 'tpd', type: 'line', x1: 90, y1: 50, x2: 110, y2: 50, ...ST });
+  const e = S.trimAPI.trim({ x: 80, y: 0 });
+  const p = S.dumpJSON().shapes.filter(s => s.type === 'polyline').map(s => s.points.map(q => [q.x, q.y]));
+  return { e, p };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: 連線は交点で分割され、クリックした区間(角をまたぐ)が削除される',
+  trimP.e === '' && JSON.stringify(trimP.p) === '[[[0,0],[50,0]],[[100,50],[100,100]]]', JSON.stringify(trimP));
+const extL = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'el', type: 'line', x1: 0, y1: 0, x2: 50, y2: 0, ...ST });
+  S.addShape({ id: 'ev', type: 'line', x1: 100, y1: -10, x2: 100, y2: 10, ...ST });
+  const e = S.trimAPI.extend({ x: 45, y: 0 }), l = S.dumpJSON().shapes.find(s => s.id === 'el');
+  S.undo(); const u = S.dumpJSON().shapes.find(s => s.id === 'el');
+  const none = S.trimAPI.extend({ x: 5, y: 0 }), l2 = S.dumpJSON().shapes.find(s => s.id === 'el');
+  return { e, l: [l.x1, l.y1, l.x2, l.y2], u: u.x2, none, l2: [l2.x1, l2.x2] };
+}, ST).catch(e => ({ err: String(e) }));
+check('延長: 線の端付近クリックで次の図形まで延長、取消1回、延長先なしはメッセージで変更なし',
+  extL.e === '' && JSON.stringify(extL.l) === '[0,0,100,0]' && extL.u === 50 && typeof extL.none === 'string' && extL.none.length > 0 && JSON.stringify(extL.l2) === '[0,50]', JSON.stringify(extL));
+const extArc = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'ea', type: 'arc', cx: 0, cy: 0, r: 50, a0: 0, a1: Math.PI / 4, ...ST });
+  S.addShape({ id: 'eb', type: 'line', x1: -10, y1: 30, x2: 10, y2: 70, ...ST });
+  const e = S.trimAPI.extend({ x: 50 * Math.cos(0.7), y: 50 * Math.sin(0.7) }), a = S.dumpJSON().shapes.find(s => s.id === 'ea');
+  return { e, a0: a.a0, end: [a.cx + 50 * Math.cos(a.a1), a.cy + 50 * Math.sin(a.a1)] };
+}, ST).catch(e => ({ err: String(e) }));
+check('延長: 円弧の端を円周に沿って交点(線上)まで延長',
+  extArc.e === '' && Math.abs(extArc.a0) < 1e-9 && Math.abs(extArc.end[0] - 0) < 1e-6 && Math.abs(extArc.end[1] - 50) < 1e-6, JSON.stringify(extArc));
+const cornerT = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, d = Math.PI / 180, out = {};
+  const setup = () => { S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 }; S.addShape({ id: 'f1', type: 'line', x1: 10, y1: 0, x2: 100, y2: 0, ...ST }); S.addShape({ id: 'f2', type: 'line', x1: 0, y1: 10, x2: 0, y2: 100, ...ST }); };
+  const ln = id => { const s = S.dumpJSON().shapes.find(s => s.id === id); return [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6); };
+  setup(); out.fe = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 20, false);
+  out.f = [ln('f1'), ln('f2')];
+  const arc = S.dumpJSON().shapes.find(s => s.type === 'arc');
+  if (arc) { const sw = ((arc.a1 - arc.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); out.arc = [arc.cx, arc.cy, arc.r].map(v => Math.round(v * 1e6) / 1e6).concat([ Math.round(sw / d), [arc.a0, arc.a0 + sw].map(a => [Math.round(arc.cx + arc.r * Math.cos(a)), Math.round(arc.cy + arc.r * Math.sin(a))])]); }
+  out.n = S.shapeCount(); S.undo(); out.undo = [S.shapeCount(), ln('f1')];
+  setup(); out.ce = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 10, true);
+  out.c = [ln('f1'), ln('f2'), S.dumpJSON().shapes.filter(s => s.type === 'line' && !['f1', 'f2'].includes(s.id)).map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6))];
+  setup(); out.ze = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 0, false); out.z = [ln('f1'), ln('f2'), S.shapeCount()];
+  S.addShape({ id: 'f3', type: 'line', x1: 0, y1: 20, x2: 100, y2: 20, ...ST });
+  const n0 = S.shapeCount(); out.pe = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f3', { x: 60, y: 20 }, 5, false); out.pn = S.shapeCount() - n0;
+  setup(); out.be = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 200, false); out.b = [ln('f1'), S.shapeCount()];
+  return out;
+}, ST).catch(e => ({ err: String(e) }));
+check('フィレット: 直交2線をr=20で丸めると線が接点まで縮み、中心(20,20)の90°円弧が接点を結ぶ、取消1回',
+  cornerT.fe === '' && JSON.stringify(cornerT.f) === '[[20,0,100,0],[0,20,0,100]]' && cornerT.arc && cornerT.arc[0] === 20 && cornerT.arc[1] === 20 && cornerT.arc[2] === 20 && cornerT.arc[3] === 90 &&
+  JSON.stringify(cornerT.arc[4].sort()) === '[[0,20],[20,0]]' && cornerT.n === 3 && cornerT.undo[0] === 2 && JSON.stringify(cornerT.undo[1]) === '[10,0,100,0]', JSON.stringify(cornerT));
+check('面取り: d=10で(10,0)と(0,10)を結ぶ線を追加、r=0は角(0,0)まで延長、平行線と大きすぎる半径はメッセージで変更なし',
+  cornerT.ce === '' && JSON.stringify(cornerT.c) === '[[10,0,100,0],[0,10,0,100],[[10,0,0,10]]]' &&
+  cornerT.ze === '' && JSON.stringify(cornerT.z) === '[[0,0,100,0],[0,0,0,100],2]' &&
+  typeof cornerT.pe === 'string' && cornerT.pe.length > 0 && cornerT.pn === 0 && typeof cornerT.be === 'string' && cornerT.be.length > 0 && JSON.stringify(cornerT.b) === '[[10,0,100,0],2]', JSON.stringify(cornerT));
+const slant = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 's1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+  S.addShape({ id: 's2', type: 'line', x1: 0, y1: 0, x2: 100, y2: 100, ...ST });
+  const e = S.trimAPI.corner('s1', { x: 80, y: 0 }, 's2', { x: 80, y: 80 }, 10, false);
+  const sh = S.dumpJSON().shapes, a = sh.find(s => s.type === 'arc'), l1 = sh.find(s => s.id === 's1'), l2 = sh.find(s => s.id === 's2');
+  const sw = ((a.a1 - a.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI), P = t => [a.cx + a.r * Math.cos(t), a.cy + a.r * Math.sin(t)];
+  const ends = [P(a.a0), P(a.a0 + sw)], T = [[l1.x1, l1.y1], [l2.x1, l2.y1]];
+  const err = Math.min(Math.hypot(ends[0][0] - T[0][0], ends[0][1] - T[0][1]) + Math.hypot(ends[1][0] - T[1][0], ends[1][1] - T[1][1]), Math.hypot(ends[0][0] - T[1][0], ends[0][1] - T[1][1]) + Math.hypot(ends[1][0] - T[0][0], ends[1][1] - T[0][1]));
+  return { e, err, sw: sw * 180 / Math.PI, r: a.r };
+}, ST).catch(e => ({ err: String(e) }));
+check('フィレット: 45°で交わる線でも円弧の両端が線の新しい端点に一致(掃引135°)',
+  slant.e === '' && slant.err < 1e-6 && Math.abs(slant.sw - 135) < 1e-6 && slant.r === 10, JSON.stringify(slant));
+const polyEd = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'pe', type: 'polyline', points: [{ x: 0, y: 50 }, { x: 0, y: 0 }, { x: 40, y: 0 }], closed: false, ...ST });
+  S.addShape({ id: 'pw', type: 'line', x1: 70, y1: -10, x2: 70, y2: 10, ...ST });
+  const e = S.trimAPI.extend({ x: 38, y: 0 }), a = S.dumpJSON().shapes[0].points.map(q => [q.x, q.y]);
+  S.clearAll();
+  S.addShape({ id: 'pq', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true, ...ST });
+  S.addShape({ id: 'pc', type: 'line', x1: 50, y1: -10, x2: 50, y2: 110, ...ST });
+  const t = S.trimAPI.trim({ x: 100, y: 50 }), q = S.dumpJSON().shapes[0];
+  return { e, a, t, closed: q.closed, b: q.points.map(p => [p.x, p.y]) };
+}, ST).catch(e => ({ err: String(e) }));
+check('延長/トリム: 開いた連線の終端を延長、閉じた連線は2交点間の区間を削除して開いた連線になる',
+  polyEd.e === '' && JSON.stringify(polyEd.a) === '[[0,50],[0,0],[70,0]]' && polyEd.t === '' && polyEd.closed === false &&
+  JSON.stringify(polyEd.b) === '[[50,100],[0,100],[0,0],[50,0]]', JSON.stringify(polyEd));
+// レビュー指摘(2b)の回帰テスト
+const rv2b = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, out = {}, sh = id => S.dumpJSON().shapes.find(s => s.id === id);
+  S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'r1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 100, y: 1 }], closed: false, ...ST });
+  S.addShape({ id: 'r1a', type: 'line', x1: -50, y1: -10, x2: 150, y2: -10, ...ST });
+  S.addShape({ id: 'r1b', type: 'line', x1: 120, y1: -50, x2: 120, y2: 50, ...ST });
+  out.e1 = S.trimAPI.extend({ x: 1, y: 1 }); out.p1 = sh('r1').points.map(q => [q.x, q.y]);
+  S.clearAll();
+  S.addShape({ id: 'r2', type: 'arc', cx: 0, cy: 0, r: 50, a0: 0, a1: 2 * Math.PI, ...ST });
+  S.addShape({ id: 'r2l', type: 'line', x1: 0, y1: -60, x2: 0, y2: 60, ...ST });
+  out.e2 = S.trimAPI.trim({ x: 50, y: 0 }); const a = sh('r2'), T = 2 * Math.PI;
+  out.a2 = [((a.a0 % T) + T) % T, ((a.a1 - a.a0) % T + T) % T].map(v => Math.round(v * 180 / Math.PI * 1e6) / 1e6);
+  S.clearAll();
+  S.addShape({ id: 'r3', type: 'line', x1: -1, y1: 0, x2: 1, y2: 0, ...ST });
+  S.addShape({ id: 'r3c', type: 'circle', cx: 0, cy: 1.3, r: 1.3, ...ST });
+  out.e3 = S.trimAPI.trim({ x: -0.8, y: 0 }); out.l3 = [sh('r3').x1, sh('r3').x2];
+  S.clearAll();
+  S.addShape({ id: 'r4', type: 'line', x1: 0, y1: 25, x2: 20, y2: 25, ...ST });
+  S.addShape({ id: 'r4e', type: 'ellipse', cx: 0, cy: 0, rx: 1000, ry: 40, ...ST });
+  out.e4 = S.trimAPI.extend({ x: 19, y: 25 }); out.d4 = sh('r4').x2 - 1000 * Math.sqrt(1 - (25 / 40) ** 2);
+  S.clearAll();
+  S.addShape({ id: 'r5', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, ...ST });
+  S.addShape({ id: 'r5b', type: 'line', x1: 20, y1: 0, x2: 30, y2: 0, ...ST });
+  out.e5 = S.trimAPI.extend({ x: 9, y: 0 }); out.l5 = [sh('r5').x1, sh('r5').x2];
+  out.c5 = S.trimAPI.corner('r5', { x: 5, y: 0 }, 'r5b', { x: 25, y: 0 }, 5, false); out.n5 = S.shapeCount();
+  return out;
+}, ST).catch(e => ({ err: String(e) }));
+check('延長: 連線はクリックに近い端(始点)を延長する', rv2b.e1 === '' && JSON.stringify(rv2b.p1) === '[[0,-10],[0,1],[100,1]]', JSON.stringify(rv2b));
+check('トリム: 0〜360°の円弧は円と同様に2交点で切り90〜270°が残る', rv2b.e2 === '' && JSON.stringify(rv2b.a2) === '[90,180]', JSON.stringify(rv2b));
+check('トリム: 接する円も交点として扱う(判別式の丸め誤差)', rv2b.e3 === '' && Math.abs(rv2b.l3[0]) < 1e-6 && rv2b.l3[1] === 1, JSON.stringify(rv2b));
+check('延長: 楕円への延長は厳密な交点(近似誤差なし)', rv2b.e4 === '' && Math.abs(rv2b.d4) < 1e-6, JSON.stringify(rv2b));
+check('延長: 同一直線上の線分の手前の端点まで延長、同一直線の2線のフィレットは拒否', rv2b.e5 === '' && JSON.stringify(rv2b.l5) === '[0,20]' && typeof rv2b.c5 === 'string' && rv2b.c5.length > 0 && rv2b.n5 === 2, JSON.stringify(rv2b));
+const touchTrim = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+  const setup = () => {
+    S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+    S.addShape({ id: 'touch-line', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+    S.addShape({ type: 'line', x1: 50, y1: -20, x2: 50, y2: 20, locked: true, ...ST });
+    S.trimAPI.start('trim');
+  };
+  const x1 = () => S.dumpJSON().shapes.find(s => s.id === 'touch-line').x1;
+  const touch = (type, id, x) => cv.dispatchEvent(new PointerEvent(type, {
+    pointerId: id, pointerType: 'touch', clientX: r.left + x, clientY: r.top + 300,
+    bubbles: true, cancelable: true, isPrimary: id === 1,
+  }));
+  setup();
+  touch('pointerdown', 1, 540); const first = x1();
+  touch('pointerdown', 2, 640); touch('pointermove', 2, 680);
+  touch('pointerup', 2, 680); touch('pointerup', 1, 540);
+  const pinch = x1(), scale = S.state.view.scale;
+  setup();
+  touch('pointerdown', 1, 540); touch('pointermove', 1, 570); touch('pointermove', 1, 540); touch('pointerup', 1, 540);
+  const drag = x1();
+  touch('pointerdown', 1, 540); const down = x1();
+  touch('pointerup', 1, 541); const tap = x1();
+  return { first, pinch, scale, drag, down, tap };
+}, ST);
+check('トリム: タッチはタップ完了時のみ実行しピンチとドラッグでは無変更',
+  touchTrim.first === 0 && touchTrim.pinch === 0 && touchTrim.scale > 2 &&
+  touchTrim.drag === 0 && touchTrim.down === 0 && touchTrim.tap === 50, JSON.stringify(touchTrim));
+await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll(); S.setTool('polyline');
+  Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+  Object.assign(S.state.grid, { snap: false, osnap: false }); S.draw();
+});
+await page.mouse.click(mbox.x + 500, mbox.y + 300);
+await page.mouse.click(mbox.x + 500, mbox.y + 380);
+await page.mouse.dblclick(mbox.x + 620, mbox.y + 380);
+const duplicateEnd = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, points = () => S.dumpJSON().shapes[0]?.points.map(q => [q.x, q.y]);
+  const cutter = x => S.addShape({ type: 'line', x1: x, y1: 20, x2: x, y2: 60, locked: true, ...ST });
+  const drawn = points();
+  cutter(100);
+  const extend = S.trimAPI.extend({ x: 59, y: 40 }), extended = points();
+  const old = () => {
+    S.clearAll();
+    S.addShape({ type: 'polyline', closed: false, points: [[0, 0], [0, 0], [0, 40], [0, 40], [60, 40], [60, 40]].map(([x, y]) => ({ x, y })), ...ST });
+  };
+  old(); cutter(100);
+  const oldExtend = S.trimAPI.extend({ x: 59, y: 40 }), oldExtended = points();
+  old(); cutter(50);
+  const trim = S.trimAPI.trim({ x: 59, y: 40 });
+  return { drawn, extend, extended, oldExtend, oldExtended, trim, trimmed: points() };
+}, ST);
+check('延長/トリム: ダブルクリックで確定した連線と重複点のある連線を編集できる',
+  JSON.stringify(duplicateEnd.drawn) === '[[0,0],[0,40],[60,40]]' &&
+  duplicateEnd.extend === '' && JSON.stringify(duplicateEnd.extended) === '[[0,0],[0,40],[100,40]]' &&
+  duplicateEnd.oldExtend === '' && JSON.stringify(duplicateEnd.oldExtended) === '[[0,0],[0,40],[100,40]]' &&
+  duplicateEnd.trim === '' && duplicateEnd.trimmed?.length === 3 &&
+  JSON.stringify(duplicateEnd.trimmed.slice(0, 2)) === '[[0,0],[0,40]]' &&
+  Math.abs(duplicateEnd.trimmed[2][0] - 50) < 1e-7 && duplicateEnd.trimmed[2][1] === 40, JSON.stringify(duplicateEnd));
+const ellipseCircleTrim = await page.evaluate((ST) => {
+  const S = window.SimpleCAD;
+  const trim = (type, r) => {
+    S.clearAll(); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+    S.addShape({ type, cx: 0, cy: 0, r, a0: 0, a1: Math.PI, ...ST });
+    S.addShape({ type: 'ellipse', cx: 0, cy: 0, rx: 1000, ry: 900, locked: true, ...ST });
+    const message = S.trimAPI.trim({ x: 0, y: r });
+    return { message, shapes: S.dumpJSON().shapes.map(s => [s.type, s.a0, s.a1]) };
+  };
+  return { inner: trim('circle', 899.5), closeArc: trim('arc', 899.999), crossing: trim('arc', 901) };
+}, ST);
+const ellipseCut = Math.acos(Math.sqrt((901 ** 2 - 900 ** 2) / (1000 ** 2 - 900 ** 2)) * 1000 / 901);
+check('トリム: 楕円と円・円弧のすき間を保ち実際の交点で切る',
+  ellipseCircleTrim.inner.message.length > 0 && JSON.stringify(ellipseCircleTrim.inner.shapes) === '[["circle",null,null],["ellipse",null,null]]' &&
+  ellipseCircleTrim.closeArc.message.length > 0 && JSON.stringify(ellipseCircleTrim.closeArc.shapes) === `[["arc",0,${Math.PI}],["ellipse",null,null]]` &&
+  ellipseCircleTrim.crossing.message === '' && ellipseCircleTrim.crossing.shapes.length === 3 &&
+  Math.abs(ellipseCircleTrim.crossing.shapes[0][2] - ellipseCut) < 1e-7 &&
+  Math.abs(ellipseCircleTrim.crossing.shapes[2][1] - (Math.PI - ellipseCut)) < 1e-7, JSON.stringify(ellipseCircleTrim));
+const trimAtCut = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ type: 'circle', cx: 0, cy: 0, r: 50, ...ST });
+  S.addShape({ type: 'line', x1: -60, y1: 0, x2: 60, y2: 0, locked: true, ...ST });
+  S.addShape({ type: 'line', x1: 0, y1: -60, x2: 0, y2: 60, locked: true, ...ST });
+  const message = S.trimAPI.trim({ x: 50, y: 0 });
+  const { type, a0, a1 } = S.dumpJSON().shapes[0];
+  return { message, type, sweep: a1 - a0, count: S.shapeCount() };
+}, ST);
+check('トリム: 円の交点上をクリックしても隣接する2区間を削除しない',
+  trimAtCut.count === 3 && (trimAtCut.type === 'circle' && trimAtCut.message.length > 0 ||
+    trimAtCut.type === 'arc' && trimAtCut.message === '' && Math.abs(trimAtCut.sweep - 1.5 * Math.PI) < 1e-7), JSON.stringify(trimAtCut));
+// UI: ボタン/キー→キャンバスクリック、Escで終了
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+  S.addShape({ id: 'ul', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }); S.addShape({ id: 'uv', type: 'line', x1: 30, y1: -10, x2: 30, y2: 10, ...ST }); S.addShape({ id: 'uw', type: 'line', x1: 60, y1: -10, x2: 60, y2: 10, ...ST }); S.addShape({ id: 'ux', type: 'line', x1: 80, y1: -10, x2: 80, y2: 10, ...ST }); S.addShape({ id: 'uy', type: 'line', x1: 20, y1: -10, x2: 20, y2: 10, ...ST }); S.draw(); }, ST);
+let trimUi = { btn: !!(await page.$('#props button[data-edit="trim"]')) };
+if (trimUi.btn) {
+  const hz = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.filter(s => s.y1 === 0 && s.y2 === 0).map(s => [s.x1, s.x2]).sort((a, b) => a[0] - b[0]));
+  await page.click('#props button[data-edit="trim"]');
+  let [cx, cy] = await w2c(45, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(70, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.a = await hz();
+  await page.keyboard.press('Escape');
+  [cx, cy] = await w2c(10, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.b = await hz();
+  await page.keyboard.press('x');
+  [cx, cy] = await w2c(10, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.c = await hz();
+  await page.keyboard.press('Escape');
+  await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.addShape({ id: 'g1', type: 'line', x1: 10, y1: 0, x2: 100, y2: 0, ...ST }); S.addShape({ id: 'g2', type: 'line', x1: 0, y1: 10, x2: 0, y2: 100, ...ST }); S.draw(); }, ST);
+  await page.keyboard.press('k');
+  trimUi.dlg = await page.evaluate(() => [document.getElementById('offsetDlg').style.display, document.getElementById('offsetTitle').textContent]);
+  await page.fill('#ofDist', '10'); await page.keyboard.press('Enter');
+  [cx, cy] = await w2c(60, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 60); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.ch = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6)));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('k');
+  trimUi.kept = await page.evaluate(() => document.getElementById('ofDist').value);
+  await page.keyboard.press('Escape');
+}
+check('トリム/面取り UI: ボタンで連続トリム、Escで終了後のクリックは無変更、Xキーで再開、Kキー→距離ダイアログ→2線クリックで面取り、値を記憶',
+  trimUi.btn && JSON.stringify(trimUi.a) === '[[0,30],[80,100]]' && JSON.stringify(trimUi.b) === '[[0,30],[80,100]]' && JSON.stringify(trimUi.c) === '[[20,30],[80,100]]' &&
+  trimUi.dlg && trimUi.dlg[0] === 'flex' && /面取り/.test(trimUi.dlg[1]) &&
+  JSON.stringify(trimUi.ch) === '[[10,0,100,0],[0,10,0,100],[10,0,0,10]]' && trimUi.kept === '10', JSON.stringify(trimUi));
+const lockTrim = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'kl', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, locked: true, ...ST });
+  S.addShape({ id: 'kv', type: 'line', x1: 30, y1: -10, x2: 30, y2: 10, locked: true, ...ST });
+  S.addShape({ id: 'km', type: 'line', x1: 0, y1: 5, x2: 100, y2: 5, ...ST });
+  const a = S.trimAPI.trim({ x: 50, y: 0 }), b = S.trimAPI.trim({ x: 10, y: 5 });
+  return { a, b, s: S.dumpJSON().shapes.map(s => [s.id, s.x1, s.x2]) };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: ロック図形は対象外だが切断エッジにはなる',
+  typeof lockTrim.a === 'string' && lockTrim.a.length > 0 && lockTrim.b === '' && JSON.stringify(lockTrim.s) === '[["kl",0,100],["kv",30,30],["km",30,100]]', JSON.stringify(lockTrim));
+// レビュー指摘(2a)の残り
+const ofsN = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'bt', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 10, y: 0 }, { x: 0, y: 10 }], closed: false, ...ST });
+  S.addShape({ id: 'sq', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }], closed: false, ...ST });
+  const bt = S.offsetAPI.apply('bt', 1, { x: 20, y: 5 });
+  const sq = S.offsetAPI.apply('sq', 2, { x: 5, y: 5 });
+  const o = S.dumpJSON().shapes.at(-1);
+  return { bt, sq, closed: o.closed, pts: o.points.map(q => [q.x, q.y]) };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 自己交差する連線は専用メッセージで拒否、始点=終点の開いた連線は閉じた形として内側にオフセット',
+  ofsN.bt === '自己交差する連線はオフセットできません' && ofsN.sq === '' && ofsN.closed === true && JSON.stringify(ofsN.pts) === '[[2,2],[8,2],[8,8],[2,8]]', JSON.stringify(ofsN));
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mx', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mx'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+let escMenu = {};
+{
+  await page.keyboard.press('i');
+  await page.click('#btnExport');
+  escMenu.open = await page.evaluate(() => document.getElementById('exportMenu').style.display);
+  await page.keyboard.press('Escape');
+  escMenu.menu = await page.evaluate(() => document.getElementById('exportMenu').style.display);
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  escMenu.xs = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+}
+check('ミラー: 軸指定中に書出メニューを開いてもEsc1回でメニューと軸指定の両方を閉じる',
+  escMenu.open === 'block' && escMenu.menu === 'none' && JSON.stringify(escMenu.xs) === '[[20,40]]', JSON.stringify(escMenu));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
   // 後始末
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
