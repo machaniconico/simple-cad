@@ -26235,6 +26235,283 @@ const modalHelp = await page.evaluate(() => {
 check('モーダル(ヘルプ)表示中もDeleteは無効でEscで閉じる', modalHelp.n === 1 && modalHelp.closed, JSON.stringify(modalHelp));
 await page.evaluate(() => window.SimpleCAD.clearAll());
 
+// --- ミラー / オフセット ---
+const ST = { stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' };
+const mir1 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'ml1', type: 'line', x1: 10, y1: 20, x2: 30, y2: 40, ...ST });
+  S.select('ml1');
+  const ok = S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const s = S.dumpJSON().shapes;
+  return { ok, n: s.length, l: s[0] };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 線をx=0で反転(元を残すOFF)で座標が反転し置換される',
+  mir1.ok && mir1.n === 1 && Math.abs(mir1.l.x1 + 10) < 1e-9 && Math.abs(mir1.l.y1 - 20) < 1e-9 && Math.abs(mir1.l.x2 + 30) < 1e-9 && Math.abs(mir1.l.y2 - 40) < 1e-9, JSON.stringify(mir1));
+const mirArc = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const d = Math.PI / 180;
+  S.addShape({ id: 'ma1', type: 'arc', cx: 30, cy: 15, r: 50, a0: 10 * d, a1: 80 * d, ...ST });
+  S.select('ma1');
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 1 }, true);
+  const sh = S.dumpJSON().shapes;
+  const o = sh.find(s => s.id === 'ma1'), m = sh.find(s => s.id !== 'ma1');
+  const samp = (s) => { const sw = ((s.a1 - s.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI), a = s.a0 + (s.rot || 0), out = []; for (let k = 0; k <= 16; k++) { const g = a + sw * k / 16; out.push([s.cx + s.r * Math.cos(g), s.cy + s.r * Math.sin(g)]); } return out; };
+  const so = samp(o).map(([x, y]) => [-x, y]).reverse(), sm = samp(m);
+  let err = 0; for (let i = 0; i < so.length; i++) err = Math.max(err, Math.abs(so[i][0] - sm[i][0]), Math.abs(so[i][1] - sm[i][1]));
+  return { n: sh.length, err };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 円弧10°〜80° r=50 をy軸で反転すると描画点列が反転点列と1e-6以内で一致',
+  mirArc.n === 2 && mirArc.err < 1e-6, JSON.stringify(mirArc));
+const mirRot = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const corners = (s) => { const c = { x: s.x + s.w / 2, y: s.y + s.h / 2 }, r = s.rot || 0; return [[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]].map(([x, y]) => [c.x + (x - c.x) * Math.cos(r) - (y - c.y) * Math.sin(r), c.y + (x - c.x) * Math.sin(r) + (y - c.y) * Math.cos(r)]); };
+  S.addShape({ id: 'mr1', type: 'rect', x: 20, y: 10, w: 40, h: 20, rot: Math.PI / 6, ...ST });
+  S.addShape({ id: 'me1', type: 'ellipse', cx: 40, cy: 30, rx: 30, ry: 10, rot: 0.4, ...ST });
+  S.selectMany(['mr1', 'me1']);
+  const axA = { x: 5, y: -3 }, axB = { x: 25, y: 17 }; // 45°軸
+  const ref = ([x, y]) => { const ux = Math.SQRT1_2, uy = Math.SQRT1_2, dx = x - axA.x, dy = y - axA.y, d = dx * ux + dy * uy; return [axA.x + 2 * d * ux - dx, axA.y + 2 * d * uy - dy]; };
+  const before = corners(S.dumpJSON().shapes.find(s => s.id === 'mr1')).map(ref);
+  S.mirrorAPI.apply(axA, axB, false);
+  const sh = S.dumpJSON().shapes, r = sh.find(s => s.id === 'mr1'), e = sh.find(s => s.id === 'me1');
+  const after = corners(r);
+  let err = 0; for (const p of before) err = Math.max(err, Math.min(...after.map(q => Math.hypot(p[0] - q[0], p[1] - q[1]))));
+  // 楕円: 長軸端点が反転先に一致
+  const ep = ref([40 + 30 * Math.cos(0.4), 30 + 30 * Math.sin(0.4)]);
+  const eq = [e.cx + e.rx * Math.cos(e.rot || 0), e.cy + e.rx * Math.sin(e.rot || 0)], eq2 = [2 * e.cx - eq[0], 2 * e.cy - eq[1]];
+  const eerr = Math.min(Math.hypot(ep[0] - eq[0], ep[1] - eq[1]), Math.hypot(ep[0] - eq2[0], ep[1] - eq2[1]));
+  return { err, eerr, w: r.w, h: r.h };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 回転矩形・回転楕円が45°軸で正しく反転(角が反転点と一致)',
+  mirRot.err < 1e-6 && mirRot.eerr < 1e-6 && mirRot.w === 40 && mirRot.h === 20, JSON.stringify(mirRot));
+const mirText = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mt1', type: 'text', x: 20, y: 10, text: 'ABC', fontSize: 10, ...ST });
+  S.addShape({ id: 'md1', type: 'dim', x1: 10, y1: 50, x2: 40, y2: 90, ...ST });
+  S.addShape({ id: 'mp1', type: 'polyline', points: [{ x: 10, y: 0 }, { x: 20, y: 5 }, { x: 15, y: 30 }], closed: true, ...ST });
+  const c0 = S.transformAPI.shapeCenter(S.dumpJSON().shapes[0]);
+  S.selectMany(['mt1', 'md1', 'mp1']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const sh = S.dumpJSON().shapes, t = sh.find(s => s.id === 'mt1'), d = sh.find(s => s.id === 'md1'), p = sh.find(s => s.id === 'mp1');
+  const c1 = S.transformAPI.shapeCenter(t);
+  return { text: t.text, fs: t.fontSize, rot: t.rot || 0, cx: c1.x + c0.x, cy: c1.y - c0.y, dlen: Math.hypot(d.x2 - d.x1, d.y2 - d.y1), dx1: d.x1, px: p.points.map(q => q.x), closed: p.closed };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 文字は位置のみ反転し読める向き(回転・負スケールなし)、寸法は端点反転で値不変、連線は点反転',
+  mirText.text === 'ABC' && mirText.fs === 10 && mirText.rot === 0 && Math.abs(mirText.cx) < 1e-9 && Math.abs(mirText.cy) < 1e-9 &&
+  Math.abs(mirText.dlen - 50) < 1e-9 && mirText.dx1 === -10 && JSON.stringify(mirText.px) === '[-10,-20,-15]' && mirText.closed === true, JSON.stringify(mirText));
+const mirKeep = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mk1', type: 'circle', cx: 20, cy: 20, r: 5, group: 'g1', ...ST });
+  S.addShape({ id: 'mk2', type: 'line', x1: 30, y1: 0, x2: 40, y2: 10, group: 'g1', ...ST });
+  S.addShape({ id: 'mk3', type: 'rect', x: 50, y: 0, w: 10, h: 10, locked: true, ...ST });
+  S.selectMany(['mk1', 'mk2', 'mk3']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, true);
+  const a = S.dumpJSON().shapes;
+  const newGroups = [...new Set(a.filter(s => !s.id.startsWith('mk')).map(s => s.group))];
+  const locked = a.find(s => s.id === 'mk3');
+  S.selectMany(['mk1', 'mk2', 'mk3']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const b = S.dumpJSON().shapes;
+  return { keepN: a.length, offN: b.length, newGroups, lockedX: locked.x, lockedX2: b.find(s => s.id === 'mk3').x, mk1: b.find(s => s.id === 'mk1').cx };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 元を残すONで複製追加(グループは新ID)、OFFで置換、ロック図形は変更しない',
+  mirKeep.keepN === 5 && mirKeep.offN === 5 && mirKeep.newGroups.length === 1 && mirKeep.newGroups[0] && mirKeep.newGroups[0] !== 'g1' &&
+  mirKeep.lockedX === 50 && mirKeep.lockedX2 === 50 && mirKeep.mk1 === -20, JSON.stringify(mirKeep));
+const mirUndo = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mu1', type: 'line', x1: 10, y1: 0, x2: 20, y2: 0, ...ST });
+  S.addShape({ id: 'mu2', type: 'circle', cx: 30, cy: 0, r: 5, ...ST });
+  S.selectMany(['mu1', 'mu2']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const m = S.dumpJSON().shapes.map(s => s.x1 ?? s.cx);
+  S.undo();
+  const u = S.dumpJSON().shapes.map(s => s.x1 ?? s.cx);
+  S.redo();
+  const r = S.dumpJSON().shapes.map(s => s.x1 ?? s.cx);
+  return { m, u, r };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 1回の取消で全体が戻り、やり直しで再適用',
+  JSON.stringify(mirUndo.m) === '[-10,-30]' && JSON.stringify(mirUndo.u) === '[10,30]' && JSON.stringify(mirUndo.r) === '[-10,-30]', JSON.stringify(mirUndo));
+// UI: ボタン→2点クリック、Escで取消
+const mbox = await (await page.$('#cv')).boundingBox();
+const w2c = async (wx, wy) => page.evaluate(([wx, wy]) => { const v = window.SimpleCAD.state.view; return [wx * v.scale + v.offsetX, wy * v.scale + v.offsetY]; }, [wx, wy]);
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mui', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mui'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+const mirBtn = await page.$('#selActions button[data-act="mirror"]');
+let mirUi = { btn: !!mirBtn };
+if (mirBtn) {
+  await mirBtn.click();
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.move(mbox.x + cx, mbox.y + cy);
+  await page.keyboard.press('Escape');
+  mirUi.afterEsc = await page.evaluate(() => { const s = window.SimpleCAD.dumpJSON().shapes; return { n: s.length, x1: s[0].x1, sel: window.SimpleCAD.state.selection.size }; });
+  await page.keyboard.press('i');
+  [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  mirUi.after = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+}
+check('ミラー: 選択ボタン/Iキー→キャンバス2点で軸指定、Escは変更なしで取消',
+  mirUi.btn && mirUi.afterEsc && mirUi.afterEsc.n === 1 && mirUi.afterEsc.x1 === 20 && mirUi.afterEsc.sel === 1 &&
+  JSON.stringify(mirUi.after) === '[[20,40],[-20,-40]]', JSON.stringify(mirUi));
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mrange', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mrange'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+await page.uncheck('#mirrorKeep');
+await page.click('#selActions button[data-act="mirror"]');
+{
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  await page.click('#pWidth');
+  const focus = await page.evaluate(() => document.activeElement.id);
+  await page.keyboard.press('Escape');
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  const xs = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+  check('ミラー: 線幅スライダーにフォーカスがあってもEscで軸指定を取り消す', focus === 'pWidth' && JSON.stringify(xs) === '[[20,40]]', JSON.stringify({ focus, xs }));
+}
+await page.locator('#mirrorKeep').evaluate(el => { el.checked = true; });
+const ofs1 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'ol1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1', ...ST, stroke: '#ff0000', dash: 'dashed' });
+  const e = S.offsetAPI.apply('ol1', 10, { x: 50, y: 30 });
+  const sh = S.dumpJSON().shapes, n = sh.find(s => s.id !== 'ol1');
+  S.undo();
+  return { e, n, after: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 線(0,0)-(100,0)を+y側へ10で(0,10)-(100,10)、スタイル/レイヤー継承、1回の取消で消える',
+  ofs1.e === '' && ofs1.n && ofs1.n.x1 === 0 && ofs1.n.y1 === 10 && ofs1.n.x2 === 100 && ofs1.n.y2 === 10 && ofs1.n.stroke === '#ff0000' && ofs1.n.dash === 'dashed' && ofs1.n.layer === 'L1' && ofs1.after === 1, JSON.stringify(ofs1));
+const ofs2 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'oc1', type: 'circle', cx: 0, cy: 0, r: 20, ...ST });
+  S.addShape({ id: 'oa1', type: 'arc', cx: 0, cy: 0, r: 20, a0: 0, a1: 1, ...ST });
+  S.addShape({ id: 'or1', type: 'rect', x: 0, y: 0, w: 40, h: 20, ...ST });
+  const out = S.offsetAPI.apply('oc1', 5, { x: 50, y: 0 });
+  const r = S.dumpJSON().shapes.at(-1).r;
+  const n0 = S.shapeCount();
+  const inn = S.offsetAPI.apply('oc1', 25, { x: 1, y: 0 });
+  const n1 = S.shapeCount();
+  const toastText = (document.getElementById('toast') || {}).textContent || '';
+  const arcE = S.offsetAPI.apply('oa1', 5, { x: 1, y: 1 });
+  const arc = S.dumpJSON().shapes.at(-1);
+  const rg = S.offsetAPI.apply('or1', 3, { x: 100, y: 100 });
+  const rect = S.dumpJSON().shapes.at(-1);
+  const rc = S.offsetAPI.apply('or1', 10, { x: 20, y: 10 });
+  return { out, r, inn, grew: n1 - n0, toastText, arcE, ar: arc.r, a0: arc.a0, a1: arc.a1, rg, rect: [rect.x, rect.y, rect.w, rect.h], rc, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 円r=20外側5でr=25、内側25はエラーで図形なし、円弧は同心r±d、矩形は全周拡大/潰れはエラー',
+  ofs2.out === '' && ofs2.r === 25 && ofs2.inn && ofs2.grew === 0 && ofs2.toastText.includes(ofs2.inn) &&
+  ofs2.arcE === '' && ofs2.ar === 15 && ofs2.a0 === 0 && ofs2.a1 === 1 && ofs2.rg === '' && JSON.stringify(ofs2.rect) === '[-3,-3,46,26]' && ofs2.rc && ofs2.n === 6, JSON.stringify(ofs2));
+const ofs3 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'op1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true, ...ST });
+  S.addShape({ id: 'op2', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], closed: false, ...ST });
+  S.addShape({ id: 'op3', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 5 }], closed: false, ...ST });
+  S.offsetAPI.apply('op1', 10, { x: 200, y: 50 });
+  const sq = S.dumpJSON().shapes.at(-1);
+  S.offsetAPI.apply('op2', 10, { x: 50, y: 50 });
+  const l = S.dumpJSON().shapes.at(-1);
+  S.offsetAPI.apply('op3', 2, { x: 20, y: -10 });
+  const sharp = S.dumpJSON().shapes.at(-1);
+  const r = a => a.map(p => [Math.round(p.x * 1e6) / 1e6, Math.round(p.y * 1e6) / 1e6]);
+  const maxD = Math.max(...sharp.points.map(p => Math.min(...[[0, 0], [50, 0], [100, 0], [0, 5]].map(([x, y]) => Math.hypot(p.x - x, p.y - y)))));
+  return { sq: r(sq.points), closed: sq.closed, l: r(l.points), lclosed: l.closed, sharpN: sharp.points.length, maxD };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 閉じた正方形0..100を外側10で(-10,-10)..(110,110)、開いたL字の角点、平行連続辺と鋭角(マイター上限で面取り)',
+  JSON.stringify(ofs3.sq) === '[[-10,-10],[110,-10],[110,110],[-10,110]]' && ofs3.closed === true &&
+  JSON.stringify(ofs3.l) === '[[0,10],[90,10],[90,100]]' && ofs3.lclosed === false && ofs3.sharpN === 5 && ofs3.maxD <= 8 + 1e-9, JSON.stringify(ofs3));
+const ofsCross = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const points = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }, { x: 0, y: 5 }];
+  S.addShape({ id: 'ocross', type: 'polyline', points, closed: false, ...ST });
+  const e = S.offsetAPI.apply('ocross', 10, { x: 50, y: 20 });
+  return { e, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 開いた連線の先頭辺と末尾辺が交差する場合は図形を追加しない',
+  ofsCross.e === '距離が大きすぎて形状がつぶれます' && ofsCross.n === 1, JSON.stringify(ofsCross));
+// UI: 距離ダイアログの検証と側クリック
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'oui', type: 'line', x1: 0, y1: 0, x2: 60, y2: 0, ...ST }); S.select('oui'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+const ofBtn = await page.$('#selActions button[data-act="offset"]');
+let ofUi = { btn: !!ofBtn };
+if (ofBtn) {
+  await ofBtn.click();
+  await page.fill('#ofDist', '-5'); await page.click('#offsetOk');
+  ofUi.err = await page.evaluate(() => ({ open: document.getElementById('offsetDlg').style.display !== 'none', msg: document.getElementById('ofErr').textContent }));
+  await page.fill('#ofDist', '10'); await page.click('#offsetOk');
+  ofUi.closed = await page.evaluate(() => document.getElementById('offsetDlg').style.display === 'none');
+  const [cx, cy] = await w2c(30, 20);
+  await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  ofUi.shapes = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.y1, s.x2, s.y2]));
+  await page.keyboard.press('Control+z');
+  ofUi.undoN = await page.evaluate(() => window.SimpleCAD.shapeCount());
+}
+check('オフセット: ボタン→距離ダイアログ(0以下は表示エラーで継続)→側クリックで平行線、取消1回',
+  ofUi.btn && ofUi.err && ofUi.err.open && ofUi.err.msg.length > 0 && ofUi.closed && JSON.stringify(ofUi.shapes) === '[[0,0,60,0],[0,10,60,10]]' && ofUi.undoN === 1, JSON.stringify(ofUi));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// レビュー指摘(2a)の回帰テスト
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mesc', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mesc'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+let escFocus = {};
+{
+  await page.keyboard.press('i');
+  await page.focus('#mirrorKeep'); await page.keyboard.press('Escape');
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  escFocus = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+}
+check('ミラー: 「元を残す」にフォーカスがあってもEscで軸指定を取消し、その後のクリックで図形は変わらない',
+  JSON.stringify(escFocus) === '[[20,40]]', JSON.stringify(escFocus));
+const hid = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'hl1', type: 'line', x1: 10, y1: 0, x2: 20, y2: 0, ...ST });
+  S.select('hl1');
+  const L = S.state.layers.find(l => l.id === S.dumpJSON().shapes[0].layer); L.visible = false;
+  const mr = S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const of = S.offsetAPI.apply('hl1', 5, { x: 15, y: 10 });
+  const sh = S.dumpJSON().shapes;
+  L.visible = true;
+  return { mr, of, n: sh.length, x1: sh[0].x1 };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー/オフセット: 非表示レイヤーの図形は変更・オフセットしない(理由を返す)',
+  hid.mr === false && typeof hid.of === 'string' && hid.of.length > 0 && hid.n === 1 && hid.x1 === 10, JSON.stringify(hid));
+const capM = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const d = S.dumpJSON(); const shapes = [];
+  for (let i = 0; i < 4997; i++) shapes.push({ id: 'c' + i, type: 'line', x1: 0, y1: i, x2: 1, y2: i, layer: 'L1', ...ST });
+  shapes.push({ id: 'cg1', type: 'line', x1: 5, y1: 0, x2: 6, y2: 0, group: 'gc', layer: 'L1', ...ST });
+  shapes.push({ id: 'cg2', type: 'line', x1: 7, y1: 0, x2: 8, y2: 0, group: 'gc', layer: 'L1', ...ST });
+  d.shapes = shapes; S.loadJSON(d);
+  S.selectMany(['cg1', 'cg2']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, true);
+  const n = S.shapeCount(), t = document.getElementById('toast').textContent;
+  S.clearAll();
+  return { n, t };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 上限を超える複製は一部だけ追加せず、上限警告を出す',
+  capM.n === 4999 && /上限/.test(capM.t), JSON.stringify(capM));
+const ofsBad = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'oq', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }], closed: true, ...ST });
+  S.addShape({ id: 'orr', type: 'rect', x: 0, y: 0, w: 10, h: 10, ...ST });
+  S.addShape({ id: 'oac', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 10 }], closed: false, ...ST });
+  const q = S.offsetAPI.apply('oq', 6, { x: 5, y: 5 });
+  const r = S.offsetAPI.apply('orr', 6, { x: 5, y: 5 });
+  const n0 = S.shapeCount();
+  const a = S.offsetAPI.apply('oac', 2, { x: 20, y: 1 });
+  const p = S.dumpJSON().shapes.at(-1).points;
+  const X = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
+  let cross = false; for (let i = 0; i < p.length - 1; i++) for (let j = i + 2; j < p.length - 1; j++) if (X(p[i], p[i + 1], p[j], p[j + 1])) cross = true;
+  const bad = S.offsetAPI.apply('oac', 8, { x: 20, y: 1 });
+  return { q, r, n0, a, pts: p.length, cx: p[1] && p[1].x, cross, bad, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 閉じた連線/矩形の内側つぶれ(向き反転)は拒否、鋭角の内側は交点でトリムし自己交差なし、トリム不能は拒否',
+  ofsBad.q && ofsBad.r && ofsBad.n0 === 3 && ofsBad.a === '' && ofsBad.pts === 3 && Math.abs(ofsBad.cx - 59.9) < 0.1 && !ofsBad.cross && ofsBad.bad && ofsBad.n === 4, JSON.stringify(ofsBad));
+const mirImg = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  S.addShape({ id: 'mim', type: 'image', x: 10, y: 0, w: 20, h: 10, rot: 0.3, src, opacity: 1, ...ST });
+  S.select('mim');
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 10, y: 10 }, false);
+  const s = S.dumpJSON().shapes[0];
+  return { rot: s.rot, cx: s.x + s.w / 2, cy: s.y + s.h / 2 };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 画像はy=x軸でも位置(中心)のみ反転し回転は変えない',
+  Math.abs(mirImg.rot - 0.3) < 1e-12 && Math.abs(mirImg.cx - 5) < 1e-9 && Math.abs(mirImg.cy - 20) < 1e-9, JSON.stringify(mirImg));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
   // 後始末
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const KiB = 1024;
+// index.html の予算: 2026-12-04 に 640→704 KiB へ引き上げ(ミラー・オフセット・トリム等の編集機能追加分。ユーザー承認済み)
 const REQUIRED_PUBLIC_ASSETS = [
   'index.html',
   'manifest.webmanifest',
@@ -88,7 +89,7 @@ const oversizedTopLevelDocs = TOP_LEVEL_DOCS
   .filter(file => sizeOf(file) > 64 * KiB)
   .map(file => `${file} ${formatBytes(sizeOf(file))}`);
 const oversizedPublicAssets = REQUIRED_PUBLIC_ASSETS
-  .filter(file => sizeOf(file) > 640 * KiB)
+  .filter(file => sizeOf(file) > 704 * KiB)
   .map(file => `${file} ${formatBytes(sizeOf(file))}`);
 const generatedExportsTracked = GENERATED_EXPORTS.filter(file => trackedSet.has(file));
 const shortcutFilesTracked = tracked.filter(file => matchesAny(file, ['.url', '.lnk']));
@@ -107,7 +108,7 @@ check('Required public app shell assets are non-empty',
   emptyPublicAssets.length === 0,
   JSON.stringify(emptyPublicAssets));
 check('index.html stays below the mobile-friendly single-file budget',
-  sizeOf('index.html') <= 640 * KiB,
+  sizeOf('index.html') <= 704 * KiB,
   `index.html=${formatBytes(sizeOf('index.html'))}`);
 check('Service Worker stays small enough for cheap update checks',
   sizeOf('sw.js') <= 40 * KiB,

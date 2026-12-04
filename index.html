@@ -183,10 +183,10 @@
   #requestPersistentStorage { margin-right: 6px; }
   #supportDiagnosticsText { margin-top: 8px; width: 100%; min-height: 118px; box-sizing: border-box; resize: vertical; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
   #helpClose, #arrayClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
-  #netDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
-  #netDlg input, #netDlg select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-  #netDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 320px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  #netDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
+  #netDlg, #offsetDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+  #netDlg input, #netDlg select, #offsetDlg input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  #netDlg .helpcard, #offsetDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 320px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #netDlg h2, #offsetDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
   #netClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
   .toast {
     position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%);
@@ -370,6 +370,9 @@
             <button data-act="group" title="グループ化 (Ctrl+G)">⛶ 群化</button>
             <button data-act="ungroup" title="グループ解除 (Ctrl+Shift+G)">⛶̷ 解除</button>
             <button data-act="lock" title="ロック/解除">🔒 施錠</button>
+            <button data-act="mirror" title="ミラー (I)">⇋ ミラー</button>
+            <button data-act="offset" title="オフセット">⫽ オフセット</button>
+            <label style="font-size:12px"><input type="checkbox" id="mirrorKeep" checked> 元を残す</label>
           </div>
         </div>
         <div id="orderBox" style="display:none">
@@ -432,6 +435,16 @@
       </div>
     </div>
 
+    <div id="offsetDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="offsetTitle" aria-hidden="true" tabindex="-1">
+      <div class="helpcard">
+        <button id="offsetClose" title="閉じる">✕</button>
+        <h2 id="offsetTitle">⫽ オフセット</h2>
+        <label style="display:flex;justify-content:space-between;margin:6px 0">距離 <input type="number" id="ofDist" min="0" step="any" value="10" style="width:80px"> mm</label>
+        <div id="ofErr" role="alert" aria-live="polite" style="font-size:12px;color:#ef4444;min-height:16px;margin:0 0 6px"></div>
+        <button id="offsetOk" class="tbtn" style="width:100%;height:38px">作る側をクリックへ</button>
+      </div>
+    </div>
+
     <!-- 展開図 -->
     <div id="netDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="netTitle" aria-hidden="true" tabindex="-1">
       <div class="helpcard">
@@ -480,6 +493,8 @@
           <li>複数選択: 空き場所をドラッグ、Shift+クリックで追加、<b>Ctrl+A</b>で全選択</li>
           <li>変形: 単一選択で四隅=リサイズ、上の丸=回転（Shiftで直交/正方形、吸着ONで15°）</li>
           <li><b>Alt+ドラッグ</b>で複製しながら移動</li>
+          <li><b>ミラー</b>(⇋ / <b>I</b>): 軸の2点をクリック(Shiftで45°刻み)。元を残すOFFで置換。文字は向きそのまま、画像は位置のみ反転</li>
+          <li><b>オフセット</b>(⫽): 線・円・円弧・矩形・連線1つに距離を入力し作る側をクリック</li>
         </ul>
         <h3>ショートカット</h3>
         <ul>
@@ -3511,6 +3526,8 @@ let pointerShift = false;  // 直近pointerdownのShift状態
 let pointerAlt = false;    // 直近pointerdownのAlt状態(Alt+ドラッグ複製)
 let snapMarker = null;     // スナップ表示位置(world)
 let hoverScreen = null;    // 直近のカーソル位置(screen, クロスヘア用)
+let mirrorPick = null;     // ミラー軸指定中 {p1,p2}
+let offsetPick = null;     // オフセット側指定中 {id,d,pt}
 
 function setConfirmBarVisible(show) {
   const bar = safeGetElementById('confirmBar');
@@ -3518,7 +3535,7 @@ function setConfirmBarVisible(show) {
 }
 function resetTransientState() {
   draft = null; polyPts = null; chainPts = null; arcDraft = null; angleDraft = null;
-  dragMove = null; handleDrag = null; marquee = null; snapMarker = null; hoverScreen = null;
+  dragMove = null; handleDrag = null; marquee = null; snapMarker = null; hoverScreen = null; mirrorPick = null; offsetPick = null;
   setConfirmBarVisible(false);
   const input = safeGetElementById('textInput');
   if (input) { safeSetDisplay(input, 'none'); safeSetValueByElement(input, ''); }
@@ -5029,6 +5046,7 @@ function draw() {
     if (arcDraft) drawArcDraft();
     if (angleDraft) drawAngleDraft();
     if (marquee) drawMarquee();
+    if (mirrorPick || offsetPick) drawPickPreview();
     // クロスヘア(マウス操作・作図ツール時)
     if (hoverScreen && !coarsePointer && currentTool !== 'select' && currentTool !== 'erase') {
       ctx.save();
@@ -6499,6 +6517,7 @@ function zoomAt(sx, sy, factor) {
 function onToolDown(p) {
   normalizeRuntimeCollections();
   const t = toolValue();
+  if (mirrorPick || offsetPick) { pickPoint(p, true); return; }
   const w = resolvePoint(p.x, p.y);
 
   if (t === 'select') {
@@ -6667,6 +6686,7 @@ function doHandleDrag(p) {
 function onToolMove(p) {
   const t = toolValue();
 
+  if (mirrorPick || offsetPick) { pickPoint(p, false); return; }
   if (handleDrag) { doHandleDrag(p); return; }
   if (marquee) { marquee.x1 = S2Wx(p.x); marquee.y1 = S2Wy(p.y); scheduleDraw(); return; }
   if (dragMove) {
@@ -8712,6 +8732,191 @@ safeAddEventListener(arrayDlg, 'keydown', e => {
   if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); closeArrayDlg(); }
 });
 
+// ===== ミラー / オフセット =====
+// 軸a→bで反転。矩形/楕円は中心と向き、文字/画像は位置のみ(向き・絵は変えない)、他は回転を焼き込んで点を反転
+function mirrorShape(s, a, b) {
+  const L = Math.hypot(b.x - a.x, b.y - a.y);
+  if (!s || !(L > 1e-9)) return false;
+  const ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, f = 2 * Math.atan2(uy, ux), t = s.type, rot = +s.rot || 0, c = shapeCenter(s), P = Math.PI;
+  const M = (x, y) => { const dx = x - a.x, dy = y - a.y, d = dx * ux + dy * uy; return { x: a.x + 2 * d * ux - dx, y: a.y + 2 * d * uy - dy }; };
+  const W = (x, y) => { const q = rot ? rotatePt(x, y, c.x, c.y, rot) : { x, y }; return M(q.x, q.y); };
+  let h = (f - rot) % P; h = h > P / 2 ? h - P : h <= -P / 2 ? h + P : h; if (Math.abs(h) < 1e-12) h = 0; // 180°対称形の向き
+  const m = M(c.x, c.y);
+  let p = null;
+  if (t === 'line' || t === 'dim' || t === 'angle') {
+    p = { rot: 0 };
+    const ks = t === 'angle' ? ['vx', 'vy', 'x1', 'y1', 'x2', 'y2'] : ['x1', 'y1', 'x2', 'y2'];
+    for (let i = 0; i < ks.length; i += 2) { const q = W(s[ks[i]], s[ks[i + 1]]); p[ks[i]] = q.x; p[ks[i + 1]] = q.y; }
+  } else if (t === 'polyline') p = { rot: 0, points: safeArrayItems(s.points, MAX_POLYLINE_POINTS).map(q => W(q.x, q.y)) };
+  else if (t === 'rect') p = { x: m.x - s.w / 2, y: m.y - s.h / 2, rot: h };
+  else if (t === 'ellipse') p = { cx: m.x, cy: m.y, rot: h };
+  else if (t === 'circle') p = { cx: m.x, cy: m.y };
+  else if (t === 'arc') { // 回り方向が逆になるので終点側が新しい始点
+    const sw = arcSweep(s.a0, s.a1);
+    let a0 = f - s.a0 - rot - sw; a0 -= 2 * P * Math.floor(a0 / (2 * P));
+    p = { cx: m.x, cy: m.y, a0, a1: a0 + sw, rot: 0 };
+  } else if (t === 'text' || t === 'image') p = { x: s.x + m.x - c.x, y: s.y + m.y - c.y };
+  return p ? setShapePropsSafely(s, p) : false;
+}
+const mirrorTargets = () => selectedEditableShapesList().filter(isVisible); // ロック/非表示は対象外
+function mirrorSelection(a, b, keep = true) {
+  const list = mirrorTargets(), added = [];
+  if (!list.length || !a || !b || !(Math.hypot(b.x - a.x, b.y - a.y) > 1e-9)) return false;
+  if (keep && remainingShapeSlots() < list.length) { toast(`図形数の上限(${MAX_SHAPES})に達しています`); draw(); return false; } // グループ途中で切れないよう全件を事前確認
+  let ch = false;
+  for (let i = 0; i < list.length; i++) {
+    if (!keep) { ch = mirrorShape(list[i], a, b) || ch; continue; }
+    const ns = cloneShapeData(list[i]); if (!ns) continue;
+    ns.id = uid(); mirrorShape(ns, a, b);
+    if (!addShapeWithLimit(ns, !added.length)) break;
+    added.push(ns);
+  }
+  if (added.length) { remapGroups(added); setSelection(added.map(s => s.id)); ch = true; }
+  if (ch) pushHistory();
+  draw(); return ch;
+}
+function startMirror() {
+  if (!mirrorTargets().length) return;
+  offsetPick = null; mirrorPick = {};
+  toast('ミラー: 軸の2点をクリック(Shiftで45°刻み、Escで取消)'); draw();
+}
+function pickPoint(p, down) {
+  const o = offsetPick, m = mirrorPick;
+  if (o) { // 側の判定なので吸着しない
+    o.pt = { x: S2Wx(p.x), y: S2Wy(p.y) };
+    if (down) { offsetPick = null; applyOffset(o.id, o.d, o.pt); } else scheduleDraw();
+    return;
+  }
+  let q = resolvePoint(p.x, p.y);
+  if (!m.p1) { if (down) m.p1 = q; scheduleDraw(); return; }
+  if (shiftHeld || (down && pointerShift)) {
+    const len = Math.hypot(q.x - m.p1.x, q.y - m.p1.y), g = Math.round(Math.atan2(q.y - m.p1.y, q.x - m.p1.x) / (Math.PI / 4)) * Math.PI / 4;
+    q = { x: m.p1.x + len * Math.cos(g), y: m.p1.y + len * Math.sin(g) };
+  }
+  m.p2 = q;
+  if (!down || !(Math.hypot(q.x - m.p1.x, q.y - m.p1.y) > 1e-9)) { scheduleDraw(); return; }
+  const k = safeGetElementById('mirrorKeep');
+  let keep = true; try { keep = !k || !!k.checked; } catch (e) {}
+  mirrorPick = null; snapMarker = null;
+  mirrorSelection(m.p1, q, keep);
+}
+function drawPickPreview() {
+  const gs = [], m = mirrorPick, o = offsetPick;
+  if (m && m.p2) {
+    const list = mirrorTargets();
+    for (let i = 0; i < list.length; i++) { const ns = cloneShapeData(list[i]); if (ns && mirrorShape(ns, m.p1, m.p2)) gs.push(ns); }
+    ctx.save(); ctx.strokeStyle = '#f472b6'; ctx.setLineDash([6, 4]); ctx.beginPath();
+    ctx.moveTo(W2Sx(m.p1.x), W2Sy(m.p1.y)); ctx.lineTo(W2Sx(m.p2.x), W2Sy(m.p2.y)); ctx.stroke(); ctx.restore();
+  } else if (o && o.pt) {
+    const s = shapeById(o.id), g = s ? offsetGeom(s, o.d, o.pt) : '', ns = typeof g === 'string' ? null : cloneShapeData(s);
+    if (ns && setShapePropsSafely(ns, g)) gs.push(ns);
+  }
+  ctx.save(); ctx.globalAlpha = 0.5;
+  for (let i = 0; i < gs.length; i++) { delete gs[i].locked; drawShape(gs[i], false); }
+  ctx.restore();
+}
+const offsetDlg = safeGetElementById('offsetDlg');
+const OFFSET_TYPES = ['line', 'circle', 'arc', 'rect', 'polyline'];
+function shapeById(id) { const a = shapeItems(); for (let i = 0; i < a.length; i++) if (a[i] && a[i].id === id) return a[i]; return null; }
+function offsetTarget() { const l = mirrorTargets(); return selectionSize() === 1 && l.length === 1 && OFFSET_TYPES.includes(l[0].type) ? l[0] : null; }
+function closeOffsetDlg() { closeDialog(offsetDlg); }
+function openOffsetDlg(opener) {
+  if (!offsetTarget()) { toast('線・円・円弧・矩形・連線を1つ選択してください'); return; }
+  safeSetTextById('ofErr', ''); openDialog(offsetDlg, opener, safeGetElementById('ofDist'));
+}
+function runOffset() {
+  const raw = safeString(safeGetValueById('ofDist', ''), '').trim(), d = raw === '' ? NaN : Number(raw), s = offsetTarget();
+  if (!(d > 0 && d <= GEOM_COORD_MAX)) { safeSetTextById('ofErr', '距離は0より大きい数値で入力してください'); return; }
+  closeOffsetDlg(); if (!s) return;
+  mirrorPick = null; offsetPick = { id: s.id, d };
+  toast('オフセット: 作る側をクリック(Escで取消)'); draw();
+}
+// 新図形のプロパティか失敗理由。連線はマイター結合(マイター長>4dの鋭角は面取り)
+function offsetGeom(s, d, pt) {
+  const t = s.type, rot = +s.rot || 0, c = shapeCenter(s), E = 'オフセットできない形状です';
+  const collapse = '距離が大きすぎて形状がつぶれます';
+  if (t === 'circle' || t === 'arc') {
+    const r = s.r + (Math.hypot(pt.x - s.cx, pt.y - s.cy) > s.r ? d : -d);
+    return r > 1e-9 ? { r } : '半径が0以下になります';
+  }
+  if (t === 'rect') {
+    const l = rot ? rotatePt(pt.x, pt.y, c.x, c.y, -rot) : pt, k = l.x > s.x && l.x < s.x + s.w && l.y > s.y && l.y < s.y + s.h ? -d : d;
+    return s.w + 2 * k > 1e-9 && s.h + 2 * k > 1e-9 ? { x: s.x - k, y: s.y - k, w: s.w + 2 * k, h: s.h + 2 * k } : '矩形がつぶれます';
+  }
+  const src = t === 'line' ? [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }] : safeArrayItems(s.points, MAX_POLYLINE_POINTS), P = [], N = [], out = [];
+  const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  for (let i = 0; i < src.length; i++) {
+    const q = rot ? rotatePt(src[i].x, src[i].y, c.x, c.y, rot) : { x: src[i].x, y: src[i].y };
+    if (!P.length || D(q, P[P.length - 1]) > 1e-9) P.push(q);
+  }
+  const cl = t === 'polyline' && !!s.closed;
+  if (cl && P.length > 2 && D(P[0], P[P.length - 1]) <= 1e-9) P.pop();
+  const n = P.length, m = cl ? n : n - 1;
+  if (n < 2 || (cl && n < 3)) return E;
+  for (let i = 0; i < m; i++) { const a = P[i], b = P[(i + 1) % n], L = D(a, b); N.push({ x: (a.y - b.y) / L, y: (b.x - a.x) / L }); }
+  let k, A = 0, ins = false, bi = 0, bd = Infinity;
+  if (cl) { // 左法線は面積>0なら内向き
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const a = P[i], b = P[j]; A += b.x * a.y - a.x * b.y;
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) ins = !ins;
+    }
+    k = (A > 0) === ins ? d : -d;
+  } else {
+    for (let i = 0; i < m; i++) { const dd = distToSeg(pt.x, pt.y, P[i].x, P[i].y, P[i + 1].x, P[i + 1].y); if (dd < bd) { bd = dd; bi = i; } }
+    k = (pt.x - P[bi].x) * N[bi].x + (pt.y - P[bi].y) * N[bi].y >= 0 ? d : -d;
+  }
+  const off = (q, v) => ({ x: q.x + k * v.x, y: q.y + k * v.y }), V = [];
+  for (let i = 0; i < n; i++) {
+    if (!cl && (i === 0 || i === n - 1)) { V.push([off(P[i], N[i ? m - 1 : 0])]); continue; }
+    const a = N[(i - 1 + m) % m], b = N[i % m], e = 1 + a.x * b.x + a.y * b.y;
+    if (e > 2 - 1e-9) V.push([off(P[i], b)]); // 同方向の連続辺
+    else if (k * (a.x * b.y - a.y * b.x) <= 0 && e < 1 / 8) V.push([off(P[i], a), off(P[i], b)]); // 外側の鋭角は面取り
+    else if (e < 1e-12) return E;
+    else V.push([off(P[i], { x: (a.x + b.x) / e, y: (a.y + b.y) / e })]); // 内側は交点でトリム
+  }
+  for (let i = 0; i < m; i++) { // 辺の向きが反転=つぶれ
+    const u = V[i][V[i].length - 1], v = V[(i + 1) % n][0], a = P[i], b = P[(i + 1) % n];
+    if ((v.x - u.x) * (b.x - a.x) + (v.y - u.y) * (b.y - a.y) <= 0) return collapse;
+  }
+  for (let i = 0; i < V.length; i++) out.push(...V[i]);
+  if (out.length > MAX_POLYLINE_POINTS || out.some(q => !Number.isFinite(q.x + q.y))) return E;
+  if (t === 'line') return { x1: out[0].x, y1: out[0].y, x2: out[1].x, y2: out[1].y, rot: 0 };
+  // 面取りを含む出力辺を比較。閉じた連線の始辺と終辺は隣接する
+  const count = cl ? out.length : out.length - 1;
+  const side = (a, b, p) => Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+  const overlaps = (a, b, c, d) => Math.max(a, b) >= Math.min(c, d) && Math.max(c, d) >= Math.min(a, b);
+  for (let i = 0; i < count - 2; i++) {
+    const a = out[i], b = out[i + 1], end = cl && i === 0 ? count - 1 : count;
+    for (let j = i + 2; j < end; j++) {
+      const c = out[j], d = out[(j + 1) % out.length];
+      if (overlaps(a.x, b.x, c.x, d.x) && overlaps(a.y, b.y, c.y, d.y) &&
+          side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0) return collapse;
+    }
+  }
+  return { points: out, rot: 0 };
+}
+// 成功時は''、失敗時は理由(トースト表示)
+function applyOffset(id, d, pt) {
+  const s = shapeById(id), g = !s || isShapeLocked(s) || !isVisible(s) || !OFFSET_TYPES.includes(s.type) || !(d > 0) || !pt ? 'オフセットできません' : offsetGeom(s, d, pt);
+  const ns = typeof g === 'string' ? null : cloneShapeData(s);
+  if (ns) { ns.id = uid(); delete ns.group; delete ns.locked; }
+  if (!ns || !setShapePropsSafely(ns, g) || !addShapeWithLimit(ns)) {
+    if (typeof g === 'string') toast(g);
+    draw(); return typeof g === 'string' ? g : 'オフセットできません';
+  }
+  setSelection([ns.id]); pushHistory(); draw(); return '';
+}
+safeSetHandlerById('offsetClose', 'onclick', closeOffsetDlg);
+safeSetHandlerById('offsetOk', 'onclick', runOffset);
+safeAddEventListener(offsetDlg, 'click', e => { if (safeEventTarget(e) === offsetDlg) closeOffsetDlg(); });
+safeAddEventListener(offsetDlg, 'keydown', e => {
+  stopKeyPropagation(e);
+  const k = keyEventKey(e);
+  if ((keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey')) && /^[so]$/i.test(k)) { preventKeyDefault(e); return; }
+  trapFocus(offsetDlg, e);
+  if (k === 'Escape') { preventKeyDefault(e); closeOffsetDlg(); }
+  else if (k === 'Enter' && keyEventTargetTag(keyEventTarget(e)) === 'INPUT' && !keyEventFlag(e, 'isComposing') && safeProp(e, 'keyCode', 0) !== 229) { preventKeyDefault(e); runOffset(); }
+});
 // ===== 展開図(ネット)生成: 直方体・円柱・円錐 =====
 const netDlg = safeGetElementById('netDlg');
 const NET_DIM_MAX = 1000;
@@ -8947,7 +9152,7 @@ const selActions = safeGetElementById('selActions');
   const buttons = safeQueryAll(selActions, 'button[data-act]');
   for (let i = 0; i < buttons.length; i++) {
     const btn = buttons[i];
-  safeSetHandler(btn, 'onclick', () => { const a = safeGetDataset(btn, 'act', ''); if (a === 'dup') duplicateSelection(); else if (a === 'del') deleteSelection(); else if (a === 'array') openArrayDlg(btn); else if (a === 'group') groupSelection(); else if (a === 'ungroup') ungroupSelection(); else if (a === 'lock') toggleLockSelection(); });
+  safeSetHandler(btn, 'onclick', () => { const a = safeGetDataset(btn, 'act', ''); if (a === 'dup') duplicateSelection(); else if (a === 'del') deleteSelection(); else if (a === 'array') openArrayDlg(btn); else if (a === 'group') groupSelection(); else if (a === 'ungroup') ungroupSelection(); else if (a === 'lock') toggleLockSelection(); else if (a === 'mirror') startMirror(); else if (a === 'offset') openOffsetDlg(btn); });
   }
 }
 function updateSelActions() {
@@ -9035,10 +9240,19 @@ function stopKeyPropagation(event) {
 }
 
 // キーボード
+function isModalOpen() {
+  return dialogIsOpen(arrayDlg) || dialogIsOpen(netDlg) || dialogIsOpen(offsetDlg) || dialogIsOpen(helpEl);
+}
 safeAddEventListener(window, 'keydown', e => {
+  if (keyEventKey(e) !== 'Escape' || !(mirrorPick || offsetPick) || isModalOpen()) return;
+  // 入力欄やメニューにフォーカスがあっても、選択は保持して点指定だけ取り消す
+  preventKeyDefault(e); stopKeyPropagation(e);
+  mirrorPick = offsetPick = null; snapMarker = null; draw();
+}, true);
+safeAddEventListener(window, 'keydown', e => {
+  const key = keyEventKey(e), kt = keyEventTarget(e);
   // 入力欄編集中はキャンバス用ショートカットを無効化
-  if (isEditableKeyTarget(keyEventTarget(e))) return;
-  const key = keyEventKey(e);
+  if (isEditableKeyTarget(kt)) return;
   const keyLower = key.toLowerCase();
   const shift = keyEventFlag(e, 'shiftKey');
   const alt = keyEventFlag(e, 'altKey');
@@ -9047,9 +9261,10 @@ safeAddEventListener(window, 'keydown', e => {
   if (key === ' ') spaceDown = true;
   // Ctrl/Cmd+S = JSON保存、Ctrl/Cmd+O = JSON読込(ブラウザ標準の「ページを保存」「開く」を抑止)
   // モーダル表示中は図面を変更するキーを無効化(Escapeで閉じるのみ)
-  if (dialogIsOpen(arrayDlg) || dialogIsOpen(netDlg) || dialogIsOpen(helpEl)) {
+  if (isModalOpen()) {
     if (key === 'Escape') {
       if (dialogIsOpen(arrayDlg)) closeArrayDlg();
+      else if (dialogIsOpen(offsetDlg)) closeOffsetDlg();
       else if (dialogIsOpen(netDlg)) closeNetDlg();
       else toggleHelp(false);
     } else if (key === '?' && dialogIsOpen(helpEl)) { preventKeyDefault(e); toggleHelp(false); }
@@ -9081,6 +9296,7 @@ safeAddEventListener(window, 'keydown', e => {
   }
   if (key === '?') { preventKeyDefault(e); toggleHelp(); return; }
   if (!mod && (key === 'f' || key === 'F')) { preventKeyDefault(e); fitView(); return; }
+  if (!mod && !alt && keyLower === 'i' && toolValue() === 'select') { preventKeyDefault(e); startMirror(); return; }
   // ツール切替(単独キー)
   if (!mod && !alt && TOOL_KEYS[keyLower]) { preventKeyDefault(e); activateTool(TOOL_KEYS[keyLower]); }
   if (key === 'Enter' && polyPts) commitPoly(false);
@@ -14766,6 +14982,8 @@ window.SimpleCAD = {
   orderAPI: { reorder: reorderSelection },
   groupAPI: { group: groupSelection, ungroup: ungroupSelection },
   lockAPI: { toggle: toggleLockSelection },
+  mirrorAPI: { start: startMirror, apply: mirrorSelection, shape: mirrorShape },
+  offsetAPI: { open: openOffsetDlg, apply: applyOffset },
   layerAPI: { add: addLayer, del: deleteLayer, moveSel: moveSelectionToActive, render: renderLayers, toggle: toggleLayers, ensure: ensureLayers },
   transformAPI: { handleGeom, scaleShapeAbout, shapeExtent, shapeCenter },
     historyAPI: { stats: historyStats },
