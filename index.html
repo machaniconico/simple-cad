@@ -179,6 +179,11 @@
   .lrow button.off { opacity: .35; }
   .lrow .lname { flex: 1; background: none; border: 1px solid transparent; color: var(--text); border-radius: 6px; padding: 3px 5px; font-size: 12px; min-width: 0; }
   .lrow .lname:focus { border-color: var(--line); background: var(--panel2); outline: none; }
+  .lrow { flex-wrap: wrap; }
+  .lrow .lname { min-width: 60px; }
+  .lrow .lcol { width: 26px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; }
+  .lrow .lwid { width: 52px; } .lrow .ldash { max-width: 64px; }
+  .lrow .lwid, .lrow .ldash { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; font-size: 11px; padding: 2px 3px; }
   .lrow .ldot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); cursor: pointer; flex: 0 0 auto; }
   .lrow.active .ldot { border-color: var(--accent); background: var(--accent); }
   /* モーダル(ヘルプ/配列) */
@@ -335,6 +340,7 @@
         <div id="fillSwatches" role="group" aria-label="塗りプリセット"></div>
         <label>線幅 <input type="range" id="pWidth" min="1" max="10" step="0.5" value="2"><span id="pWidthVal" style="width:22px;text-align:right">2</span></label>
         <label>線種 <select id="pDash"><option value="solid">実線</option><option value="dashed">破線</option><option value="dotted">点線</option></select></label>
+        <label class="chk"><input type="checkbox" id="pByLayer"> レイヤー準拠</label>
         <label>字高 <input type="number" id="pFont" min="1" step="1" value="16"> mm</label>
         <label>辺数 <input type="number" id="pSides" min="3" max="60" step="1" value="6"></label>
         <hr style="border-color:var(--line)">
@@ -2377,7 +2383,43 @@ function uniqueGroupId() {
 }
 
 // ---- レイヤー ユーティリティ ----
-function defaultLayers() { return [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false }]; }
+function defaultLayers() { return [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false, stroke: '#000000', strokeWidth: 2, dash: 'solid' }]; }
+// レイヤー既定様式(ByLayer)。図形の byLayer はビット和 1=色, 2=線幅, 4=線種 で、立つ項目はレイヤー値の写しを保持する
+const BYLAYER_KEYS = ['stroke', 'strokeWidth', 'dash'];
+// 「レイヤー準拠」チェック(DOM のみの状態。保存・履歴に入れない)。ON なら作図ツールの新規図形は byLayer=7
+function byLayerChecked() { return safeProp(safeGetElementById('pByLayer'), 'checked', false) === true; }
+function byLayerNew() { return byLayerChecked() ? { byLayer: 7 } : null; }
+function byLayerValue(v) { return Number.isInteger(v) && v >= 1 && v <= 7 ? v : 0; }
+function safeDashValue(v, fallback = 'solid') { return safeListIncludes(['solid', 'dashed', 'dotted'], v) ? v : fallback; }
+// レイヤー色: safeColor に加え 5/7 桁の16進(CSS で無効)も拒否
+function layerColorValue(v, fallback) { const c = safeColor(v, fallback); return /^#(?:[0-9a-f]{5}|[0-9a-f]{7})$/i.test(c) ? fallback : c; }
+// 線幅は有限の数値と数値文字列だけ受け付ける
+function layerWidthValue(v, fallback) {
+  if (typeof v === 'string') v = v.trim();
+  else if (typeof v !== 'number') return fallback;
+  return clampNumber(v, STYLE_STROKE_WIDTH_MIN, STYLE_STROKE_WIDTH_MAX, fallback);
+}
+function layerStyleFrom(l) {
+  return {
+    stroke: layerColorValue(safeProp(l, 'stroke', '#000000'), '#000000'),
+    strokeWidth: layerWidthValue(safeProp(l, 'strokeWidth', 2), 2),
+    dash: safeDashValue(safeProp(l, 'dash', 'solid')),
+  };
+}
+// byLayer のビットが立つ項目をレイヤー値へ同期(値が違う時だけ代入)。代入できなければ false
+function syncShapeByLayer(s, l) {
+  const bl = byLayerValue(safeProp(s, 'byLayer', 0));
+  if (!bl || !l) return true;
+  try {
+    for (let b = 0; b < 3; b++) {
+      const k = BYLAYER_KEYS[b], v = l[k];
+      if ((bl & (1 << b)) && s[k] !== v) { s[k] = v; if (s[k] !== v) return false; }
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
 function cleanLayerName(v, fallback) {
   const s = safeString(v == null ? '' : v, '').trim();
   return (s || fallback).slice(0, MAX_LAYER_NAME_CHARS);
@@ -3491,6 +3533,8 @@ function normalizeLayerRecordsInPlace() {
       layer.name = cleanLayerName(safeProp(layer, 'name', 'レイヤー' + (i + 1)), 'レイヤー' + (i + 1));
       layer.visible = boolValue(safeProp(layer, 'visible', true), true);
       layer.locked = boolValue(safeProp(layer, 'locked', false), false);
+      const st = layerStyleFrom(layer);
+      for (let k = 0; k < 3; k++) { const key = BYLAYER_KEYS[k]; if (layer[key] !== st[key]) layer[key] = st[key]; }
     } catch (e) {
       return false;
     }
@@ -3509,13 +3553,18 @@ function layerIdSetFromLayers(layers) {
 function repairShapeLayerReferences(firstLayerId, layerIds) {
   let ok = true;
   const shapes = shapeItems();
+  const layers = layerItems(), byId = new Map();
+  for (let i = 0; i < layers.length; i++) byId.set(safeProp(layers[i], 'id', ''), layers[i]);
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
     if (!s || typeof s !== 'object') continue;
-    const layer = safeProp(s, 'layer', '');
+    let layer = safeProp(s, 'layer', '');
     if (!layer || !layerIds.has(layer)) {
       try { s.layer = firstLayerId; } catch (e) { ok = false; }
+      layer = firstLayerId;
     }
+    // 不変条件: byLayer のビットが立つ項目は所属レイヤーの値と一致させる
+    if (!syncShapeByLayer(s, byId.get(layer))) ok = false;
   }
   return ok;
 }
@@ -4285,6 +4334,7 @@ function shapeMetadataNeedsSanitize(s) {
   if (safeLineJoin(s.lineJoin, 'round') !== s.lineJoin) return true;
   if (safeMiterLimit(s.miterLimit, 4) !== s.miterLimit) return true;
   if (s.locked != null && typeof s.locked !== 'boolean') return true;
+  if ('byLayer' in s && !byLayerValue(s.byLayer)) return true;
   if (s.type === 'text' && typeof s.text !== 'string') return true;
   return false;
 }
@@ -4636,6 +4686,8 @@ function sanitizeShape(s, idFactory = uid) {
     };
     if (groupValue != null) { const group = cleanId(groupValue); if (group) base.group = group; }
     if (shapeLockedFlag(s)) base.locked = true;
+    const bl = byLayerValue(safeProp(s, 'byLayer', 0));
+    if (bl) base.byLayer = bl;
     switch (type) {
       case 'line': case 'dim':
         return { ...base, type, x1: geomNum(safeProp(s, 'x1', 0)), y1: geomNum(safeProp(s, 'y1', 0)), x2: geomNum(safeProp(s, 'x2', 0)), y2: geomNum(safeProp(s, 'y2', 0)) };
@@ -4745,6 +4797,7 @@ function sanitizeLayers(arr) {
         name: cleanLayerName(safeProp(l, 'name', 'レイヤー' + (i + 1)), 'レイヤー' + (i + 1)),
         visible: boolValue(safeProp(l, 'visible', true), true),
         locked: boolValue(safeProp(l, 'locked', false), false),
+        ...layerStyleFrom(l),
       };
     }
     // layer id重複は一意化(getLayer取り違え防止)。カウンタ付与で必ず前進(無限ループ防止)
@@ -4761,7 +4814,7 @@ function sanitizeLayers(arr) {
 }
 const SHAPE_TYPE_LIST = ['line', 'dim', 'rect', 'circle', 'ellipse', 'arc', 'polyline', 'angle', 'text', 'image'];
 const SHAPE_TYPES = setFromList(SHAPE_TYPE_LIST);
-const SHAPE_COMMON_KEY_LIST = ['id', 'type', 'layer', 'stroke', 'fill', 'strokeWidth', 'dash', 'dashOffset', 'lineCap', 'lineJoin', 'miterLimit', 'rot', 'group', 'locked'];
+const SHAPE_COMMON_KEY_LIST = ['id', 'type', 'layer', 'stroke', 'fill', 'strokeWidth', 'dash', 'dashOffset', 'lineCap', 'lineJoin', 'miterLimit', 'rot', 'group', 'locked', 'byLayer'];
 const SHAPE_COMMON_KEYS = setFromList(SHAPE_COMMON_KEY_LIST);
 const SHAPE_TYPE_KEY_LISTS = {
   line: ['x1', 'y1', 'x2', 'y2'],
@@ -4787,7 +4840,7 @@ const SHAPE_TYPE_KEYS = {
   text: setFromList(SHAPE_TYPE_KEY_LISTS.text),
   image: setFromList(SHAPE_TYPE_KEY_LISTS.image),
 };
-const LAYER_KEY_LIST = ['id', 'name', 'visible', 'locked'];
+const LAYER_KEY_LIST = ['id', 'name', 'visible', 'locked', 'stroke', 'strokeWidth', 'dash'];
 const LAYER_KEYS = setFromList(LAYER_KEY_LIST);
 function layerPropNeedsPlainData(l, key) {
   if (!(key in l)) return false;
@@ -6950,7 +7003,7 @@ function onToolUp(p) {
   const layerId = activeLayerForCreate();
   if (!layerId) { draw(); return; }
   const currentStyle = normalizeStyle();
-  const sty = () => ({ stroke: currentStyle.stroke, strokeWidth: currentStyle.strokeWidth, fill: currentStyle.fill, dash: currentStyle.dash, layer: layerId });
+  const sty = () => ({ stroke: currentStyle.stroke, strokeWidth: currentStyle.strokeWidth, fill: currentStyle.fill, dash: currentStyle.dash, layer: layerId, ...byLayerNew() });
   let newShape = null;
 
   if (s.type === 'line' || s.type === 'dim') {
@@ -7002,7 +7055,7 @@ function commitPoly(closed) {
       if (!last || last.x !== p.x || last.y !== p.y) points.push({ x: p.x, y: p.y });
     }
     if (points.length >= 2 && addShapeWithLimit({ id: uid(), type: 'polyline', points, closed: !!closed,
-      stroke: currentStyle.stroke, strokeWidth: currentStyle.strokeWidth, fill: currentStyle.fill, dash: currentStyle.dash, layer: layerId })) pushHistory();
+      stroke: currentStyle.stroke, strokeWidth: currentStyle.strokeWidth, fill: currentStyle.fill, dash: currentStyle.dash, layer: layerId, ...byLayerNew() })) pushHistory();
   }
   polyPts = null; snapMarker = null;
   setConfirmBarVisible(false);
@@ -7109,7 +7162,7 @@ function commitChain() {
       const a = chainPts[i], b = chainPts[i + 1];
       if (Math.hypot(b.x - a.x, b.y - a.y) < 0.01) continue;
       if (!addShapeWithLimit({ id: uid(), type: 'dim', x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-        stroke: '#fbbf24', strokeWidth: 1.5, fill: null, dash: 'solid', layer: layerId }, added === 0)) break;
+        stroke: '#fbbf24', strokeWidth: 1.5, fill: null, dash: 'solid', layer: layerId, ...byLayerNew() }, added === 0)) break;
       added++;
     }
     if (added) pushHistory();
@@ -7188,7 +7241,7 @@ function commitTextEditor() {
     if (!layerId) { textEditTarget = null; textEditPos = null; draw(); return; }
     const currentStyle = normalizeStyle();
     if (addShapeWithLimit({ id: uid(), type: 'text', x: textEditPos.x, y: textEditPos.y, text: nextText,
-      fontSize: currentStyle.fontSize, stroke: currentStyle.stroke, layer: layerId })) pushHistory();
+      fontSize: currentStyle.fontSize, stroke: currentStyle.stroke, layer: layerId, ...byLayerNew() })) pushHistory();
   }
   textEditTarget = null; textEditPos = null;
   draw();
@@ -7219,7 +7272,7 @@ function handleArcTap(w) {
       if (!layerId) { arcDraft = null; draw(); return; }
       const currentStyle = normalizeStyle();
       if (addShapeWithLimit({ id: uid(), type: 'arc', cx: arcDraft.cx, cy: arcDraft.cy, r: arcDraft.r, a0: arcDraft.a0, a1: arcDraft.a1,
-        stroke: currentStyle.stroke, strokeWidth: currentStyle.strokeWidth, fill: null, dash: currentStyle.dash, layer: layerId })) pushHistory();
+        stroke: currentStyle.stroke, strokeWidth: currentStyle.strokeWidth, fill: null, dash: currentStyle.dash, layer: layerId, ...byLayerNew() })) pushHistory();
     }
     arcDraft = null;
   }
@@ -7256,7 +7309,7 @@ function handleAngleTap(w) {
     if (!layerId) { angleDraft = null; draw(); return; }
     if (addShapeWithLimit({ id: uid(), type: 'angle', vx: angleDraft.vx, vy: angleDraft.vy,
       x1: angleDraft.x1, y1: angleDraft.y1, x2: angleDraft.x2, y2: angleDraft.y2,
-      stroke: '#fbbf24', strokeWidth: 1.5, fill: null, dash: 'solid', layer: layerId })) pushHistory();
+      stroke: '#fbbf24', strokeWidth: 1.5, fill: null, dash: 'solid', layer: layerId, ...byLayerNew() })) pushHistory();
   }
   angleDraft = null;
 }
@@ -7352,13 +7405,24 @@ function setShapePropsSafely(shape, props) {
     if (!shape || typeof shape !== 'object' || !props || typeof props !== 'object') return false;
     const id = safeString(safeProp(shape, 'id', ''), '');
     if (!id) return false;
-  const keys = safeOwnKeys(props);
+  const allKeys = safeOwnKeys(props), keys = [];
+  // byLayer 指定は正規化して置換、様式の明示指定は対応ビットを解除(0 ならキー削除)
+  const prevBl = byLayerValue(safeProp(shape, 'byLayer', 0));
+  let bl = prevBl, clear = 0;
+  for (let i = 0; i < allKeys.length; i++) {
+    const k = allKeys[i], b = BYLAYER_KEYS[0] === k ? 1 : BYLAYER_KEYS[1] === k ? 2 : BYLAYER_KEYS[2] === k ? 4 : 0;
+    if (k === 'byLayer') { bl = byLayerValue(safeProp(props, 'byLayer', 0)); clear = -1; }
+    else { keys[keys.length] = k; if (clear >= 0) clear |= b; }
+  }
+  if (clear > 0) bl &= ~clear;
+  const setBl = t => { if (bl) t.byLayer = bl; else delete t.byLayer; };
   try {
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
       shape[key] = props[key];
     }
-    let applied = true;
+    if (bl !== prevBl || 'byLayer' in shape !== !!bl) setBl(shape);
+    let applied = byLayerValue(safeProp(shape, 'byLayer', 0)) === bl;
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
       if (safeProp(shape, key, undefined) !== props[key]) { applied = false; break; }
@@ -7379,6 +7443,7 @@ function setShapePropsSafely(shape, props) {
       const key = keys[i];
       fresh[key] = props[key];
     }
+    setBl(fresh);
     const clean = sanitizeShape(fresh);
     if (!clean) return false;
     if (index >= 0) {
@@ -7622,21 +7687,18 @@ safeSetHandlerById('btnApply', 'onclick', () => {
   if (!selectionSize()) { toast('図形を選択してください'); return; }
   const currentStyle = normalizeStyle();
   const targets = selectedEditableShapesList();
+  // レイヤー準拠 ON: 色・線幅・線種はパネル値でなく byLayer=7(写しは snapshot 時の ensureLayers で同期)
+  const sty = byLayerChecked() ? { byLayer: 7 } : { stroke: currentStyle.stroke, strokeWidth: currentStyle.strokeWidth, dash: currentStyle.dash };
   let changed = false;
   for (let i = 0; i < targets.length; i++) {
     const s = targets[i];
     const type = safeProp(s, 'type', '');
     if (type === 'dim') continue;
     if (type === 'text') {
-      changed = setShapePropsSafely(s, { stroke: currentStyle.stroke, fontSize: currentStyle.fontSize }) || changed;
+      changed = setShapePropsSafely(s, sty.byLayer ? { byLayer: 7, fontSize: currentStyle.fontSize } : { stroke: currentStyle.stroke, fontSize: currentStyle.fontSize, byLayer: 0 }) || changed;
       continue;
     }
-    changed = setShapePropsSafely(s, {
-      stroke: currentStyle.stroke,
-      strokeWidth: currentStyle.strokeWidth,
-      fill: currentStyle.fill,
-      dash: currentStyle.dash,
-    }) || changed;
+    changed = setShapePropsSafely(s, { ...sty, fill: currentStyle.fill }) || changed;
   }
   if (changed) { pushHistory(); draw(); }
   else draw();
@@ -7669,7 +7731,7 @@ function layerForUiAction(layerId) {
   return layer;
 }
 function layerPropKeysFromProps(props) {
-  const candidates = ['id', 'name', 'visible', 'locked'];
+  const candidates = LAYER_KEY_LIST;
   const keys = [];
   for (let i = 0; i < candidates.length; i++) {
     const key = candidates[i];
@@ -7709,6 +7771,7 @@ function setLayerPropsSafely(layer, props) {
       name: cleanLayerName(safeProp(current, 'name', fallbackName), fallbackName),
       visible: boolValue(safeProp(current, 'visible', true), true),
       locked: boolValue(safeProp(current, 'locked', false), false),
+      ...layerStyleFrom(current),
     };
     for (let i = 0; i < keys.length; i++) fresh[keys[i]] = props[keys[i]];
     const clean = sanitizeLayers([fresh]);
@@ -7749,6 +7812,22 @@ function renameLayerFromUi(layerId, input, fallbackName) {
   if (!setLayerPropsSafely(layer, { name: next })) return false;
   pushHistory();
   renderLayers();
+  return true;
+}
+// レイヤー様式の変更(UI とテストフック共通)。指定キーだけ、不正値は現在値維持・線幅は範囲へ丸め。無変更/不在は false で履歴を積まない
+function setLayerStyle(layerId, props) {
+  const layer = layerForUiAction(safeString(layerId, ''));
+  if (!layer || !props || typeof props !== 'object') return false;
+  const cur = layerStyleFrom(layer), next = {}, before = snapshot(); // アクティブ切替など履歴外の変化を含めた直前状態を undo 先にする
+  if (safeHasOwn(props, 'stroke')) next.stroke = layerColorValue(safeProp(props, 'stroke', null), cur.stroke);
+  if (safeHasOwn(props, 'strokeWidth')) next.strokeWidth = layerWidthValue(safeProp(props, 'strokeWidth', null), cur.strokeWidth);
+  if (safeHasOwn(props, 'dash')) next.dash = safeDashValue(safeProp(props, 'dash', null), cur.dash);
+  let n = 0;
+  for (let i = 0; i < 3; i++) { const k = BYLAYER_KEYS[i]; if (k in next && next[k] === cur[k]) delete next[k]; else if (k in next) n++; }
+  if (!n || !setLayerPropsSafely(layer, next)) { renderLayers(); return false; }
+  if (commitHistoryFrom(before)) releaseModLatchOnce();
+  renderLayers();
+  draw();
   return true;
 }
 function renderLayers() {
@@ -7822,7 +7901,26 @@ function renderLayers() {
       safeSetHandler(del, 'onclick', () => deleteLayer(layerId));
     }
 
-    safeAppend(row, dot, vis, lock, name, del);
+    // 様式(色・線幅・線種)は change でのみ確定
+    const st = layerStyleFrom(l);
+    const styleCtl = (tag, cls, label, key, attrs, value) => {
+      const el = safeCreateElement(tag);
+      if (!el) return null;
+      safeSetAttr(el, 'class', cls);
+      safeSetAttr(el, 'aria-label', layerName + 'の' + label);
+      safeSetAttr(el, 'title', label);
+      for (const a in attrs) safeSetAttr(el, a, attrs[a]);
+      const opts = tag === 'select' ? ['solid', '実線', 'dashed', '破線', 'dotted', '点線'] : [];
+      for (let k = 0; k < opts.length; k += 2) { const o = safeCreateElement('option'); if (o) { safeSetAttr(o, 'value', opts[k]); safeSetText(o, opts[k + 1]); safeAppend(el, o); } }
+      safeSetValueByElement(el, String(value));
+      safeSetHandler(el, 'onchange', () => { setLayerStyle(layerId, { [key]: safeGetValueByElement(el, '') }); });
+      return el;
+    };
+    const col = styleCtl('input', 'lcol', '色', 'stroke', { type: 'color' }, st.stroke);
+    const wid = styleCtl('input', 'lwid', '線幅', 'strokeWidth', { type: 'number', min: '0.1', max: '1000', step: '0.1' }, st.strokeWidth);
+    const dash = styleCtl('select', 'ldash', '線種', 'dash', {}, st.dash);
+
+    safeAppend(row, dot, vis, lock, name, col, wid, dash, del);
     builtRows = safeAppend(layerListEl, row) || builtRows;
   }
   return builtRows;
@@ -7834,7 +7932,7 @@ function addLayer() {
   const id = 'L' + (nextLayerId++);
   const nextLayers = [];
   for (let i = 0; i < layers.length; i++) nextLayers[nextLayers.length] = layers[i];
-  nextLayers[nextLayers.length] = { id, name: cleanLayerName('', 'レイヤー' + (layers.length + 1)), visible: true, locked: false };
+  nextLayers[nextLayers.length] = { id, name: cleanLayerName('', 'レイヤー' + (layers.length + 1)), visible: true, locked: false, ...layerStyleFrom(null) };
   safeSetStateValue('layers', nextLayers);
   setActiveLayerId(id);
   pushHistory(); renderLayers();
@@ -10427,6 +10525,7 @@ function dxfExportLayerInfo(shapes) {
       name,
       visible: layer ? boolValue(safeProp(layer, 'visible', true), true) : true,
       locked: layer ? boolValue(safeProp(layer, 'locked', false), false) : false,
+      ...layerStyleFrom(layer),
     });
   };
   for (let i = 0; i < layers.length; i++) {
@@ -10545,12 +10644,17 @@ function buildDXF() {
     e(0, 'LTYPE'); e(2, name); e(70, 0); e(3, desc); e(72, 65); e(73, pattern.length); e(40, total.toFixed(4));
     for (let i = 0; i < pattern.length; i++) { e(49, Number(pattern[i]).toFixed(4)); e(74, 0); }
   };
+  // byLayer のビットが立つ項目は BYLAYER(62=256 / 6=BYLAYER / 370=-1)で書く
   const writeEntityStyle = s => {
+    const bl = byLayerValue(safeProp(s, 'byLayer', 0));
     const color = dxfExportColorInfo(safeProp(s, 'stroke', '#000'));
-    if (color.aci != null) e(62, color.aci);
-    if (color.trueColor != null) e(420, color.trueColor);
-    e(6, dxfExportLineType(safeProp(s, 'dash', 'solid')));
-    e(370, dxfExportLineweight(safeProp(s, 'strokeWidth', 1)));
+    if (bl & 1) e(62, 256);
+    else {
+      if (color.aci != null) e(62, color.aci);
+      if (color.trueColor != null) e(420, color.trueColor);
+    }
+    e(6, bl & 4 ? 'BYLAYER' : dxfExportLineType(safeProp(s, 'dash', 'solid')));
+    e(370, bl & 2 ? -1 : dxfExportLineweight(safeProp(s, 'strokeWidth', 1)));
   };
   // 回転を反映した実world座標
   const tp = (s, x, y) => {
@@ -10594,7 +10698,11 @@ function buildDXF() {
     e(0, 'TABLE'); e(2, 'LAYER'); e(70, layerInfo.entries.length);
     for (let i = 0; i < layerInfo.entries.length; i++) {
       const layer = layerInfo.entries[i];
-      e(0, 'LAYER'); e(2, layer.name); e(70, layer.locked ? 4 : 0); e(62, layer.visible ? 7 : -7); e(6, 'CONTINUOUS');
+      // 色は ACI に一致すればその番号、しなければ 7 + 420(TrueColor)。非表示は色番号を負にする
+      const color = dxfExportColorInfo(layer.stroke), aci = color.aci != null ? color.aci : 7;
+      e(0, 'LAYER'); e(2, layer.name); e(70, layer.locked ? 4 : 0); e(62, layer.visible ? aci : -aci);
+      if (color.trueColor != null) e(420, color.trueColor);
+      e(6, dxfExportLineType(layer.dash)); e(370, dxfExportLineweight(layer.strokeWidth));
     }
   e(0, 'ENDTAB');
   e(0, 'ENDSEC');
@@ -10603,7 +10711,7 @@ function buildDXF() {
     const s = shapes[si];
     const layer = layerInfo.nameFor(s);
     if (s.type === 'line' || s.type === 'dim') {
-      const dimStyle = s.type === 'dim' ? { ...s, dash: 'solid' } : s;
+      const dimStyle = s.type === 'dim' ? { ...s, dash: 'solid', byLayer: 0 } : s; // 寸法は常に明示コード
       const a = tp(s, s.x1, s.y1), b = tp(s, s.x2, s.y2); line(dimStyle, layer, a.x, a.y, b.x, b.y);
       if (s.type === 'dim') {
         const segments = dimensionArrowSegments(s);
@@ -12575,11 +12683,6 @@ function dxfDimensionVisualShapes(c, blocks, layerColors = null, layerDashes = n
   return dxfExpandInsert(ins, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths);
 }
 dxfDimensionVisualShapes.copyCodes = [8, 62, 420, 6, 370];
-function dxfDimensionShapes(c, blocks, layerColors = null, layerDashes = null, ltypeDashes = null, layerStrokeWidths = null) {
-  const visual = dxfDimensionVisualShapes(c, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths);
-  if (visual.length) return visual;
-  return dxfDimensionFallbackShape(c, layerColors, layerDashes, ltypeDashes, layerStrokeWidths);
-}
   function dxfToShape(type, c, layerColors = null, layerDashes = null, ltypeDashes = null, layerStrokeWidths = null, imageDefs = null, underlayDefs = null) {
     if (!dxfEntityVisible(c)) return null;
     const g = (code, idx = 0) => { const a = c[code]; return a && a[idx] != null ? a[idx] : undefined; };
@@ -13254,9 +13357,11 @@ function parseDXF(text) {
     const preferModelSpace = spaceUsage.model && spaceUsage.paper;
     const includeImportEntity = c => dxfEntityVisible(c) && (!preferModelSpace || !dxfEntityPaperSpace(c));
       let section = '', pendingSection = false, cur = null, curType = null, poly = null, pendingInsert = null, pendingAttrs = [], skipPendingInsertAttrs = false;
-  const addParsedShape = sh => {
+  // top: ENTITIES 直下の図形(INSERT 展開・INSERT 付属の ATTRIB は除く)。読込時の byLayer 判定の対象
+  const addParsedShape = (sh, top) => {
     dxfForEachShapeItem(sh, item => {
       if (shapes.length >= MAX_SHAPES) { rep.cap++; return; }
+      if (top) item._dxfTop = 1;
       shapes.push(item);
     });
     };
@@ -13280,7 +13385,7 @@ function parseDXF(text) {
       pendingInsert = null;
     };
   const finishPoly = () => {
-    dxfForEachArrayItem(dxfPolylineShapes(poly), sh => { addParsedShape(sh); });
+    dxfForEachArrayItem(dxfPolylineShapes(poly), sh => { addParsedShape(sh, 1); });
     poly = null;
   };
   const flush = () => {
@@ -13309,13 +13414,21 @@ function parseDXF(text) {
           if (sh) {
             sh._layerName = (cur[8] || [])[0];
             if (pendingInsert && !skipPendingInsertAttrs) pendingAttrs.push(sh);
-          else if (!skipPendingInsertAttrs) addParsedShape(sh);
+          else if (!skipPendingInsertAttrs) addParsedShape(sh, 1);
           }
         } else if (curType === 'DIMENSION') {
-          const sh = includeImportEntity(cur) ? dxfDimensionShapes(cur, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths) : null;
-          if (sh) addParsedShape(sh); else if (includeImportEntity(cur)) skip(curType);
+          if (includeImportEntity(cur)) {
+            const visual = dxfDimensionVisualShapes(cur, blocks, layerColors, layerDashes, ltypeDashes, layerStrokeWidths);
+            if (visual.length) addParsedShape(visual);
+            else {
+              // 寸法から直接生成した図形はすべてレイヤー準拠の判定対象にする
+              const fallback = dxfDimensionFallbackShape(cur, layerColors, layerDashes, ltypeDashes, layerStrokeWidths);
+              if (fallback) addParsedShape(fallback, 1);
+              else skip(curType);
+            }
+          }
       } else {
-        const sh = includeImportEntity(cur) ? dxfToShape(curType, cur, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, imageDefs, underlayDefs) : null; if (sh) { dxfAssignLayerName(sh, (cur[8] || [])[0]); addParsedShape(sh); } else if (includeImportEntity(cur)) skip(curType);
+        const sh = includeImportEntity(cur) ? dxfToShape(curType, cur, layerColors, layerDashes, ltypeDashes, layerStrokeWidths, imageDefs, underlayDefs) : null; if (sh) { dxfAssignLayerName(sh, (cur[8] || [])[0]); addParsedShape(sh, 1); } else if (includeImportEntity(cur)) skip(curType);
       }
     cur = null; curType = null;
   };
@@ -14420,7 +14533,10 @@ function parseSVG(text) {
     const raw = kind === 'dxf' ? parseDXF(text) : kind === 'svg' ? parseSVG(text) : null;
     if (!raw) throw new Error('未対応の形式');
     // DXFのレイヤー名(code 8)を SimpleCAD レイヤーへマップ(無ければ作成。'0'=既定はアクティブ層)
-    const dxfLayerStates = kind === 'dxf' ? dxfLayerStateMap(dxfLines(text)) : null;
+    const dxfLs = kind === 'dxf' ? dxfLines(text) : null;
+    const dxfLayerStates = dxfLs ? dxfLayerStateMap(dxfLs) : null;
+    // DXF の LAYER 表の色・線幅・線種(新規作成するレイヤーの様式)
+    const dxfLayerStyle = dxfLs ? [dxfLayerColorMap(dxfLs), dxfLayerStrokeWidthMap(dxfLs), dxfLayerDashMap(dxfLs, dxfLtypeDashMap(dxfLs))] : null;
     const nameToId = new Map();
     const createdDxfLockedLayerIds = new Set();
     const existingLayers = layerItems();
@@ -14449,7 +14565,8 @@ function parseSVG(text) {
             const layers = layerItems();
             const nextLayers = [];
             for (let li = 0; li < layers.length; li++) nextLayers[nextLayers.length] = layers[li];
-            nextLayers[nextLayers.length] = { id, name: nm, visible, locked };
+            const key = safeString(r._layerName, '').trim(); // LAYER 表は切り詰め前の名前で引く
+            nextLayers[nextLayers.length] = { id, name: nm, visible, locked, ...layerStyleFrom({ stroke: dxfLayerStyle[0].get(key), strokeWidth: dxfLayerStyle[1].get(key), dash: dxfLayerStyle[2].get(key) }) };
             safeSetStateValue('layers', nextLayers);
             nameToId.set(nm, id);
             if (locked) createdDxfLockedLayerIds.add(id);
@@ -14466,6 +14583,16 @@ function parseSVG(text) {
         if (!layerId) { warnedLockedLayer = true; continue; }
       }
       r.layer = layerId; delete r._layerName;
+      // ENTITIES 直下で BYLAYER 指定かつ解決値が配置先レイヤーの値と一致する項目だけ byLayer にする(見た目は常に従来どおり)
+      const pl = r._dxfTop && getLayer(layerId);
+      if (pl) {
+        // 比較は図形・レイヤーとも正規化後の値で行う(#000 と #000000、省略された線幅=既定 2 など)
+        const ps = layerStyleFrom(pl), rs = sanitizeShape({ ...r, type: 'line', id: 'x' }) || {};
+        const hex = c => safeString(c, '').toLowerCase().replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/, '#$1$1$2$2$3$3');
+        r.byLayer = (r._dxfColorMode === 'bylayer' && hex(rs.stroke) === hex(ps.stroke) ? 1 : 0)
+          | (r._dxfStrokeWidthMode === 'bylayer' && rs.strokeWidth === ps.strokeWidth ? 2 : 0)
+          | (r._dxfDashMode === 'bylayer' && rs.dash === ps.dash ? 4 : 0);
+      }
       const ns = sanitizeShape(r); if (ns && addShapeWithLimit(ns, added === 0)) added++;
     }
   if (added) { bumpNextId(); pushHistory(); fitView(); draw(); autosave(); if (typeof layersPanelOpen === 'function' && layersPanelOpen()) renderLayers(); }
@@ -15641,7 +15768,7 @@ window.SimpleCAD = {
   mirrorAPI: { start: startMirror, apply: mirrorSelection, shape: mirrorShape },
   offsetAPI: { open: openOffsetDlg, apply: applyOffset },
   trimAPI: { start: startEditPick, trim: trimAt, extend: extendAt, corner: cornerLines },
-  layerAPI: { add: addLayer, del: deleteLayer, moveSel: moveSelectionToActive, render: renderLayers, toggle: toggleLayers, ensure: ensureLayers },
+  layerAPI: { add: addLayer, del: deleteLayer, moveSel: moveSelectionToActive, render: renderLayers, toggle: toggleLayers, ensure: ensureLayers, setStyle: setLayerStyle },
   transformAPI: { handleGeom, scaleShapeAbout, shapeExtent, shapeCenter },
     historyAPI: { stats: historyStats },
     imageCacheAPI: { stats: imageCacheStats },

@@ -7142,7 +7142,7 @@ check('実行時に循環/未知プロパティが混入しても保存前に除
   runtimeSerializableSanitize.dumpedHasExtras === false &&
   runtimeSerializableSanitize.storedHasExtras === false &&
   JSON.stringify(runtimeSerializableSanitize.shapeKeys) === JSON.stringify(['dash', 'dashOffset', 'fill', 'h', 'id', 'layer', 'lineCap', 'lineJoin', 'miterLimit', 'rot', 'stroke', 'strokeWidth', 'type', 'w', 'x', 'y'].sort()) &&
-  JSON.stringify(runtimeSerializableSanitize.layerKeys) === JSON.stringify(['id', 'locked', 'name', 'visible']) &&
+  JSON.stringify(runtimeSerializableSanitize.layerKeys) === JSON.stringify(['dash', 'id', 'locked', 'name', 'stroke', 'strokeWidth', 'visible']) &&
   JSON.stringify(runtimeSerializableSanitize.gridKeys) === JSON.stringify(['iso', 'osnap', 'show', 'snap', 'step']) &&
   JSON.stringify(runtimeSerializableSanitize.uiKeys) === JSON.stringify(['light', 'precision']),
   JSON.stringify(runtimeSerializableSanitize));
@@ -7384,7 +7384,7 @@ const throwingLayerIdGetterSanitize = await page.evaluate(() => {
 check('レイヤーのid getterが壊れていても既定IDで復旧し図形所属を保持する',
   throwingLayerIdGetterSanitize.dumpOk === true &&
   throwingLayerIdGetterSanitize.layers.length === 2 &&
-  JSON.stringify(throwingLayerIdGetterSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Broken ID Layer', visible: true, locked: false }) &&
+  JSON.stringify(throwingLayerIdGetterSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Broken ID Layer', visible: true, locked: false, stroke: '#000000', strokeWidth: 2, dash: 'solid' }) &&
   throwingLayerIdGetterSanitize.activeLayer === 'L2' &&
   throwingLayerIdGetterSanitize.shapeLayer === 'L2' &&
   throwingLayerIdGetterSanitize.plainId === true,
@@ -8274,7 +8274,7 @@ check('レイヤーのname/visible/locked getterが壊れていても既定値�
   throwingLayerMetaSanitize.activeLayer === 'L2' &&
   throwingLayerMetaSanitize.shapeLayer === 'L2' &&
   throwingLayerMetaSanitize.layers.length === 2 &&
-  JSON.stringify(throwingLayerMetaSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'レイヤー2', visible: true, locked: false }),
+  JSON.stringify(throwingLayerMetaSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'レイヤー2', visible: true, locked: false, stroke: '#000000', strokeWidth: 2, dash: 'solid' }),
   JSON.stringify(throwingLayerMetaSanitize));
 const throwingLayerSetterSanitize = await page.evaluate(() => {
   window.SimpleCAD.loadJSON({
@@ -8320,7 +8320,7 @@ check('レイヤーのsetterが例外を投げてもプレーンなレイヤー�
   throwingLayerSetterSanitize.activeLayer === 'L2' &&
   throwingLayerSetterSanitize.shapeLayer === 'L2' &&
   throwingLayerSetterSanitize.layers.length === 2 &&
-  JSON.stringify(throwingLayerSetterSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'Setter Layer', visible: false, locked: true }),
+  JSON.stringify(throwingLayerSetterSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'Setter Layer', visible: false, locked: true, stroke: '#000000', strokeWidth: 2, dash: 'solid' }),
   JSON.stringify(throwingLayerSetterSanitize));
 const throwingShapeLayerSetterSanitize = await page.evaluate(() => {
   window.SimpleCAD.loadJSON({
@@ -8471,7 +8471,7 @@ check('継承プロパティ由来のレイヤーもプレーンなレイヤー�
   inheritedLayerPropSanitize.activeLayer === 'L2' &&
   inheritedLayerPropSanitize.shapeLayer === 'L2' &&
   inheritedLayerPropSanitize.ownId === true &&
-  JSON.stringify(inheritedLayerPropSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Inherited Layer', visible: true, locked: false }),
+  JSON.stringify(inheritedLayerPropSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Inherited Layer', visible: true, locked: false, stroke: '#000000', strokeWidth: 2, dash: 'solid' }),
   JSON.stringify(inheritedLayerPropSanitize));
 // 全図形が非表示レイヤーのときのエクスポートは安全に空
 await page.evaluate(() => {
@@ -27876,6 +27876,161 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
       hits.layers !== 'none' && hits.props !== 'none' && hits.ids.join(',') === 'modS,modA', JSON.stringify(hits));
     await mp.close();
   }
+}
+// ===== レイヤー様式(ByLayer) レビュー指摘の回帰テスト =====
+{
+  const lsp = await page.context().browser().newPage();
+  await lsp.goto(page.url());
+  await lsp.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.loadJSON === 'function', null, { timeout: 5000 });
+  const lsLoad = (data) => lsp.evaluate(d => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 10, nextLayerId: 3, activeLayer: 'L1', ...d });
+  }, data);
+  const lsLine = (id, layer, extra = {}) => ({ id, type: 'line', layer, x1: 0, y1: 0, x2: 100, y2: 0, stroke: '#ff0000', strokeWidth: 1.5, dash: 'dashed', fill: null, dashOffset: 0, lineCap: 'round', lineJoin: 'round', miterLimit: 4, rot: 0, ...extra });
+  // 1. レイヤー線幅の数値変換が例外を投げても、そのレイヤーの線幅だけ既定値にしてレイヤー構成とロックを保つ
+  const lsBadWidth = await lsp.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    let error = '';
+    try {
+      S.loadJSON(JSON.parse(JSON.stringify({ format: j.format, units: j.units, version: j.version, nextId: 3, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: true, stroke: '#ff0000', strokeWidth: 0, dash: 'dashed' }],
+        shapes: [{ id: 's1', type: 'line', layer: 'L2', x1: 0, y1: 0, x2: 10, y2: 0, stroke: '#ff0000', strokeWidth: 2, dash: 'solid' }] }).replace('"strokeWidth":0', '"strokeWidth":{"toString":null}')));
+    } catch (e) { error = String(e && e.message); }
+    const st = S.state;
+    return { error, layers: st.layers.map(l => [l.id, l.locked, l.stroke, l.strokeWidth, l.dash]), shapeLayer: st.shapes[0] && st.shapes[0].layer };
+  });
+  check('レイヤー様式: 不正なレイヤー線幅(数値変換で例外)は線幅だけ既定値になりレイヤーとロックを保つ',
+    lsBadWidth.error === '' && JSON.stringify(lsBadWidth.layers) === JSON.stringify([['L1', false, '#000000', 2, 'solid'], ['L2', true, '#ff0000', 2, 'dashed']]) && lsBadWidth.shapeLayer === 'L2',
+    JSON.stringify(lsBadWidth));
+  // 2/3. DXF 読込: 様式コード省略の既定値や長いレイヤー名でも、レイヤー様式を取り込みエンティティは byLayer=7 になる
+  const lsDxf = (name, layerCodes) => lsp.evaluate(({ name, layerCodes }) => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 1, nextLayerId: 2, activeLayer: 'L1', layers: [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false }], shapes: [] });
+    const pairs = [[0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'], [0, 'LAYER'], [2, name], [70, 0], ...layerCodes, [0, 'ENDTAB'], [0, 'ENDSEC'],
+      [0, 'SECTION'], [2, 'ENTITIES'], [0, 'LINE'], [8, name], [10, 0], [20, 0], [11, 10], [21, 0], [0, 'ENDSEC'], [0, 'EOF']];
+    S.importVector(pairs.flatMap(p => [String(p[0]), String(p[1])]).join('\n'), 'dxf');
+    const st = S.state, sh = st.shapes[0], l = sh && st.layers.find(x => x.id === sh.layer);
+    return { layer: l && [l.name.length, l.stroke, l.strokeWidth, l.dash], shape: sh && [sh.stroke, sh.strokeWidth, sh.dash, sh.byLayer] };
+  }, { name, layerCodes });
+  const lsDxfDefault = await lsDxf('WALL', []);
+  check('レイヤー様式: DXF読込で様式コード省略のレイヤーとLINEは既定様式のまま byLayer=7 になる',
+    JSON.stringify(lsDxfDefault) === JSON.stringify({ layer: [4, '#000000', 2, 'solid'], shape: ['#000000', 2, 'solid', 7] }), JSON.stringify(lsDxfDefault));
+  const lsDxfLong = await lsDxf('界'.repeat(101), [[62, 1], [6, 'DASHED'], [370, 150]]);
+  check('レイヤー様式: DXF読込で長いレイヤー名(切り詰め)でもLAYER表の様式を取り込みLINEは byLayer=7 になる',
+    JSON.stringify(lsDxfLong) === JSON.stringify({ layer: [100, '#ff0000', 1.5, 'dashed'], shape: ['#ff0000', 1.5, 'dashed', 7] }), JSON.stringify(lsDxfLong));
+  // 4. レイヤー準拠 OFF の「選択へ適用」は文字の準拠も外し、以後のレイヤー線種変更に追従しない
+  await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false, stroke: '#ff0000', strokeWidth: 1.5, dash: 'dashed' }],
+    shapes: [{ ...lsLine('s1', 'L1', { byLayer: 7 }), type: 'text', x: 0, y: 0, text: 'T', fontSize: 16, align: 'left', x1: undefined, y1: undefined, x2: undefined, y2: undefined }] });
+  const lsTextOff = await lsp.evaluate(() => {
+    const S = window.SimpleCAD;
+    document.getElementById('pByLayer').checked = false;
+    S.select('s1');
+    document.getElementById('btnApply').click();
+    const applied = S.dumpJSON().shapes[0].byLayer;
+    S.layerAPI.setStyle('L1', { dash: 'dotted' });
+    const t = S.state.shapes[0];
+    return { applied: applied === undefined ? 'none' : applied, dash: t.dash, has: 'byLayer' in t };
+  });
+  check('レイヤー様式: 準拠OFFの選択へ適用で文字の byLayer が外れレイヤー線種変更に追従しない',
+    lsTextOff.applied === 'none' && lsTextOff.dash === 'dashed' && lsTextOff.has === false, JSON.stringify(lsTextOff));
+  // 5. レイヤー様式変更の undo は様式だけを戻し、アクティブレイヤーは変えない。5 桁の16進色は拒否する
+  await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }], shapes: [] });
+  const lsUndoActive = await lsp.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.layerAPI.render();
+    document.querySelector('#layerList .ldot[aria-label="Bをアクティブにする"]').click();
+    const changed = S.layerAPI.setStyle('L2', { stroke: '#00ff00' });
+    S.undo();
+    const bad = S.layerAPI.setStyle('L1', { stroke: '#12345' });
+    return { changed, active: S.state.activeLayer, stroke: S.state.layers[1].stroke, bad, l1: S.state.layers[0].stroke };
+  });
+  check('レイヤー様式: 様式変更の undo はアクティブレイヤーを変えず、5桁の16進色は拒否される',
+    JSON.stringify(lsUndoActive) === JSON.stringify({ changed: true, active: 'L2', stroke: '#000000', bad: false, l1: '#000000' }), JSON.stringify(lsUndoActive));
+  const lsWidth = await lsp.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = strokeWidth => S.loadJSON({ ...j, layers: [{ id: 'L1', name: 'A', strokeWidth }], shapes: [] });
+    const width = () => S.state.layers[0].strokeWidth;
+    const invalid = [false, true, '', '   ', [5], { toString: null }, {}, null, NaN, Infinity, 'Infinity', '5mm'].map(value => {
+      load(3);
+      const changed = S.layerAPI.setStyle('L1', { strokeWidth: value });
+      const kept = width(), undone = S.undo();
+      load(JSON.parse(JSON.stringify(value)));
+      return { changed, kept, undone, loaded: width() };
+    });
+    load(3);
+    const valid = [' 5 ', -2, ' 5000 '].map(value => [S.layerAPI.setStyle('L1', { strokeWidth: value }), width()]);
+    return { invalid, valid };
+  });
+  check('レイヤー様式: 不正な線幅は履歴を積まず、JSON読込では既定値になる',
+    lsWidth.invalid.every(v => v.changed === false && v.kept === 3 && v.undone === false && v.loaded === 2) &&
+    JSON.stringify(lsWidth.valid) === '[[true,5],[true,0.1],[true,1000]]', JSON.stringify(lsWidth));
+  await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [] });
+  const lsDim = await lsp.evaluate(() => {
+    const S = window.SimpleCAD;
+    const dxf = [
+      [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'],
+      [0, 'LAYER'], [2, 'DIMS'], [70, 0], [62, 1], [6, 'DASHED'], [370, 150], [0, 'ENDTAB'], [0, 'ENDSEC'],
+      [0, 'SECTION'], [2, 'BLOCKS'], [0, 'BLOCK'], [2, '*D1'], [10, 0], [20, 0],
+      [0, 'DIMENSION'], [8, '0'], [70, 1], [13, 0], [23, 10], [14, 5], [24, 10], [0, 'ENDBLK'], [0, 'ENDSEC'],
+      [0, 'SECTION'], [2, 'ENTITIES'],
+      [0, 'DIMENSION'], [8, 'DIMS'], [70, 1], [13, 0], [23, 0], [14, 5], [24, 0],
+      [0, 'DIMENSION'], [8, 'DIMS'], [2, '*D1'], [70, 33], [0, 'ENDSEC'], [0, 'EOF'],
+    ].flat().join('\n');
+    const added = S.importVector(dxf, 'dxf');
+    const layer = S.state.layers.find(l => l.name === 'DIMS');
+    const styles = () => S.state.shapes.map(s => [s.type, s.layer === layer?.id, s.stroke, s.strokeWidth, s.dash, s.byLayer ?? 0]);
+    const before = styles();
+    const changed = S.layerAPI.setStyle(layer?.id, { stroke: '#0000ff', strokeWidth: 4, dash: 'dotted' });
+    return { added, before, changed, after: styles() };
+  });
+  check('レイヤー様式: DXF直下の寸法は準拠し、匿名ブロック内の寸法は明示様式を保つ',
+    JSON.stringify(lsDim) === JSON.stringify({ added: 2,
+      before: [['dim', true, '#ff0000', 1.5, 'dashed', 7], ['dim', true, '#ff0000', 1.5, 'dashed', 0]], changed: true,
+      after: [['dim', true, '#0000ff', 4, 'dotted', 7], ['dim', true, '#ff0000', 1.5, 'dashed', 0]] }), JSON.stringify(lsDim));
+  const lsFallbackDim = async (type, points) => {
+    await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [] });
+    return lsp.evaluate(({ type, points }) => {
+      const S = window.SimpleCAD;
+      const dxf = [
+        [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'],
+        [0, 'LAYER'], [2, 'DIMS'], [70, 0], [62, 1], [6, 'DASHED'], [370, 150], [0, 'ENDTAB'], [0, 'ENDSEC'],
+        [0, 'SECTION'], [2, 'ENTITIES'], [0, 'DIMENSION'], [8, 'DIMS'], [70, type], ...points, [0, 'ENDSEC'], [0, 'EOF'],
+      ].flat().join('\n');
+      S.importVector(dxf, 'dxf');
+      const layer = S.state.layers.find(l => l.name === 'DIMS');
+      return S.state.shapes.map(s => [s.type, s.layer === layer?.id, s.stroke, s.strokeWidth, s.dash, s.byLayer ?? 0]);
+    }, { type, points });
+  };
+  const lsAngularDim = await lsFallbackDim(5, [[13, 50], [23, 0], [14, 30], [24, 20], [15, 30], [25, 0]]);
+  check('レイヤー様式: 匿名ブロックのないDXF角度寸法はレイヤー様式に準拠する',
+    JSON.stringify(lsAngularDim) === JSON.stringify([['angle', true, '#ff0000', 1.5, 'dashed', 7]]), JSON.stringify(lsAngularDim));
+  const lsOrdinateDim = await lsFallbackDim(6, [[13, 10], [23, 20], [14, 16], [24, 28]]);
+  check('レイヤー様式: 匿名ブロックのないDXF座標寸法は引出線と文字がレイヤー様式に準拠する',
+    JSON.stringify(lsOrdinateDim) === JSON.stringify([
+      ['line', true, '#ff0000', 1.5, 'dashed', 7], ['text', true, '#ff0000', 1.5, 'dashed', 7],
+    ]), JSON.stringify(lsOrdinateDim));
+  const lsMobile = await page.context().browser().newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await lsMobile.goto(page.url());
+  await lsMobile.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.loadJSON === 'function', null, { timeout: 5000 });
+  await lsMobile.evaluate(() => document.getElementById('btnLayers').click());
+  const lsShift = lsMobile.locator('#modS'), lsWidthInput = lsMobile.locator('#layerList .lwid');
+  const lsCommitWidth = async (taps, width) => {
+    for (let i = 0; i < taps; i++) await lsShift.tap();
+    const armed = await lsShift.getAttribute('aria-pressed');
+    await lsWidthInput.fill(width);
+    await lsWidthInput.press('Tab');
+    const after = await lsShift.evaluate(el => [el.getAttribute('aria-pressed'), el.classList.contains('lock')]);
+    const committed = await lsMobile.evaluate(() => window.SimpleCAD.state.layers[0].strokeWidth);
+    return [armed, ...after, committed];
+  };
+  const lsLatchOnce = await lsCommitWidth(1, '3');
+  await lsMobile.evaluate(() => window.SimpleCAD.undo());
+  const lsLatchLocked = await lsCommitWidth(2, '4');
+  const lsLatchStates = [lsLatchOnce, lsLatchLocked];
+  check('レイヤー様式: 390pxで線幅を確定すると1回押しの⇧が解除され固定は保たれる',
+    JSON.stringify(lsLatchStates) === '[["true","false",false,3],["true","true",true,4]]', JSON.stringify(lsLatchStates));
+  await lsMobile.close();
+  await lsp.close();
 }
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 

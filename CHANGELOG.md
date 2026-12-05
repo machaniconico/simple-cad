@@ -8,6 +8,7 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Added
 
+- レイヤー既定様式と ByLayer(レイヤー準拠): レイヤーごとに色・線幅・線種を持ち、レイヤーパネルの各行で変更できます(確定ごとに 1 回の取り消し単位)。プロパティの「レイヤー準拠」を ON にすると「選択へ適用」と作図ツールの新規図形がレイヤー様式に追従し(寸法への適用は従来どおり対象外)、色スウォッチなど明示指定した項目だけ追従を外します。保存形式のバージョンは 1 のままで、旧ファイルは見た目そのままで開けます。DXF 書き出しは LAYER 表に色・線種・線幅を、追従項目を BYLAYER(62=256 / 6=BYLAYER / 370=-1)で出力し、DXF 取り込みは LAYER 表の様式を新規レイヤーへ入れ、ENTITIES 直下で BYLAYER 指定かつ配置先レイヤーと同じ値の項目だけ追従にします。
 - Touch modifier keys: on touch devices (`pointer: coarse`) or narrow screens, a small `⇧拘束` / `⎇複製` button pair appears at the bottom of the canvas. `⇧` acts as Shift (line/dimension 45° steps, square rectangle/circle ellipse, mirror axis 45° steps, temporary ortho release, add-to-selection) and `⎇` acts as Alt (drag to duplicate). One tap applies until the next committed shape or edit (pointer, numeric entry, Enter, polyline finish) and is also cleared by a tool change, Escape, or Undo/Redo; a second tap locks it (orange outline), a third tap releases; state is exposed via `aria-pressed`. Latches are cleared and ignored while the group is hidden (wide mouse layout). While the group is shown, the property and layer panels stop above it.
 - Object snap kinds: perpendicular (foot of the perpendicular from the previous drawing point to a line, polyline segment, or rectangle edge), tangent (from the previous point to a circle or arc), and nearest (closest point on a line, segment, rectangle edge, circle, or arc; lower priority than the other kinds). A "スナップの種類" list under the object-snap checkbox toggles 端点/中点/中心/交点/垂線/近接点/接線 individually (defaults: all on except 近接点); the object-snap checkbox stays the master switch. Saved per device in localStorage (`simplecad.osnapKinds.v1`), not in drawings. The snap marker shows a per-kind glyph and name.
 - DXF import report: after importing a DXF, the notice shows the imported shape count, entities skipped as unsupported by type (e.g. `未対応 2: MLEADER×1, 3DSOLID×1`), including unsupported entities inside block definitions (counted once per definition, shown as `TYPE(ブロック)`), and entities dropped by the shape limit (including the rest of array INSERTs cut off at the limit).
@@ -60,5 +61,6 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Known Limitations
 
+- 「レイヤー準拠」チェックは保存されず、開き直すと OFF に戻ります。旧版で保存し直すとレイヤー様式と追従の設定は失われます(見た目は保たれます)。DXF を同名の既存レイヤーへ取り込む時は DXF 側の見た目を優先し、異なる項目は明示値になります。INSERT 付属の ATTRIB と展開図などの生成機能の図形は追従しません。
 - 展開図の円錐ののりしろ幅は母線長の1/2が上限です(例: R=6, H=8 で 6 mm を指定すると 5 mm になります)。
 - DXF書き出しでは、終角と始角の差が全周(2π)との差で約1e-9 rad未満のほぼ全周の円弧をCIRCLEとして書き出します。
