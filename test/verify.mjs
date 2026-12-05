@@ -27190,7 +27190,7 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   check('スナップ: 直交で点が拘束されて接点から外れるときは接線マーカーを出さない(線は(100,0)-(25,0))',
     JSON.stringify(rv.orthoTexts) === '[]' && JSON.stringify(rv.orthoLine) === '[100,0,25,0]', JSON.stringify(rv));
   // 近接点のみ有効: 線分・円弧の範囲外では端点に吸着、平行線が多くても近い線を見落とさない
-  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan']) await kind(k); await kind('near');
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan', 'quad']) await kind(k); await kind('near');
   await prep([{ id: 'nl', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 }, { id: 'na', type: 'arc', cx: 200, cy: 0, r: 50, a0: 0, a1: Math.PI / 2 }], 'select');
   rv.nearEnd = await sv(-2, 1); rv.nearArc = await sv(250, -2.6);
   await prep([...Array.from({ length: 48 }, (_, i) => ({ id: 'pl' + i, type: 'line', x1: 0, y1: -(7 + i * 5 / 47), x2: 100, y2: -(7 + i * 5 / 47) })), { id: 'pz', type: 'line', x1: 0, y1: 1, x2: 100, y2: 1 }], 'line');
@@ -27206,7 +27206,7 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   await kind('near'); await kind('tan');
   { const [ax, ay] = await w2c(100, 0), [bx, by] = await w2c(26, 42); await drawDrag(page, mbox, ax, ay, bx, by); }
   const fullTan = (await line())[0];
-  for (const k of ['end', 'mid', 'cen', 'int', 'perp']) await kind(k);
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'quad']) await kind(k);
   check('スナップ: DXFの全周円弧に近接点と接点で吸着',
     fullArc[1] === 1 && JSON.stringify(fullNear) === '[35.36,35.36,"near"]' && JSON.stringify(fullTan) === '[100,0,25,43.3]', JSON.stringify({ fullArc, fullNear, fullTan }));
   // 壊れた種類設定は既定値に戻し、空(すべてOFF)は有効な選択として保持
@@ -29019,6 +29019,122 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   check('寸法文字: rot=πのSVG文字は(-90°,90°]に正規化され、保存データは変えない',
     ok && Math.abs(rv[0].stored - Math.PI) < 1e-9, JSON.stringify(rv));
   await pg.close();
+}
+// --- 四半円点スナップ / 作図中の長さ入力(カーソル方向) ---
+{
+  const OSK = 'simplecad.osnapKinds.v1', qe = [];
+  page.on('pageerror', e => qe.push(e.message));
+  const prep = (shapes) => page.evaluate(([shapes, ST]) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('line'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: true, iso: false }); for (let i = 0; i < shapes.length; i++) S.addShape({ ...ST, ...shapes[i] }); S.draw(); }, [shapes, ST]);
+  const sv = (x, y) => page.evaluate(([x, y]) => { const v = window.SimpleCAD.state.view; const o = window.SimpleCAD.resolvePoint(x * v.scale + v.offsetX, y * v.scale + v.offsetY); return o && [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || '']; }, [x, y]);
+  const chk = (k) => page.evaluate((k) => { const i = document.querySelector(`[data-osk="${k}"]`); return i ? i.checked : null; }, k);
+  const reload = async () => { await page.reload(); await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 }); };
+  const q = {};
+  q.defaultOn = await chk('quad');
+  await prep([{ id: 'qc', type: 'circle', cx: 0, cy: 0, r: 50 }]);
+  q.c0 = await sv(51, 1); q.c270 = await sv(1, -49);
+  await prep([{ id: 'qr', type: 'circle', cx: 0, cy: 0, r: 50, rot: Math.PI / 4 }]);
+  q.cRot = await sv(51, 1);
+  await prep([{ id: 'qe', type: 'ellipse', cx: 0, cy: 0, rx: 40, ry: 20, rot: Math.PI / 6 }]);
+  q.eMaj = await sv(35, 20.5); q.eMin = await sv(-10.5, 17); q.eOld = await sv(41, 1);
+  await prep([{ id: 'qa', type: 'arc', cx: 0, cy: 0, r: 50, a0: Math.PI / 6, a1: Math.PI * 2 / 3 }]);
+  q.aIn = await sv(1, 49); q.aOut = await sv(-49, 1);
+  q.noArr = await page.evaluate(() => {
+    const P = Array.prototype, keep = [P.map, P.filter, P.push], bad = () => { throw new Error('array method used'); };
+    const S = window.SimpleCAD, v = S.state.view;
+    P.map = bad; P.filter = bad; P.push = bad;
+    try { const o = S.resolvePoint(1 * v.scale + v.offsetX, 49 * v.scale + v.offsetY); return o ? [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || ''] : null; } catch (e) { return String(e); } finally { P.map = keep[0]; P.filter = keep[1]; P.push = keep[2]; }
+  });
+  check('四半円点: 円は0/90/180/270°(world軸、rotは無視)、回転楕円は回転後の軸端点、円弧は範囲内の点だけに吸着(既定ON)',
+    q.defaultOn === true && JSON.stringify(q.c0) === '[50,0,"quad"]' && JSON.stringify(q.c270) === '[0,-50,"quad"]' && JSON.stringify(q.cRot) === '[50,0,"quad"]' &&
+    JSON.stringify(q.eMaj) === '[34.64,20,"quad"]' && JSON.stringify(q.eMin) === '[-10,17.32,"quad"]' && q.eOld[2] === '' &&
+    JSON.stringify(q.aIn) === '[0,50,"quad"]' && q.aOut[2] === '', JSON.stringify(q));
+  check('四半円点: Array.prototype の map/filter/push が例外を投げても吸着できる', JSON.stringify(q.noArr) === '[0,50,"quad"]', JSON.stringify(q.noArr));
+  await page.evaluate(() => document.querySelector('[data-osk="quad"]').click());
+  await prep([{ id: 'qc', type: 'circle', cx: 0, cy: 0, r: 50 }]);
+  q.off = await sv(51, 1); q.offChk = await chk('quad'); q.stored = await page.evaluate((k) => localStorage.getItem(k), OSK);
+  await reload(); q.reloadOff = await chk('quad'); q.reloadEnd = await chk('end');
+  await page.evaluate((k) => localStorage.setItem(k, 'end,mid,cen'), OSK); await reload(); q.oldEnd = [await chk('quad'), await chk('end'), await chk('int')];
+  await page.evaluate((k) => localStorage.setItem(k, 'mid,cen'), OSK); await reload(); q.oldNoEnd = [await chk('quad'), await chk('mid')];
+  await prep([{ id: 'qc', type: 'circle', cx: 0, cy: 0, r: 50 }]); q.oldNoEndSnap = await sv(51, 1);
+  await page.evaluate((k) => localStorage.removeItem(k), OSK); await reload(); q.reset = await chk('quad');
+  check('四半円点: OFFで吸着しない(保存値に-quad、再読み込み後もOFF)、quadのない旧保存値はエラーなく読め端点ONなら四半円点もON',
+    q.off[2] === '' && q.offChk === false && typeof q.stored === 'string' && q.stored.split(',').indexOf('-quad') >= 0 && q.reloadOff === false && q.reloadEnd === true &&
+    JSON.stringify(q.oldEnd) === '[true,true,false]' && JSON.stringify(q.oldNoEnd) === '[false,true]' && q.oldNoEndSnap[2] === '' && q.reset === true && qe.length === 0, JSON.stringify({ q, qe }));
+  // 長さ入力: 始点の後に数値だけ打つとカーソル方向にその長さ
+  const shp = () => page.evaluate(() => { const r = v => Math.round(v * 1e4) / 1e4, a = window.SimpleCAD.dumpJSON().shapes, o = []; for (let i = 0; i < a.length; i++) { const s = a[i]; if (s.type === 'line') o[o.length] = [r(s.x1), r(s.y1), r(s.x2), r(s.y2)]; else if (s.type === 'polyline') { const p = []; for (let j = 0; j < s.points.length; j++) p[j] = [r(s.points[j].x), r(s.points[j].y)]; o[o.length] = p; } } return o; });
+  const setup = async (tool) => { await page.evaluate((t) => { const S = window.SimpleCAD; S.clearAll(); S.setTool(t); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: false, iso: false }); S.draw(); }, tool); const [cx, cy] = await w2c(-20, 20); await page.mouse.move(mbox.x + cx, mbox.y + cy); await page.focus('#cv'); };
+  const typeNum = async (t) => { await page.keyboard.type(t); await page.keyboard.press('Enter'); };
+  const mv = async (x, y) => { const [cx, cy] = await w2c(x, y); await page.mouse.move(mbox.x + cx, mbox.y + cy); };
+  const err = () => page.evaluate(() => (document.getElementById('numErr') || {}).textContent || '');
+  const ortho = (on) => page.evaluate((on) => { const c = document.getElementById('cOrtho'); if (c.checked !== on) { c.checked = on; c.dispatchEvent(new Event('change')); } }, on);
+  const L = {}, h = Math.round(100 / Math.SQRT2 * 1e4) / 1e4;
+  await ortho(false);
+  await setup('line'); await typeNum('0,0'); await mv(10, 10); await typeNum('100'); L.line = await shp();
+  await setup('polyline'); await typeNum('0,0'); await mv(100, 0); await typeNum('100'); await mv(130, 40); await typeNum('50'); await page.keyboard.press('Enter'); L.poly = await shp();
+  await setup('line'); await typeNum('0,0'); await mv(30, 10); await typeNum('@3,4'); L.rel = await shp();
+  await ortho(true);
+  await setup('line'); await typeNum('0,0'); await mv(30, 10); await typeNum('50'); L.ortho = await shp();
+  await ortho(false);
+  await setup('line'); await typeNum('0,0'); await page.keyboard.down('Shift'); await mv(10, 6); await page.keyboard.up('Shift'); await typeNum('100'); L.shift = await shp();
+  await setup('line'); await typeNum('0,0'); await mv(10, 10); await typeNum('-5'); L.negErr = await err(); L.negOpen = await page.evaluate(() => getComputedStyle(document.getElementById('numBox')).display !== 'none');
+  await page.keyboard.press('Escape'); await typeNum('0'); L.zeroErr = await err(); await page.keyboard.press('Escape'); L.bad = await shp();
+  await page.keyboard.press('Escape');
+  check('長さ入力: 線(0,0)でカーソル(10,10)方向に100→(70.71,70.71)、連線の2辺目もカーソル方向、@dx,dyは従来どおり',
+    JSON.stringify(L.line) === JSON.stringify([[0, 0, h, h]]) && JSON.stringify(L.poly) === '[[[0,0],[100,0],[130,40]]]' && JSON.stringify(L.rel) === '[[0,0,3,4]]', JSON.stringify(L));
+  check('長さ入力: 直交ONは水平/垂直に、Shiftで45°拘束したプレビューの方向に、負・0の長さはインラインエラーで図形なし',
+    JSON.stringify(L.ortho) === '[[0,0,50,0]]' && JSON.stringify(L.shift) === JSON.stringify([[0, 0, h, h]]) &&
+    L.negErr.length > 0 && L.negOpen && L.zeroErr.length > 0 && JSON.stringify(L.bad) === '[]', JSON.stringify(L));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
+// --- レビュー指摘の回帰: 円弧端の四半円点 / すべてOFFの保存値 / 負の極座標長さ ---
+{
+  const OSK = 'simplecad.osnapKinds.v1', KS = ['end', 'mid', 'cen', 'int', 'perp', 'near', 'tan', 'quad'], r = {};
+  const setKinds = (on) => page.evaluate(([KS, on]) => { for (let i = 0; i < KS.length; i++) { const b = document.querySelector(`[data-osk="${KS[i]}"]`); if (b.checked !== (on.indexOf(KS[i]) >= 0)) b.click(); } }, [KS, on]);
+  const getKinds = () => page.evaluate((KS) => { const o = []; for (let i = 0; i < KS.length; i++) o[i] = document.querySelector(`[data-osk="${KS[i]}"]`).checked; return o; }, KS);
+  const reload = async () => { await page.reload(); await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 }); };
+  await setKinds(['quad']);
+  r.arc = await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('line'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: true, iso: false }); S.addShape({ ...ST, id: 'ra', type: 'arc', cx: 0, cy: 0, r: 50, a0: Math.PI / 6, a1: Math.PI / 2 }); const v = S.state.view, o = S.resolvePoint(1 * v.scale + v.offsetX, 49 * v.scale + v.offsetY); return o && [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || '']; }, ST);
+  check('四半円点: 30°→90°の円弧は終点(0,50)にも吸着(端の丸め誤差を許容)', JSON.stringify(r.arc) === '[0,50,"quad"]', JSON.stringify(r.arc));
+  await setKinds([]); r.stored = await page.evaluate((k) => localStorage.getItem(k), OSK);
+  await reload(); r.allOff = await getKinds();
+  await page.evaluate((k) => localStorage.setItem(k, 'end,tan'), OSK); await reload(); r.old = await getKinds();
+  await page.evaluate((k) => localStorage.removeItem(k), OSK); await reload();
+  check('スナップ種類: すべてOFFは空文字で保存(旧版でもすべてOFF)、再読み込み後もquadを含めすべてOFF、quadのない旧保存値は端点ONならquadもON',
+    r.stored === '' && JSON.stringify(r.allOff) === '[false,false,false,false,false,false,false,false]' && JSON.stringify(r.old) === '[true,false,false,false,false,false,true,true]', JSON.stringify(r));
+  await page.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('line'); Object.assign(S.state.grid, { snap: false, osnap: false, iso: false }); S.draw(); });
+  await page.focus('#cv'); await page.keyboard.type('0,0'); await page.keyboard.press('Enter'); await page.keyboard.type('-5<0'); await page.keyboard.press('Enter');
+  r.polErr = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); r.polShapes = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.length);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  check('数値入力: 負の長さの極座標 -5<0 はインラインエラーで図形なし', r.polErr === '長さは正の数で入力してください' && r.polShapes === 0, JSON.stringify(r));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
+{
+  await page.evaluate((style) => {
+    const S = window.SimpleCAD;
+    S.clearAll();
+    S.setTool('line');
+    Object.assign(S.state.view, { scale: 200, offsetX: 500, offsetY: 300 });
+    Object.assign(S.state.grid, { snap: false, osnap: true, iso: false });
+    S.addShape({ ...style, id: 'largeArc', type: 'arc', cx: -1e8, cy: 0, r: 1e8, a0: 9e-10, a1: 0.3 });
+  }, ST);
+  // A line starting at (0, 1e8) has a tangent candidate at (0, 0).
+  await page.focus('#cv');
+  await page.keyboard.type('0,100000000');
+  await page.keyboard.press('Enter');
+  const snaps = await page.evaluate(() => {
+    const S = window.SimpleCAD, v = S.state.view, checks = document.querySelectorAll('[data-osk]');
+    const kinds = ['near', 'quad', 'tan'], result = {};
+    for (const kind of kinds) {
+      for (const checkbox of checks) {
+        if (checkbox.checked !== (checkbox.dataset.osk === kind)) checkbox.click();
+      }
+      const point = S.resolvePoint(v.offsetX, v.offsetY);
+      result[kind] = [point.x, point.y, point.k || ''];
+    }
+    return result;
+  });
+  check('Large-radius arc rejects near, quad, and tan snaps outside its sweep',
+    JSON.stringify(snaps) === '{"near":[0,0,""],"quad":[0,0,""],"tan":[0,0,""]}', JSON.stringify(snaps));
 }
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
