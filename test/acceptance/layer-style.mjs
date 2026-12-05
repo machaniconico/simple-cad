@@ -1137,7 +1137,7 @@ for (const c of checks) {
       page.on('dialog', d => d.accept());
       await page.goto(url);
       await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 10000 });
-      await page.evaluate(() => window.SimpleCAD.clearAll());
+      await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.onboardAPI.dismiss(false); }); // 初回案内カードを隠す(フラグは保存しない)
       arg.page = page;
     }
     await withTimeout(c.fn(arg), c.timeoutMs || 3700000, c.id);

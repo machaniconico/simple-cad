@@ -199,11 +199,18 @@
   #requestPersistentStorage { margin-right: 6px; }
   #supportDiagnosticsText { margin-top: 8px; width: 100%; min-height: 118px; box-sizing: border-box; resize: vertical; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
   #helpClose, #arrayClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
-  #netDlg, #offsetDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+  #netDlg, #offsetDlg, #samplesDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
   #netDlg input, #netDlg select, #offsetDlg input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-  #netDlg .helpcard, #offsetDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 320px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  #netDlg h2, #offsetDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
-  #netClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  #netDlg .helpcard, #offsetDlg .helpcard, #samplesDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 320px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #netDlg h2, #offsetDlg h2, #samplesDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
+  #netClose, #samplesClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  #samplesList button { display: block; width: 100%; text-align: left; margin: 6px 0; padding: 8px 10px; height: auto; line-height: 1.4; }
+  #samplesList small { display: block; color: var(--muted); font-size: 12px; }
+  #onboard { position: absolute; right: 12px; bottom: 44px; z-index: 60; width: min(300px, calc(100% - 24px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.4); font-size: 13px; }
+  #onboard h2 { margin: 0 24px 6px 0; font-size: 15px; color: var(--accent); }
+  #onboard ul { margin: 0 0 8px; padding-left: 18px; line-height: 1.5; }
+  #onboardClose { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  @media print { #onboard { display: none !important; } }
   .toast {
     position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%);
     background: rgba(15,23,42,.95); border: 1px solid var(--accent); color: var(--text);
@@ -281,6 +288,7 @@
     <div class="group">
       <button class="tbtn" id="btnSave" title="JSON保存">💾 保存</button>
       <button class="tbtn" id="btnLoad" title="JSON読込">📂 読込</button>
+      <button class="tbtn" id="btnSamples" title="サンプル図面を開く" aria-label="サンプルを開く" aria-haspopup="dialog">📚</button>
       <button class="tbtn" id="btnImport" title="DXF / SVG を取り込み">📥 取込</button>
       <button class="tbtn" id="btnImg" title="画像を配置(トレース用)">🖼 画像</button>
       <button class="tbtn" id="btnNet" title="展開図を生成(直方体・円柱・円錐)">📦 展開図</button>
@@ -497,11 +505,39 @@
       </div>
     </div>
 
+    <!-- サンプル選択 -->
+    <div id="samplesDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="samplesTitle" aria-hidden="true" tabindex="-1">
+      <div class="helpcard">
+        <button id="samplesClose" title="閉じる">✕</button>
+        <h2 id="samplesTitle">📚 サンプルを開く</h2>
+        <div id="samplesList">
+          <button class="tbtn" type="button" data-sample="floor">間取り図<small>レイヤーごとの色・線幅・線種(ByLayer)、建具と寸法つき</small></button>
+          <button class="tbtn" type="button" data-sample="flange">機械部品(フランジ)<small>円・円弧、中心線(破線)、寸法つきの正面図と側面図</small></button>
+          <button class="tbtn" type="button" data-sample="net">展開図(箱)<small>切り線と折り線(破線)、寸法つきの直方体の展開図</small></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 初回案内(非モーダル) -->
+    <div id="onboard" style="display:none" role="region" aria-label="はじめてのご案内" aria-hidden="true">
+      <button id="onboardClose" type="button" title="閉じる (Esc)" aria-label="案内を閉じる">✕</button>
+      <h2>はじめに</h2>
+      <ul>
+        <li>左のパレットで道具を選びます(選択 V / 線 L / 矩形 R / 円 C)</li>
+        <li>線・矩形・円は数字を打って Enter で長さを指定できます</li>
+        <li>ホイール=ズーム、スペース+ドラッグ=パン(スマホは2本指)</li>
+        <li>上部の 📚 ボタンから見本の図面を開けます</li>
+      </ul>
+      <button id="onboardSamples" class="tbtn" type="button">サンプルを開く</button>
+      <button id="onboardOk" class="tbtn" type="button">閉じる</button>
+    </div>
+
     <!-- ヘルプ -->
     <div id="help" style="display:none" role="dialog" aria-modal="true" aria-labelledby="helpTitle" aria-hidden="true" tabindex="-1">
       <div class="helpcard">
         <button id="helpClose" title="閉じる">✕</button>
         <h2 id="helpTitle">📐 SimpleCAD の使い方</h2>
+        <button id="helpOnboard" class="tbtn" type="button">はじめてのご案内を表示</button>
         <h3>ツール（キー）</h3>
         <ul>
           <li>選択 <b>V</b> / 線 <b>L</b> / 矩形 <b>R</b> / 円 <b>C</b> / 楕円 <b>O</b> / 連線 <b>P</b> / 文字 <b>T</b> / 寸法 <b>M</b> / 角度 <b>A</b> / 削除 <b>E</b></li>
@@ -3661,9 +3697,11 @@ function hasProjectData(options) {
     boolValue(safeProp(l, 'visible', true), true) && !boolValue(safeProp(l, 'locked', false), false) && activeLayer === 'L1';
   return safeArrayLength(ensureShapesArray(), 0) > 0 || !defaultLayer || (includeSettings && projectSettingsDifferFromDefault());
 }
-function projectSettingsDifferFromDefault() {
-  const view = safeView(safeStateValue('view', null));
-  if (!view || !viewStatesEqual(view, defaultView())) return true;
+function projectSettingsDifferFromDefault(ignoreView = false) {
+  if (!ignoreView) {
+    const view = safeView(safeStateValue('view', null));
+    if (!view || !viewStatesEqual(view, defaultView())) return true;
+  }
   const grid = safeStateValue('grid', null);
   const defaultGridState = defaultGrid();
   if (!grid || typeof grid !== 'object') return true;
@@ -8449,6 +8487,161 @@ safeSetHandlerById('fileInput', 'onchange', e => {
   startFileRead(rd, 'readAsText', f, target, '読み込み失敗: ファイルを読み取れませんでした', MAX_JSON_FILE_BYTES, 'JSONファイルが大きすぎます(6MB以下にしてください)');
 });
 
+// サンプル図面と初回案内
+const ONBOARDING_KEY = 'simplecad.onboarding.v1';
+const SAMPLE_SCALE_KEYS = { x: 1, y: 1, x1: 1, y1: 1, x2: 1, y2: 1, cx: 1, cy: 1, r: 1, w: 1, h: 1, fontSize: 1 };
+function sampleProject(layerDefs, items, k = 1) {
+  // k: 図形値の倍率(Fit の最小倍率 0.05 でも小さい画面に収まる寸法にする)。配列メソッドは使わない(ハードニング)
+  const layers = [];
+  for (let i = 0; i < layerDefs.length; i++) {
+    const d = layerDefs[i];
+    layers[layers.length] = { id: 'L' + (i + 1), name: d[0], visible: true, locked: false, stroke: d[1], strokeWidth: d[2], dash: d[3] };
+  }
+  // items: [レイヤー番号, 種類, 図形値, 0=明示様式(寸法)]。通常は byLayer=7 でレイヤー様式に追従
+  const shapes = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], o = it[2];
+    const l = layers[it[0] - 1];
+    const sh = { type: it[1], layer: l.id, stroke: l.stroke, strokeWidth: l.strokeWidth, dash: l.dash, byLayer: it[3] === 0 ? 0 : 7 };
+    for (const key in o) {
+      const v = o[key];
+      if (key === 'points') {
+        sh.points = [];
+        for (let j = 0; j < v.length; j++) sh.points[j] = { x: v[j].x * k, y: v[j].y * k };
+      } else sh[key] = SAMPLE_SCALE_KEYS[key] === 1 ? v * k : v;
+    }
+    shapes[shapes.length] = sh;
+  }
+  return { format: PROJECT_FORMAT, units: PROJECT_UNITS, version: PROJECT_VERSION, shapes, layers, activeLayer: 'L1', nextId: shapes.length + 1, nextLayerId: layers.length + 1, nextGroupId: 1 };
+}
+const samplePt = (x, y) => ({ x, y });
+const SAMPLE_BUILDERS = {
+  floor: () => sampleProject(
+    [['壁', '#1f2937', 3, 'solid'], ['建具', '#2563eb', 1.5, 'dotted'], ['家具', '#16a34a', 1, 'dashed'], ['寸法', '#dc2626', 1, 'solid'], ['文字', '#7c3aed', 1, 'solid']],
+    [
+      [1, 'polyline', { points: [samplePt(1300, 4500), samplePt(6000, 4500), samplePt(6000, 0), samplePt(0, 0), samplePt(0, 4500), samplePt(500, 4500)], closed: false }],
+      [1, 'line', { x1: 3600, y1: 0, x2: 3600, y2: 1800 }],
+      [1, 'line', { x1: 3600, y1: 2600, x2: 3600, y2: 4500 }],
+      [2, 'line', { x1: 3600, y1: 1800, x2: 4400, y2: 1800 }],
+      [2, 'arc', { cx: 3600, cy: 1800, r: 800, a0: 0, a1: Math.PI / 2 }],
+      [2, 'line', { x1: 500, y1: 4500, x2: 500, y2: 3700 }],
+      [2, 'arc', { cx: 500, cy: 4500, r: 800, a0: -Math.PI / 2, a1: 0 }],
+      [3, 'rect', { x: 300, y: 300, w: 1400, h: 2000 }],
+      [3, 'rect', { x: 4200, y: 2900, w: 1200, h: 800 }],
+      [3, 'circle', { cx: 5000, cy: 700, r: 300 }],
+      [4, 'dim', { x1: 0, y1: -400, x2: 6000, y2: -400 }, 0],
+      [4, 'dim', { x1: 6400, y1: 0, x2: 6400, y2: 4500 }, 0],
+      [4, 'dim', { x1: 0, y1: 4900, x2: 3600, y2: 4900 }, 0],
+      [5, 'text', { x: 1000, y: 3300, fontSize: 220, align: 'left', text: '寝室' }],
+      [5, 'text', { x: 4300, y: 1450, fontSize: 220, align: 'left', text: '書斎' }],
+      [5, 'text', { x: 4300, y: 4200, fontSize: 220, align: 'left', text: '食堂' }],
+    ], 0.6),
+  flange: () => sampleProject(
+    [['外形', '#111827', 2.5, 'solid'], ['中心線', '#dc2626', 0.8, 'dashed'], ['寸法', '#2563eb', 0.8, 'solid']],
+    [
+      [1, 'circle', { cx: 0, cy: 0, r: 60 }],
+      [1, 'circle', { cx: 0, cy: 0, r: 20 }],
+      [1, 'circle', { cx: 30, cy: 30, r: 5 }], [1, 'circle', { cx: -30, cy: 30, r: 5 }],
+      [1, 'circle', { cx: 30, cy: -30, r: 5 }], [1, 'circle', { cx: -30, cy: -30, r: 5 }],
+      [1, 'rect', { x: 90, y: -60, w: 25, h: 120 }],
+      [1, 'rect', { x: 115, y: -30, w: 20, h: 60 }],
+      [1, 'arc', { cx: 135, cy: 0, r: 30, a0: -Math.PI / 2, a1: Math.PI / 2 }],
+      [2, 'circle', { cx: 0, cy: 0, r: 42.43 }],
+      [2, 'line', { x1: -75, y1: 0, x2: 75, y2: 0 }],
+      [2, 'line', { x1: 0, y1: -75, x2: 0, y2: 75 }],
+      [2, 'line', { x1: 80, y1: 0, x2: 175, y2: 0 }],
+      [2, 'line', { x1: 90, y1: -20, x2: 135, y2: -20 }],
+      [2, 'line', { x1: 90, y1: 20, x2: 135, y2: 20 }],
+      [3, 'dim', { x1: -60, y1: -85, x2: 60, y2: -85 }, 0],
+      [3, 'dim', { x1: 90, y1: 85, x2: 115, y2: 85 }, 0],
+      [3, 'dim', { x1: 175, y1: -30, x2: 175, y2: 30 }, 0],
+      [3, 'text', { x: -60, y: 100, fontSize: 6, align: 'left', text: 'フランジ(正面図・側面図)' }],
+    ]),
+  net: () => sampleProject(
+    [['切り線', '#111827', 2, 'solid'], ['折り線', '#dc2626', 1, 'dashed'], ['寸法', '#2563eb', 1, 'solid']],
+    [
+      [1, 'polyline', { points: [samplePt(0, -30), samplePt(60, -30), samplePt(60, 0), samplePt(90, 0), samplePt(90, 40), samplePt(60, 40), samplePt(60, 70), samplePt(0, 70), samplePt(0, 40), samplePt(-30, 40), samplePt(-30, 0), samplePt(0, 0)], closed: true }],
+      [2, 'line', { x1: 0, y1: 0, x2: 60, y2: 0 }],
+      [2, 'line', { x1: 0, y1: 40, x2: 60, y2: 40 }],
+      [2, 'line', { x1: 0, y1: 0, x2: 0, y2: 40 }],
+      [2, 'line', { x1: 60, y1: 0, x2: 60, y2: 40 }],
+      [3, 'dim', { x1: 0, y1: -40, x2: 60, y2: -40 }, 0],
+      [3, 'dim', { x1: 100, y1: 0, x2: 100, y2: 40 }, 0],
+      [3, 'dim', { x1: 70, y1: -30, x2: 70, y2: 0 }, 0],
+      [3, 'text', { x: 0, y: 85, fontSize: 4, align: 'left', text: '箱(フタなし) 60×40×30 mm の展開図' }],
+    ]),
+};
+const samplesDlg = safeGetElementById('samplesDlg');
+const onboardEl = safeGetElementById('onboard');
+function closeSamplesDlg() { closeDialog(samplesDlg); }
+function openSamplesDlg(opener) { openDialog(samplesDlg, opener, safeGetElementById('samplesClose')); }
+function onboardVisible() { return safeDisplayValue(onboardEl, 'none') !== 'none'; }
+function showOnboarding() {
+  safeSetDisplay(onboardEl, 'block');
+  safeSetAttr(onboardEl, 'aria-hidden', 'false');
+}
+function dismissOnboarding(remember = true) {
+  let hadFocus = false;
+  try { hadFocus = onboardEl.contains(safeActiveElement()); } catch (e) {}
+  safeSetDisplay(onboardEl, 'none');
+  safeSetAttr(onboardEl, 'aria-hidden', 'true');
+  if (remember) safeStorageSet(ONBOARDING_KEY, '1');
+  if (hadFocus) focusElement(safeGetElementById('cv'));
+}
+// 空の新規図面と見分けがつかない時だけ確認を省く(ビューだけの変更は取り消しで戻る)
+function sampleNeedsConfirm() {
+  if (hasProjectData() || historyStackLength(history.undo) > 0 || historyStackLength(history.redo) > 0) return true;
+  const layers = safeStateValue('layers', null);
+  const l = Array.isArray(layers) ? layers[0] : null;
+  const d = defaultLayers()[0];
+  if (!l || safeProp(l, 'stroke', '') !== d.stroke || safeProp(l, 'strokeWidth', 0) !== d.strokeWidth || safeProp(l, 'dash', '') !== d.dash) return true;
+  return projectSettingsDifferFromDefault(true);
+}
+function openSample(id) {
+  const build = Object.prototype.hasOwnProperty.call(SAMPLE_BUILDERS, id) ? SAMPLE_BUILDERS[id] : null;
+  if (!build) return false;
+  try {
+    if (sampleNeedsConfirm() && !safeConfirm('現在の図面をサンプルで置き換えます。よろしいですか?(取り消しで戻せます)')) {
+      toast('サンプルを開くのをキャンセルしました');
+      return false;
+    }
+    const before = snapshot();
+    restoreProjectData(build());
+    fitView();
+    commitHistoryFrom(before);
+    syncPrefsUI();
+    draw(); updateZoomLabel();
+    closeSamplesDlg();
+    dismissOnboarding();
+    toast('サンプルを開きました');
+    return true;
+  } catch (err) {
+    toast('サンプルを開けませんでした: ' + errorMessage(err, '不明なエラー'));
+    return false;
+  }
+}
+safeSetHandlerById('btnSamples', 'onclick', e => openSamplesDlg(safeEventCurrentTarget(e, safeGetElementById('btnSamples'))));
+safeSetHandlerById('samplesClose', 'onclick', closeSamplesDlg);
+safeAddEventListener(safeGetElementById('samplesList'), 'click', e => {
+  const t = safeEventTarget(e);
+  const btn = t && typeof t.closest === 'function' ? t.closest('button[data-sample]') : null;
+  if (btn) openSample(btn.getAttribute('data-sample'));
+});
+safeAddEventListener(samplesDlg, 'click', e => { if (safeEventTarget(e) === samplesDlg) closeSamplesDlg(); });
+safeAddEventListener(samplesDlg, 'keydown', e => {
+  stopKeyPropagation(e);
+  if (dialogIsOpen(samplesDlg) && (keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey')) && !keyEventFlag(e, 'altKey') && /^[so]$/i.test(keyEventKey(e))) { preventKeyDefault(e); return; }
+  trapFocus(samplesDlg, e);
+  if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); closeSamplesDlg(); }
+});
+safeSetHandlerById('onboardClose', 'onclick', () => dismissOnboarding());
+safeSetHandlerById('onboardOk', 'onclick', () => dismissOnboarding());
+safeSetHandlerById('onboardSamples', 'onclick', e => openSamplesDlg(safeEventCurrentTarget(e, safeGetElementById('onboardSamples'))));
+safeAddEventListener(onboardEl, 'keydown', e => {
+  if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); stopKeyPropagation(e); dismissOnboarding(); }
+});
+safeSetHandlerById('helpOnboard', 'onclick', () => { toggleHelp(false); showOnboarding(); });
+
 // DXF / SVG 取り込み(現在の図面に追加)
 safeSetHandlerById('btnImport', 'onclick', () => openFilePicker('importInput', '取り込み失敗: ファイル選択を開始できませんでした'));
 safeSetHandlerById('importInput', 'onchange', e => {
@@ -9584,13 +9777,13 @@ function runNet() {
     if (withTab) {
       // 組み立てで合わさる7組の切り線ごとに片側へのりしろを1つ付ける
       const t = Math.min(tabIn, Math.min(W, D, H) / 2);
-      faces.push(netTabPoints(P(X1, Y0), P(X1, Y1), P(-1, 0), t)); // 上-左
-      faces.push(netTabPoints(P(X2, Y0), P(X2, Y1), P(1, 0), t));  // 上-右
-      faces.push(netTabPoints(P(X1, Y2), P(X1, Y3), P(-1, 0), t)); // 下-左
-      faces.push(netTabPoints(P(X2, Y2), P(X2, Y3), P(1, 0), t));  // 下-右
-      faces.push(netTabPoints(P(X3, Y1), P(X4, Y1), P(0, -1), t)); // 後-上
-      faces.push(netTabPoints(P(X3, Y2), P(X4, Y2), P(0, 1), t));  // 後-下
-      faces.push(netTabPoints(P(X4, Y1), P(X4, Y2), P(1, 0), t));  // 後-左
+      faces.push(netTabPoints(P(X1, Y0), P(X1, Y1), samplePt(-1, 0), t)); // 上-左
+      faces.push(netTabPoints(P(X2, Y0), P(X2, Y1), samplePt(1, 0), t));  // 上-右
+      faces.push(netTabPoints(P(X1, Y2), P(X1, Y3), samplePt(-1, 0), t)); // 下-左
+      faces.push(netTabPoints(P(X2, Y2), P(X2, Y3), samplePt(1, 0), t));  // 下-右
+      faces.push(netTabPoints(P(X3, Y1), P(X4, Y1), samplePt(0, -1), t)); // 後-上
+      faces.push(netTabPoints(P(X3, Y2), P(X4, Y2), samplePt(0, 1), t));  // 後-下
+      faces.push(netTabPoints(P(X4, Y1), P(X4, Y2), samplePt(1, 0), t));  // 後-左
     }
     if (withDim) {
       dims.push({ x1: 0, y1: -D - 10, x2: W, y2: -D - 10 }); // W
@@ -9826,7 +10019,7 @@ function stopKeyPropagation(event) {
 
 // キーボード
 function isModalOpen() {
-  return dialogIsOpen(arrayDlg) || dialogIsOpen(netDlg) || dialogIsOpen(offsetDlg) || dialogIsOpen(helpEl);
+  return dialogIsOpen(arrayDlg) || dialogIsOpen(netDlg) || dialogIsOpen(offsetDlg) || dialogIsOpen(samplesDlg) || dialogIsOpen(helpEl);
 }
 safeAddEventListener(window, 'keydown', e => {
   if (keyEventKey(e) !== 'Escape' || !(mirrorPick || offsetPick || editPick) || isModalOpen()) return;
@@ -9852,6 +10045,7 @@ safeAddEventListener(window, 'keydown', e => {
       if (dialogIsOpen(arrayDlg)) closeArrayDlg();
       else if (dialogIsOpen(offsetDlg)) closeOffsetDlg();
       else if (dialogIsOpen(netDlg)) closeNetDlg();
+      else if (dialogIsOpen(samplesDlg)) closeSamplesDlg();
       else toggleHelp(false);
     } else if (key === '?' && dialogIsOpen(helpEl)) { preventKeyDefault(e); toggleHelp(false); }
     else if (mod && !alt && (keyLower === 's' || keyLower === 'o')) preventKeyDefault(e); // ブラウザ標準動作のみ抑止(保存/読込は実行しない)
@@ -15405,9 +15599,25 @@ function syncPrefsUI() {
 // =========================================================================
 // 起動
 // =========================================================================
+// 初回案内の判定は復旧処理(壊れた自動保存キーの削除)より前の状態で行う。storage が使えない時は出さない
+function onboardingFirstVisit() {
+  try {
+    const st = window.localStorage;
+    if (!st) return false;
+    if (st.getItem(ONBOARDING_KEY) !== null || st.getItem(LS_KEY) !== null ||
+        st.getItem(LS_META_KEY) !== null || st.getItem(LS_CORRUPT_KEY) !== null) return false;
+    for (const slot of LS_BACKUP_SLOTS) {
+      if (st.getItem(slot.key) !== null || st.getItem(slot.metaKey) !== null) return false;
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
 function init() {
   resize();
   notifyCanvas2dUnavailable();
+  const firstVisit = onboardingFirstVisit();
   const restored = loadAutosave();
   if (!restored) {
     resetFailedRestoreState();
@@ -15421,6 +15631,8 @@ function init() {
   syncPrefsUI();
   updateCursor();
   draw();
+  // 初回案内: 自動保存も「確認済み」フラグもない初回訪問だけ
+  if (firstVisit && !restored) showOnboarding();
 }
 
 let serviceWorkerUpdateNotified = false;
@@ -15788,6 +16000,8 @@ window.SimpleCAD = {
     downloadSupportDiagnosticsJson,
     copySupportDiagnostics,
     loadJSON: (o) => { restoreProjectData(o); resetHistory(); syncPrefsUI(); updateZoomLabel(); draw(); },
+  sampleAPI: { ids: () => Object.keys(SAMPLE_BUILDERS), data: id => SAMPLE_BUILDERS[id](), open: openSample, openDialog: openSamplesDlg },
+  onboardAPI: { show: showOnboarding, dismiss: dismissOnboarding, visible: onboardVisible },
   dumpJSON: () => { commitTextEditorForDataCapture(); return JSON.parse(JSON.stringify(projectData())); },
 };
 

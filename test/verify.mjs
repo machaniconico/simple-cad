@@ -45,6 +45,8 @@ page.on('dialog', d => d.accept()); // confirm()は承認
 
 await page.goto(url);
 await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 });
+// 初回案内カードが既存の作図クリックを覆わないよう、フラグを保存せず隠す(案内自体は専用ページで検証)
+await page.evaluate(() => window.SimpleCAD.onboardAPI.dismiss(false));
 // 自動保存の復元を消してクリーン状態に
 await page.evaluate(() => window.SimpleCAD.clearAll());
 
@@ -28031,6 +28033,310 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
     JSON.stringify(lsLatchStates) === '[["true","false",false,3],["true","true",true,4]]', JSON.stringify(lsLatchStates));
   await lsMobile.close();
   await lsp.close();
+}
+// --- サンプル図面・初回案内 ---
+{
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  const sampleIds = await page.evaluate(() => window.SimpleCAD.sampleAPI.ids());
+  await page.click('#btnSamples');
+  const dlgInfo = await page.evaluate(() => ({
+    open: getComputedStyle(document.getElementById('samplesDlg')).display !== 'none',
+    items: document.querySelectorAll('#samplesList button[data-sample]').length,
+    dataIds: [...document.querySelectorAll('#samplesList button[data-sample]')].map(b => b.dataset.sample),
+  }));
+  check('サンプル/「サンプル」ボタンで選択画面が開き3件以上の見本が並ぶ',
+    dlgInfo.open && dlgInfo.items >= 3 && sampleIds.length >= 3 && dlgInfo.dataIds.every(i => sampleIds.includes(i)), JSON.stringify(dlgInfo));
+  await page.keyboard.press('Escape');
+  check('サンプル/選択画面はEscapeで閉じる',
+    await page.evaluate(() => getComputedStyle(document.getElementById('samplesDlg')).display === 'none'));
+
+  // 未保存図形あり: 確認 → キャンセルで不変
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.addShape({ type: 'rect', x: 0, y: 0, w: 50, h: 30, stroke: '#000', strokeWidth: 2, fill: null }); });
+  const smBefore = JSON.stringify(await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes));
+  const smCancel = await page.evaluate(() => {
+    const orig = window.confirm; let asked = 0;
+    window.confirm = () => { asked++; return false; };
+    const r = window.SimpleCAD.sampleAPI.open('floor');
+    window.confirm = orig;
+    return { r, asked, shapes: JSON.stringify(window.SimpleCAD.dumpJSON().shapes) };
+  });
+  check('サンプル/未保存図形があると確認が出て、キャンセルすると図面は変わらない',
+    smCancel.asked === 1 && smCancel.r === false && smCancel.shapes === smBefore, JSON.stringify({ a: smCancel.asked, r: smCancel.r }));
+
+  // 承認 → 1回の取り消しで戻る・画面フィット・自動保存
+  await page.evaluate(() => { try { localStorage.removeItem('simplecad.autosave.v1'); } catch (e) {} });
+  const smOk = await page.evaluate(() => {
+    const orig = window.confirm; window.confirm = () => true;
+    const before = window.SimpleCAD.state.view.scale;
+    const r = window.SimpleCAD.sampleAPI.open('floor');
+    window.confirm = orig;
+    const after = window.SimpleCAD.dumpJSON();
+    return { r, n: after.shapes.length, scaleChanged: window.SimpleCAD.state.view.scale !== before, scale: window.SimpleCAD.state.view.scale };
+  });
+  const smExpect = await page.evaluate(() => window.SimpleCAD.sampleAPI.data('floor').shapes.length);
+  check('サンプル/承認すると読み込まれ画面に収まる(フィット)', smOk.r === true && smOk.n === smExpect && smOk.scaleChanged && smOk.scale < 2, JSON.stringify(smOk));
+  await page.evaluate(() => window.SimpleCAD.undo());
+  check('サンプル/読み込みは1回の取り消しで元の図面に戻る',
+    JSON.stringify(await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes)) === smBefore);
+  await page.evaluate(() => window.SimpleCAD.redo());
+  const smSaved = await page.waitForFunction(n => {
+    try { const o = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || 'null'); return !!o && o.shapes.length === n; } catch (e) { return false; }
+  }, smExpect, { timeout: 8000 }).then(() => true, () => false);
+  check('サンプル/読み込み後に自動保存が走る', smSaved);
+
+  // sanitizer 不変 + レイヤー様式
+  const smSan = await page.evaluate(() => {
+    const out = {};
+    const orig = window.confirm; window.confirm = () => true;
+    for (const id of window.SimpleCAD.sampleAPI.ids()) {
+      const def = window.SimpleCAD.sampleAPI.data(id);
+      window.SimpleCAD.sampleAPI.open(id);
+      const d = window.SimpleCAD.dumpJSON();
+      out[id] = { shapes: [def.shapes.length, d.shapes.length], layers: [def.layers.length, d.layers.length],
+        byLayer: d.shapes.filter(s => s.byLayer === 7).length,
+        styles: new Set(d.layers.map(l => `${l.stroke}|${l.strokeWidth}|${l.dash}`)).size };
+    }
+    window.confirm = orig;
+    return out;
+  });
+  check('サンプル/全見本がsanitizerを通って図形数・レイヤー数が変わらない',
+    Object.values(smSan).every(v => v.shapes[0] === v.shapes[1] && v.layers[0] === v.layers[1] && v.shapes[0] > 0), JSON.stringify(smSan));
+  check('サンプル/間取り図は複数レイヤーの異なる様式とbyLayer:7の図形を持つ',
+    smSan.floor.layers[1] >= 4 && smSan.floor.styles === smSan.floor.layers[1] && smSan.floor.byLayer >= 8, JSON.stringify(smSan.floor));
+
+  // 書き出し
+  const smExp = await page.evaluate(async () => {
+    const out = {}; const orig = window.confirm; window.confirm = () => true;
+    for (const id of window.SimpleCAD.sampleAPI.ids()) {
+      window.SimpleCAD.sampleAPI.open(id);
+      try {
+        const svg = window.SimpleCAD.buildSVGString(), dxf = window.SimpleCAD.buildDXF();
+        const pdf = await window.SimpleCAD.buildPDFBlob();
+        out[id] = [svg.includes('<svg'), dxf.includes('ENTITIES') && dxf.includes('EOF'), pdf && pdf.size > 200];
+      } catch (e) { out[id] = String(e); }
+    }
+    window.confirm = orig;
+    return out;
+  });
+  check('サンプル/全見本がSVG・DXF・PDFへエラーなく書き出せる',
+    Object.values(smExp).length >= 3 && Object.values(smExp).every(v => Array.isArray(v) && v.every(Boolean)), JSON.stringify(smExp));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+
+  // 初回案内(新規プロファイル)
+  const obOpen = async (setup) => {
+    const p = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    if (setup) await p.addInitScript(setup);
+    await p.goto(url);
+    await p.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+    await p.waitForTimeout(150);
+    return p;
+  };
+  const obVisible = p => p.evaluate(() => window.SimpleCAD.onboardAPI.visible());
+  const ob1 = await obOpen();
+  const obInfo = await ob1.evaluate(() => {
+    const el = document.getElementById('onboard');
+    return { vis: window.SimpleCAD.onboardAPI.visible(), role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+      tips: el.querySelectorAll('li').length, btns: [...el.querySelectorAll('button')].map(b => b.textContent.trim()), modal: el.getAttribute('aria-modal') };
+  });
+  check('初回案内/初回訪問で小さな案内が出る(role・aria-label・3〜4項目・2ボタン)',
+    obInfo.vis && obInfo.role === 'region' && !!obInfo.label && obInfo.tips >= 3 && obInfo.tips <= 4 &&
+    obInfo.btns.includes('サンプルを開く') && obInfo.btns.includes('閉じる') && !obInfo.modal, JSON.stringify(obInfo));
+  check('初回案内/案内はモーダルではなく作図ショートカットを妨げない',
+    await ob1.evaluate(async () => { document.getElementById('cv').focus(); return true; }) &&
+    (await (async () => { await ob1.keyboard.press('l'); return ob1.evaluate(() => window.SimpleCAD.state.tool === 'line'); })()));
+  await ob1.focus('#onboardClose');
+  await ob1.keyboard.press('Escape');
+  const obAfter = await ob1.evaluate(() => ({ vis: window.SimpleCAD.onboardAPI.visible(), flag: localStorage.getItem('simplecad.onboarding.v1') }));
+  check('初回案内/Escapeで閉じてフラグが保存される', !obAfter.vis && obAfter.flag === '1', JSON.stringify(obAfter));
+  await ob1.keyboard.press('Escape');
+  await ob1.evaluate(() => document.getElementById('cv').focus());
+  await ob1.keyboard.press('v'); await ob1.keyboard.press('l');
+  check('初回案内/閉じた後もisModalOpen依存のショートカットが動く',
+    await ob1.evaluate(() => window.SimpleCAD.state.tool === 'line'));
+  await ob1.reload();
+  await ob1.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await ob1.waitForTimeout(150);
+  check('初回案内/閉じた後の再訪では出ない', !(await obVisible(ob1)));
+  await ob1.close();
+
+  const ob2 = await obOpen();
+  await ob2.evaluate(() => { window.SimpleCAD.addShape({ type: 'rect', x: 0, y: 0, w: 50, h: 30, stroke: '#000', strokeWidth: 2, fill: null }); window.SimpleCAD.saveNow(); localStorage.removeItem('simplecad.onboarding.v1'); });
+  await ob2.reload();
+  await ob2.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await ob2.waitForTimeout(150);
+  check('初回案内/自動保存の図面がある時は出ない', !(await obVisible(ob2)) && await ob2.evaluate(() => window.SimpleCAD.shapeCount() === 1));
+  await ob2.close();
+
+  const ob3 = await obOpen();
+  const obExport = await ob3.evaluate(() => {
+    const svg = window.SimpleCAD.buildSVGString(), dxf = window.SimpleCAD.buildDXF();
+    return { vis: window.SimpleCAD.onboardAPI.visible(), leak: /onboard|はじめに|サンプルを開く/.test(svg + dxf), print: /@media print\{[^}]*#onboard/.test(document.documentElement.outerHTML) || /@media print \{ #onboard/.test(document.documentElement.outerHTML) };
+  });
+  check('初回案内/案内は書き出し(SVG・DXF)に混ざらず印刷でも隠す', obExport.vis && !obExport.leak && obExport.print, JSON.stringify(obExport));
+  await ob3.click('#onboardSamples');
+  check('初回案内/「サンプルを開く」で見本の選択画面が開く',
+    await ob3.evaluate(() => getComputedStyle(document.getElementById('samplesDlg')).display !== 'none'));
+  await ob3.click('#samplesList button[data-sample="flange"]');
+  const obSample = await ob3.evaluate(() => ({ n: window.SimpleCAD.shapeCount(), vis: window.SimpleCAD.onboardAPI.visible(), flag: localStorage.getItem('simplecad.onboarding.v1'),
+    dlg: getComputedStyle(document.getElementById('samplesDlg')).display }));
+  check('初回案内/見本を開くと案内と選択画面が閉じフラグが立つ', obSample.n > 5 && !obSample.vis && obSample.flag === '1' && obSample.dlg === 'none', JSON.stringify(obSample));
+  await ob3.click('#btnHelp');
+  await ob3.click('#helpOnboard');
+  check('初回案内/ヘルプから案内を再表示できる',
+    await ob3.evaluate(() => window.SimpleCAD.onboardAPI.visible() && getComputedStyle(document.getElementById('help')).display === 'none'));
+  await ob3.close();
+}
+// --- サンプル・初回案内: レビュー指摘の回帰 ---
+{
+  let rp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await rp.goto(url);
+  await rp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const askOpen = (id, answer) => rp.evaluate(({ id, answer }) => {
+    const orig = window.confirm; let asked = 0;
+    window.confirm = () => { asked++; return answer; };
+    const r = window.SimpleCAD.sampleAPI.open(id);
+    window.confirm = orig;
+    return { asked, r, layers: JSON.stringify(window.SimpleCAD.dumpJSON().layers), shapes: window.SimpleCAD.shapeCount() };
+  }, { id, answer });
+  // L1 の線色だけ変更した空の図面
+  await rp.evaluate(() => { window.SimpleCAD.clearAll(); const d = window.SimpleCAD.dumpJSON(); d.layers[0].stroke = '#ff0000'; window.SimpleCAD.loadJSON(d); });
+  const rvStroke = await askOpen('floor', false);
+  check('サンプル/空でもレイヤー様式を変えた図面は上書き前に確認し、キャンセルで不変',
+    rvStroke.asked === 1 && rvStroke.r === false && JSON.parse(rvStroke.layers)[0].stroke === '#ff0000' && rvStroke.shapes === 0, JSON.stringify(rvStroke));
+  // 描画設定だけ変更
+  await rp.evaluate(() => { window.SimpleCAD.clearAll(); const d = window.SimpleCAD.dumpJSON(); d.grid.show = false; d.grid.step = 50; window.SimpleCAD.loadJSON(d); });
+  const rvGrid = await askOpen('floor', false);
+  check('サンプル/空でも描画設定を変えた図面は上書き前に確認する', rvGrid.asked === 1 && rvGrid.r === false && rvGrid.shapes === 0, JSON.stringify(rvGrid));
+  // 取り消し可能な操作が残っている
+  await rp.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.addShape({ type: 'rect', x: 0, y: 0, w: 5, h: 5, stroke: '#000', strokeWidth: 2, fill: null }); window.SimpleCAD.undo(); });
+  const rvHist = await askOpen('floor', false);
+  check('サンプル/取り消し履歴が残る空の図面でも上書き前に確認する', rvHist.asked === 1 && rvHist.r === false && rvHist.shapes === 0, JSON.stringify(rvHist));
+  // ビューのみ変更: 確認なし・取り消しでビューが戻る
+  await rp.close();
+  rp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await rp.goto(url);
+  await rp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  await rp.evaluate(() => { window.SimpleCAD.state.view = { scale: 7, offsetX: 11, offsetY: 13 }; });
+  const rvView = await askOpen('floor', false);
+  await rp.evaluate(() => window.SimpleCAD.undo());
+  const rvViewBack = await rp.evaluate(() => ({ v: window.SimpleCAD.state.view, n: window.SimpleCAD.shapeCount() }));
+  check('サンプル/ビューだけ変えた空の図面は確認なしで開き、取り消しでビューも戻る',
+    rvView.asked === 0 && rvView.r === true && rvViewBack.n === 0 && rvViewBack.v.scale === 7 && rvViewBack.v.offsetX === 11 && rvViewBack.v.offsetY === 13, JSON.stringify({ rvView: rvView.asked, rvViewBack }));
+  await rp.close();
+
+  // 最初の作図を取り消し、やり直し履歴だけを残す
+  rp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await rp.goto(url);
+  await rp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const redoBefore = await rp.evaluate(() => {
+    const cad = window.SimpleCAD;
+    cad.addShape({ type: 'rect', x: 0, y: 0, w: 50, h: 30, stroke: '#000', strokeWidth: 2, fill: null });
+    const shapes = JSON.stringify(cad.dumpJSON().shapes);
+    cad.undo();
+    return { shapes, redoOnly: cad.shapeCount() === 0 && document.getElementById('btnUndo').disabled && !document.getElementById('btnRedo').disabled };
+  });
+  const redoCancel = await askOpen('floor', false);
+  const redoAfter = await rp.evaluate(() => {
+    const cad = window.SimpleCAD;
+    const restored = cad.redo();
+    return { restored, shapes: JSON.stringify(cad.dumpJSON().shapes) };
+  });
+  check('サンプル/やり直し履歴だけでも確認し、キャンセル後に矩形をやり直せる',
+    redoBefore.redoOnly && redoCancel.asked === 1 && redoCancel.r === false && redoCancel.shapes === 0 &&
+    redoAfter.restored && redoAfter.shapes === redoBefore.shapes,
+    JSON.stringify({ redoOnly: redoBefore.redoOnly, asked: redoCancel.asked, opened: redoCancel.r, restored: redoAfter.restored }));
+  await rp.close();
+
+  // Array.prototype.map 破壊後も開ける
+  const hp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await hp.goto(url);
+  await hp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const hard = await hp.evaluate(() => {
+    const keep = ['map', 'filter', 'forEach', 'includes', 'find'].map(k => [k, Array.prototype[k]]);
+    for (const [k] of keep) Array.prototype[k] = undefined;
+    let out;
+    try { out = { ok: window.SimpleCAD.sampleAPI.open('floor'), n: window.SimpleCAD.shapeCount() }; } catch (e) { out = { err: String(e) }; }
+    for (const [k, f] of keep) Array.prototype[k] = f;
+    return out;
+  });
+  check('サンプル/Array.prototype の主要メソッドを潰しても見本を開ける', hard.ok === true && hard.n > 5, JSON.stringify(hard));
+  await hp.close();
+
+  // 壊れた自動保存・例外を投げる storage では案内を出さない
+  const cp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await cp.goto(url);
+  await cp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await cp.evaluate(() => { localStorage.setItem('simplecad.autosave.v1', '{'); localStorage.removeItem('simplecad.onboarding.v1'); });
+  await cp.reload();
+  await cp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await cp.waitForTimeout(150);
+  check('初回案内/壊れた自動保存がある再訪では案内を出さない', !(await cp.evaluate(() => window.SimpleCAD.onboardAPI.visible())));
+  await cp.reload();
+  await cp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  const corruptRevisit = await cp.evaluate(() => ({
+    visible: window.SimpleCAD.onboardAPI.visible(),
+    primary: localStorage.getItem('simplecad.autosave.v1'),
+    quarantine: localStorage.getItem('simplecad.autosave.corrupt.v1') !== null,
+    dismissed: localStorage.getItem('simplecad.onboarding.v1'),
+  }));
+  check('初回案内/隔離した自動保存だけが残る次回起動でも案内を出さない',
+    corruptRevisit.quarantine && corruptRevisit.primary === null && corruptRevisit.dismissed === null && !corruptRevisit.visible,
+    JSON.stringify(corruptRevisit));
+  await cp.close();
+
+  // 空文字でも図面やバックアップの保存キーが存在すれば再訪とみなす
+  const remainingSaveKeys = [
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1', 'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1',
+  ];
+  const visibleWithSaveKeys = [];
+  for (const key of remainingSaveKeys) {
+    const persisted = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    await persisted.addInitScript(key => localStorage.setItem(key, ''), key);
+    await persisted.goto(url);
+    await persisted.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+    if (await persisted.evaluate(() => window.SimpleCAD.onboardAPI.visible())) visibleWithSaveKeys.push(key);
+    await persisted.close();
+  }
+  check('初回案内/自動保存のメタデータや各世代のバックアップだけが残る再訪でも案内を出さない',
+    visibleWithSaveKeys.length === 0, JSON.stringify(visibleWithSaveKeys));
+
+  const tp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await tp.addInitScript(() => { Storage.prototype.getItem = () => { throw new Error('ls get'); }; });
+  await tp.goto(url);
+  await tp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await tp.waitForTimeout(150);
+  check('初回案内/storageが例外を投げる環境では案内を出さない', !(await tp.evaluate(() => window.SimpleCAD.onboardAPI.visible())));
+  await tp.close();
+
+  // 横向きスマホでも間取り図が寸法線まで収まる
+  const mp = await browser.newPage({ viewport: { width: 667, height: 375 } });
+  await mp.goto(url);
+  await mp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const fit = await mp.evaluate(() => {
+    window.SimpleCAD.sampleAPI.open('floor');
+    const v = window.SimpleCAD.state.view, r = document.getElementById('cv').getBoundingClientRect();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const s of window.SimpleCAD.state.shapes) {
+      if (s.type !== 'dim') continue;
+      for (const [x, y] of [[s.x1, s.y1], [s.x2, s.y2]]) { x0 = Math.min(x0, x * v.scale + v.offsetX); x1 = Math.max(x1, x * v.scale + v.offsetX); y0 = Math.min(y0, y * v.scale + v.offsetY); y1 = Math.max(y1, y * v.scale + v.offsetY); }
+    }
+    return { x0, x1, y0, y1, w: r.width, h: r.height, scale: v.scale };
+  });
+  check('サンプル/667x375でも間取り図の寸法線が画面内に収まる',
+    fit.x0 >= 10 && fit.y0 >= 10 && fit.x1 <= fit.w - 10 && fit.y1 <= fit.h - 10, JSON.stringify(fit));
+  await mp.close();
+
+  // 開いた直後(取り消し・やり直しの前)に自動保存へ反映される
+  const ap = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await ap.goto(url);
+  await ap.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const apN = await ap.evaluate(() => { window.SimpleCAD.sampleAPI.open('net'); return window.SimpleCAD.shapeCount(); });
+  const apSaved = await ap.waitForFunction(n => { try { const o = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || 'null'); return !!o && o.shapes.length === n; } catch (e) { return false; } }, apN, { timeout: 8000 }).then(() => true, () => false);
+  check('サンプル/開いた直後(取り消し前)に自動保存へ反映される', apSaved);
+  await ap.close();
 }
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
