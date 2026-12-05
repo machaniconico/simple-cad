@@ -29345,6 +29345,179 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
     pointercancel.first === 20 && pointercancel.second === 40 && pointercancel.afterMouseUp === 40,
     JSON.stringify(panOffsets));
 }
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI, null, { timeout: 5000 });
+  await pg.evaluate(() => window.SimpleCAD.onboardAPI.dismiss(false));
+  const qa = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, L = (id, y, stroke) => ({ id, type: 'line', x1: 0, y1: y, x2: 100, y2: y, stroke, strokeWidth: 3 });
+    const out = {};
+    // 4: 選択範囲のみのPNGに非選択図形が入らない
+    S.clearAll(); S.addShape(L('k', 0, '#000000')); S.addShape(L('r', 30, '#ff0000')); S.select('k');
+    const reds = async on => {
+      document.getElementById('expSelOnly').checked = on;
+      const oc = URL.createObjectURL, ok = HTMLAnchorElement.prototype.click, blobs = [];
+      URL.createObjectURL = b => { blobs.push(b); return 'blob:x'; }; HTMLAnchorElement.prototype.click = () => {};
+      try { S.exportPNG(); for (let i = 0; i < 80 && !blobs.length; i++) await new Promise(r => setTimeout(r, 50)); }
+      finally { URL.createObjectURL = oc; HTMLAnchorElement.prototype.click = ok; document.getElementById('expSelOnly').checked = false; }
+      const bm = await createImageBitmap(blobs[0]), cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext('2d');
+      g.drawImage(bm, 0, 0); const d = g.getImageData(0, 0, bm.width, bm.height).data; let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++;
+      return n;
+    };
+    out.png = { all: await reds(false), sel: await reds(true) };
+    // 5: 矩形配列は上限超過なら何も作らずダイアログに留まる
+    S.clearAll(); S.addShape(L('a', 0, '#000000')); S.addShape(L('b', 10, '#000000')); S.addShape(L('c', 20, '#000000')); S.selectMany(['a', 'b', 'c']);
+    document.querySelector('#selActions button[data-act=array]').click();
+    document.getElementById('arModeR').checked = true; document.getElementById('arRows').value = '17'; document.getElementById('arCols').value = '99';
+    const u0 = S.historyAPI.stats().undo; document.getElementById('arrayOk').click();
+    out.arr = { n: S.shapeCount(), du: S.historyAPI.stats().undo - u0, open: getComputedStyle(document.getElementById('arrayDlg')).display !== 'none', err: document.getElementById('arErr').textContent };
+    document.getElementById('arrayClose').click();
+    // 6: 重なった線の点で分割は最前面(後に描いた)図形を分割する
+    S.clearAll(); S.addShape(L('k', 0, '#000000')); S.addShape(L('r', 0, '#ff0000'));
+    out.brk = { e: S.editAPI.breakAt(undefined, 50, 0), s: S.dumpJSON().shapes.map(s => s.stroke + ':' + s.x1 + '-' + s.x2).join(',') };
+    return out;
+  });
+  check('選択範囲のみのPNG書き出しは非選択図形を含まない', qa.png.all > 0 && qa.png.sel === 0, JSON.stringify(qa.png));
+  check('矩形配列は図形数の上限を超えるなら何も作らずダイアログにエラーを表示する',
+    qa.arr.n === 3 && qa.arr.du === 0 && qa.arr.open && qa.arr.err.includes('上限'), JSON.stringify(qa.arr));
+  check('点で分割は重なった図形のうち最前面(後に描いた)図形を分割する',
+    qa.brk.e === '' && qa.brk.s === '#000000:0-100,#ff0000:0-50,#ff0000:50-100', JSON.stringify(qa.brk));
+  // 7: 円の角ハンドル拡縮は対角(25,25)を固定し、縦横の大きい方の倍率で相似拡縮。115は既定10mmグリッドで120へ吸着: k=max(95/60,60/60), r=47.5
+  const sp = await pg.evaluate(() => {
+    const S = window.SimpleCAD, v = S.state.view, r = document.getElementById('cv').getBoundingClientRect();
+    S.clearAll(); S.setTool('select'); S.addShape({ id: 'ci', type: 'circle', cx: 55, cy: 55, r: 30, stroke: '#000000', strokeWidth: 1 }); S.select('ci');
+    const p = (x, y) => ({ x: r.left + x * v.scale + v.offsetX, y: r.top + y * v.scale + v.offsetY });
+    return [p(85, 85), p(115, 85)];
+  });
+  await pg.mouse.move(sp[0].x, sp[0].y); await pg.mouse.down();
+  await pg.mouse.move((sp[0].x + sp[1].x) / 2, sp[0].y); await pg.mouse.move(sp[1].x, sp[1].y); await pg.mouse.up();
+  const circ = await pg.evaluate(() => { const c = window.SimpleCAD.state.shapes[0]; return [c.cx, c.cy, c.r].map(n => Math.round(n * 1e6) / 1e6); });
+  check('円の角ハンドル拡縮は対角を固定し縦横の大きい方の倍率で相似拡縮する', JSON.stringify(circ) === '[72.5,72.5,47.5]', JSON.stringify(circ));
+  await pg.setViewportSize({ width: 390, height: 844 });
+  await pg.click('#btnExport');
+  const exportOverflow = await pg.evaluate(() => {
+    const bad = [];
+    for (const el of document.querySelectorAll('#exportMenu, #exportMenu *')) { const r = el.getBoundingClientRect(); if (r.width && (r.left < 0 || r.right > innerWidth)) bad.push(el.id || el.tagName); }
+    return bad;
+  });
+  check('390px幅で書き出しメニューの全コントロールが画面内に収まる', exportOverflow.length === 0, JSON.stringify(exportOverflow));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 2 });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.trimAPI, null, { timeout: 5000 });
+  await pg.evaluate(() => window.SimpleCAD.onboardAPI.dismiss(false));
+  const rv = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), out = {}, ST = { stroke: '#000000', strokeWidth: 1, layer: 'L1' };
+    const load = (shapes, hidden) => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 9000, nextLayerId: 3, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: !hidden, locked: false }], shapes });
+    const selectionColors = data => {
+      let cyan = 0, green = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (r < 90 && g > 170 && b > 220) cyan++;
+        if (r < 90 && g > 190 && b > 120 && b < 190) green++;
+      }
+      return { cyan, green };
+    };
+    const png = async on => {
+      document.getElementById('expSelOnly').checked = on;
+      const oc = URL.createObjectURL, ok = HTMLAnchorElement.prototype.click, blobs = [];
+      URL.createObjectURL = b => { blobs[blobs.length] = b; return 'blob:x'; }; HTMLAnchorElement.prototype.click = () => {};
+      let ret;
+      try { ret = S.exportPNG(); for (let i = 0; ret !== false && i < 40 && !blobs.length; i++) await new Promise(r => setTimeout(r, 50)); }
+      finally { URL.createObjectURL = oc; HTMLAnchorElement.prototype.click = ok; document.getElementById('expSelOnly').checked = false; }
+      if (!blobs.length) return { ret, colors: null };
+      const bm = await createImageBitmap(blobs[0]), cv = new OffscreenCanvas(bm.width, bm.height), ctx = cv.getContext('2d');
+      ctx.drawImage(bm, 0, 0);
+      return { ret, colors: selectionColors(ctx.getImageData(0, 0, bm.width, bm.height).data) };
+    };
+    // 1: 選択範囲のみPNGは回転ハンドル等のオーバーレイを含まない / 非表示レイヤーの選択図形にハンドルを描かない
+    S.setTool('select'); load([{ id: 'c', type: 'circle', cx: 50, cy: 50, r: 30, ...ST }]); S.select('c');
+    out.full = await png(false); out.sel = await png(true);
+    load([{ id: 'h', type: 'circle', cx: 50, cy: 50, r: 30, ...ST, layer: 'L2' }], true); S.select('h');
+    const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+    out.hidden = selectionColors(ctx.getImageData(0, 0, cv.width, cv.height).data);
+    // 2: 選択範囲のみの描き直しが失敗したらfalseを返し、エラーを通知
+    load([{ id: 'c', type: 'circle', cx: 50, cy: 50, r: 30, rot: 0.4, ...ST }]); S.select('c');
+    const transform = () => {
+      const { a, b, c, d, e, f } = ctx.getTransform();
+      return [a, b, c, d, e, f];
+    };
+    out.transformBefore = transform();
+    const P = CanvasRenderingContext2D.prototype, arc = P.arc; let once = true;
+    P.arc = function (...a) { if (once) { once = false; throw new Error('x'); } return arc.apply(this, a); };
+    try { out.fail = await png(true); } finally { P.arc = arc; }
+    out.transformAfter = transform();
+    out.failToast = document.getElementById('toast').textContent;
+    // 3: 延長は閉じた連線を順位付けから除き、重なった線を延長する
+    load([{ id: 'l', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }, { id: 'v', type: 'line', x1: 150, y1: -50, x2: 150, y2: 50, ...ST },
+      { id: 't', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 40 }], closed: true, ...ST }]);
+    out.ext = S.trimAPI.extend({ x: 99, y: 0 }); const l = S.dumpJSON().shapes[0]; out.extLine = [l.x1, l.x2];
+    // 6: 矩形配列は Array.prototype.push が使えなくても全部作るか何も作らない
+    load([{ id: 'a', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, ...ST }]); S.select('a');
+    document.querySelector('#selActions button[data-act=array]').click();
+    document.getElementById('arModeR').checked = true; document.getElementById('arRows').value = '1'; document.getElementById('arCols').value = '2';
+    const u0 = S.historyAPI.stats().undo, push = Array.prototype.push;
+    Array.prototype.push = function () { throw new Error('push'); };
+    try { document.getElementById('arrayOk').click(); } catch (e) {} finally { Array.prototype.push = push; }
+    out.arr = { n: S.shapeCount(), du: S.historyAPI.stats().undo - u0 };
+    if (getComputedStyle(document.getElementById('arrayDlg')).display !== 'none') document.getElementById('arrayClose').click();
+    return out;
+  });
+  check('選択範囲のみのPNGはハンドル等のオーバーレイを含まず、非表示レイヤーの選択図形にはハンドルを描かない',
+    rv.full.colors?.cyan > 0 && rv.full.colors?.green > 0 && rv.sel.ret !== false &&
+    rv.sel.colors?.cyan === 0 && rv.sel.colors?.green === 0 && rv.hidden.green === 0, JSON.stringify([rv.full, rv.sel, rv.hidden]));
+  check('選択範囲のみPNGの描き直しが失敗したら書き出さずfalseとエラー通知を返す',
+    rv.fail.ret === false && rv.fail.colors === null && rv.failToast.includes('PNG書き出しに失敗しました'), JSON.stringify([rv.fail, rv.failToast]));
+  check('選択範囲のみPNGの失敗後もDPR 2のCanvas変換は回転しない',
+    JSON.stringify(rv.transformAfter) === JSON.stringify(rv.transformBefore), JSON.stringify([rv.transformBefore, rv.transformAfter]));
+  check('延長は重なった閉じた連線を対象から除き、下の線を延長する', rv.ext === '' && JSON.stringify(rv.extLine) === '[0,150]', JSON.stringify([rv.ext, rv.extLine]));
+  check('矩形配列はArray.prototype.pushが例外でも全件作成して取消1回分になる', rv.arr.n === 2 && rv.arr.du === 1, JSON.stringify(rv.arr));
+  // 4: 円の角ハンドルがアンカーの軸を跨いでも素の倍率 max(0, 0.5) で r=15 になる(跳ねない)
+  const sp = await pg.evaluate(() => {
+    const S = window.SimpleCAD, v = S.state.view, r = document.getElementById('cv').getBoundingClientRect();
+    S.clearAll(); S.setTool('select'); S.addShape({ id: 'ci', type: 'circle', cx: 50, cy: 50, r: 30, stroke: '#000000', strokeWidth: 1 }); S.select('ci');
+    const p = (x, y) => ({ x: r.left + x * v.scale + v.offsetX, y: r.top + y * v.scale + v.offsetY });
+    return [p(80, 80), p(50, 65), p(20, 50)];
+  });
+  await pg.mouse.move(sp[0].x, sp[0].y); await pg.mouse.down();
+  await pg.mouse.move(sp[1].x, sp[1].y); await pg.mouse.move(sp[2].x, sp[2].y); await pg.mouse.up();
+  const circ = await pg.evaluate(() => { const c = window.SimpleCAD.state.shapes[0]; return [c.cx, c.cy, c.r].map(n => Math.round(n * 1e6) / 1e6); });
+  check('円の角ハンドルがアンカーの軸上に来ても素の倍率の大きい方で縮小し跳ねない', JSON.stringify(circ) === '[35,35,15]', JSON.stringify(circ));
+  // 5: 280〜300px幅でも書き出しメニューは画面内に収まる
+  const over = {};
+  for (const w of [280, 300]) {
+    await pg.setViewportSize({ width: w, height: 700 });
+    await pg.evaluate(() => { if (document.getElementById('exportMenu').style.display !== 'none') document.getElementById('btnExport').click(); });
+    await pg.evaluate(() => document.getElementById('btnExport').click());
+    over[w] = await pg.evaluate(() => {
+      const bad = [], els = document.querySelectorAll('#exportMenu, #exportMenu *');
+      for (let i = 0; i < els.length; i++) { const r = els[i].getBoundingClientRect(); if (r.width && (r.left < 0 || r.right > innerWidth)) bad[bad.length] = (els[i].id || els[i].tagName) + ':' + Math.round(r.left) + '-' + Math.round(r.right); }
+      return bad;
+    });
+  }
+  check('280px・300px幅でも書き出しメニューの全コントロールが画面内に収まる', over[280].length === 0 && over[300].length === 0, JSON.stringify(over));
+  await pg.setViewportSize({ width: 1440, height: 700 });
+  await pg.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await pg.keyboard.press('Escape');
+  await pg.locator('#btnExport').press('ArrowDown');
+  const menuBefore = await pg.locator('#exportMenu').getAttribute('aria-hidden');
+  await pg.setViewportSize({ width: 280, height: 700 });
+  await pg.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const menuAfter = await pg.evaluate(() => ({
+    hidden: document.getElementById('exportMenu').getAttribute('aria-hidden'),
+    expanded: document.getElementById('btnExport').getAttribute('aria-expanded'),
+    focused: document.activeElement?.id,
+  }));
+  check('開いた書き出しメニューは1440pxから280pxへのリサイズで閉じる',
+    menuBefore === 'false' && menuAfter.hidden === 'true' && menuAfter.expanded === 'false' &&
+    menuAfter.focused === 'btnExport', JSON.stringify([menuBefore, menuAfter]));
+  await pg.close();
+}
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 await browser.close();

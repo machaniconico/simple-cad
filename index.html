@@ -302,7 +302,7 @@
       <button class="tbtn" id="btnNet" title="展開図を生成(直方体・円柱・円錐)">📦 展開図</button>
       <span class="group" style="position:relative">
         <button class="tbtn" id="btnExport" title="書き出し" aria-haspopup="menu" aria-expanded="false" aria-controls="exportMenu">⬇ 書出 ▾</button>
-        <div id="exportMenu" class="menu" style="display:none" role="menu" aria-label="書き出し形式" aria-hidden="true">
+        <div id="exportMenu" class="menu" style="display:none;left:auto;right:0;max-width:calc(100vw - 16px)" role="menu" aria-label="書き出し形式" aria-hidden="true">
           <label style="display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:12px;color:var(--muted);cursor:pointer"><input type="checkbox" id="expSelOnly" aria-label="選択範囲のみ書き出す"> 選択範囲のみ</label>
           <button data-exp="svg" role="menuitem">SVG (ベクター)</button>
           <button data-exp="png" role="menuitem">PNG (画像)</button>
@@ -5288,6 +5288,7 @@ function scheduleDraw() {
   raf(() => { drawScheduled = false; draw(); });
 }
 let drawChecked = null; // 操作中に全図形を検証済みの [shapes, layers, 件数]
+let pngSelOnly = false;
 function draw() {
   // ドラッグ/パン/作図中の連続フレームは、同じ操作内で検証済みの配列が差し替わらず件数も同じなら全図形の再検証を省く
   // (各操作の最初のフレームと操作外の描画は常に全検証。確定時の snapshot() でも全検証される)
@@ -5312,35 +5313,38 @@ function draw() {
     for (let i = 0; i < shapes.length; i++) {
       const s = shapes[i];
       const id = safeProp(s, 'id', '');
-      if (!isVisible(s)) continue;
-      drawShape(s, selection.has(id));
+      if (!isVisible(s) || pngSelOnly && !selection.has(id)) continue;
+      drawShape(s, !pngSelOnly && selection.has(id));
     }
-    // 単一選択かつ選択ツール時のみ変形ハンドル
-    const currentTool = toolValue();
-    if (currentTool === 'select' && selectionSize() === 1) {
-      const sel = selectedShape();
-      if (sel && !isShapeLocked(sel)) drawHandles(sel);
+    if (!pngSelOnly) { // 選択範囲のみPNGの描き直しではハンドル・作図中表示・スナップ等を描かない
+      // 単一選択かつ選択ツール時のみ変形ハンドル
+      const currentTool = toolValue();
+      if (currentTool === 'select' && selectionSize() === 1) {
+        const sel = selectedShape();
+        if (sel && !isShapeLocked(sel)) drawHandles(sel);
+      }
+      if (draft) drawDraft();
+      if (polyPts) drawPolyDraft();
+      if (chainPts) drawChainDraft();
+      if (arcDraft) drawArcDraft();
+      if (angleDraft) drawAngleDraft();
+      if (marquee) drawMarquee();
+      if (mirrorPick || offsetPick) drawPickPreview();
+      if (editPick && editPick.p1 && editPick.p2) drawMeasure();
+      // クロスヘア(マウス操作・作図ツール時)
+      if (hoverScreen && !coarsePointer && currentTool !== 'select' && currentTool !== 'erase') {
+        ctx.save();
+        try {
+          ctx.strokeStyle = lightModeEnabled() ? 'rgba(0,0,0,0.25)' : 'rgba(125,211,252,0.35)';
+          ctx.lineWidth = 1; ctx.setLineDash([]); ctx.lineDashOffset = 0;
+          ctx.beginPath();
+          ctx.moveTo(hoverScreen.x, 0); ctx.lineTo(hoverScreen.x, viewH);
+          ctx.moveTo(0, hoverScreen.y); ctx.lineTo(viewW, hoverScreen.y);
+          ctx.stroke();
+        } finally { ctx.restore(); }
+      }
+      if (snapMarker && !snapMarker.off) drawSnapMarker(snapMarker);
     }
-    if (draft) drawDraft();
-    if (polyPts) drawPolyDraft();
-    if (chainPts) drawChainDraft();
-    if (arcDraft) drawArcDraft();
-    if (angleDraft) drawAngleDraft();
-    if (marquee) drawMarquee();
-    if (mirrorPick || offsetPick) drawPickPreview();
-    if (editPick && editPick.p1 && editPick.p2) drawMeasure();
-    // クロスヘア(マウス操作・作図ツール時)
-    if (hoverScreen && !coarsePointer && currentTool !== 'select' && currentTool !== 'erase') {
-      ctx.save();
-      ctx.strokeStyle = lightModeEnabled() ? 'rgba(0,0,0,0.25)' : 'rgba(125,211,252,0.35)';
-      ctx.lineWidth = 1; ctx.setLineDash([]); ctx.lineDashOffset = 0;
-      ctx.beginPath();
-      ctx.moveTo(hoverScreen.x, 0); ctx.lineTo(hoverScreen.x, viewH);
-      ctx.moveTo(0, hoverScreen.y); ctx.lineTo(viewW, hoverScreen.y);
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (snapMarker && !snapMarker.off) drawSnapMarker(snapMarker);
     rendered = true;
   } catch (e) {}
   try { updateStatusCounts(); } catch (e) {}
@@ -5551,62 +5555,72 @@ function drawShape(s, selected) {
   const scale = viewScale();
   const rot = s.rot || 0;
   const hasRot = Math.abs(rot) > 1e-9;
-  if (hasRot) { // 図形中心まわりにコンテキストを回転
-    const c = shapeCenter(s), cx = W2Sx(c.x), cy = W2Sy(c.y);
-    ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot); ctx.translate(-cx, -cy);
-  }
-  const st = applyStyle(s);
-  ctx.beginPath();
-  if (s.type === 'line') {
-    ctx.moveTo(W2Sx(s.x1), W2Sy(s.y1)); ctx.lineTo(W2Sx(s.x2), W2Sy(s.y2));
-    ctx.stroke();
-  } else if (s.type === 'rect') {
-    const x = W2Sx(s.x), y = W2Sy(s.y), w = s.w * scale, h = s.h * scale;
-    if (st.fill) { ctx.fillStyle = st.fill; ctx.fillRect(x, y, w, h); }
-    ctx.strokeRect(x, y, w, h);
-  } else if (s.type === 'circle') {
-    ctx.arc(W2Sx(s.cx), W2Sy(s.cy), s.r * scale, 0, Math.PI * 2);
-    if (st.fill) { ctx.fillStyle = st.fill; ctx.fill(); }
-    ctx.stroke();
-  } else if (s.type === 'ellipse') {
-    ctx.ellipse(W2Sx(s.cx), W2Sy(s.cy), s.rx * scale, s.ry * scale, 0, 0, Math.PI * 2);
-    if (st.fill) { ctx.fillStyle = st.fill; ctx.fill(); }
-    ctx.stroke();
-  } else if (s.type === 'arc') {
-    ctx.arc(W2Sx(s.cx), W2Sy(s.cy), s.r * scale, s.a0, s.a1);
-    ctx.stroke();
-  } else if (s.type === 'polyline') {
-    const p = safeArrayItems(s.points, MAX_POLYLINE_POINTS);
-    if (p.length) {
-      ctx.moveTo(W2Sx(p[0].x), W2Sy(p[0].y));
-      for (let i = 1; i < p.length; i++) ctx.lineTo(W2Sx(p[i].x), W2Sy(p[i].y));
-      if (s.closed) ctx.closePath();
-      if (st.fill && s.closed) { ctx.fillStyle = st.fill; ctx.fill(); }
-      ctx.stroke();
+  if (hasRot) ctx.save();
+  try {
+    if (hasRot) { // 図形中心まわりにコンテキストを回転
+      const c = shapeCenter(s), cx = W2Sx(c.x), cy = W2Sy(c.y);
+      ctx.translate(cx, cy); ctx.rotate(rot); ctx.translate(-cx, -cy);
     }
-  } else if (s.type === 'dim') {
-    drawDimension(s);
-  } else if (s.type === 'angle') {
-    drawAngle(s);
-  } else if (s.type === 'text') {
-    ctx.fillStyle = st.stroke || '#e2e8f0';
-    ctx.font = (st.fontSize * scale) + 'px system-ui, "Noto Sans JP", sans-serif';
-    const align = s.align || 'left';
-    ctx.textAlign = align; ctx.textBaseline = 'top';
-    // alignに応じてアンカーX(左/中央/右)。boxはs.x..s.x+幅で固定しbbox整合を保つ
-    const bw = align === 'left' ? 0 : textSize(s).w;
-    const anchorX = W2Sx(s.x + (align === 'center' ? bw / 2 : align === 'right' ? bw : 0));
-    const lines = safeString(s.text || '', '').split('\n');
-    const lh = st.fontSize * 1.25 * scale;
-    for (let i = 0; i < lines.length; i++) safeFillText(lines[i], anchorX, W2Sy(s.y) + i * lh);
-  } else if (s.type === 'image') {
-    drawImageShape(s, scale);
+    const st = applyStyle(s);
+    ctx.beginPath();
+    if (s.type === 'line') {
+      ctx.moveTo(W2Sx(s.x1), W2Sy(s.y1)); ctx.lineTo(W2Sx(s.x2), W2Sy(s.y2));
+      ctx.stroke();
+    } else if (s.type === 'rect') {
+      const x = W2Sx(s.x), y = W2Sy(s.y), w = s.w * scale, h = s.h * scale;
+      if (st.fill) { ctx.fillStyle = st.fill; ctx.fillRect(x, y, w, h); }
+      ctx.strokeRect(x, y, w, h);
+    } else if (s.type === 'circle') {
+      ctx.arc(W2Sx(s.cx), W2Sy(s.cy), s.r * scale, 0, Math.PI * 2);
+      if (st.fill) { ctx.fillStyle = st.fill; ctx.fill(); }
+      ctx.stroke();
+    } else if (s.type === 'ellipse') {
+      ctx.ellipse(W2Sx(s.cx), W2Sy(s.cy), s.rx * scale, s.ry * scale, 0, 0, Math.PI * 2);
+      if (st.fill) { ctx.fillStyle = st.fill; ctx.fill(); }
+      ctx.stroke();
+    } else if (s.type === 'arc') {
+      ctx.arc(W2Sx(s.cx), W2Sy(s.cy), s.r * scale, s.a0, s.a1);
+      ctx.stroke();
+    } else if (s.type === 'polyline') {
+      const p = safeArrayItems(s.points, MAX_POLYLINE_POINTS);
+      if (p.length) {
+        ctx.moveTo(W2Sx(p[0].x), W2Sy(p[0].y));
+        for (let i = 1; i < p.length; i++) ctx.lineTo(W2Sx(p[i].x), W2Sy(p[i].y));
+        if (s.closed) ctx.closePath();
+        if (st.fill && s.closed) { ctx.fillStyle = st.fill; ctx.fill(); }
+        ctx.stroke();
+      }
+    } else if (s.type === 'dim') {
+      drawDimension(s);
+    } else if (s.type === 'angle') {
+      drawAngle(s);
+    } else if (s.type === 'text') {
+      ctx.fillStyle = st.stroke || '#e2e8f0';
+      ctx.font = (st.fontSize * scale) + 'px system-ui, "Noto Sans JP", sans-serif';
+      const align = s.align || 'left';
+      ctx.textAlign = align; ctx.textBaseline = 'top';
+      // alignに応じてアンカーX(左/中央/右)。boxはs.x..s.x+幅で固定しbbox整合を保つ
+      const bw = align === 'left' ? 0 : textSize(s).w;
+      const anchorX = W2Sx(s.x + (align === 'center' ? bw / 2 : align === 'right' ? bw : 0));
+      const lines = safeString(s.text || '', '').split('\n');
+      const lh = st.fontSize * 1.25 * scale;
+      for (let i = 0; i < lines.length; i++) safeFillText(lines[i], anchorX, W2Sy(s.y) + i * lh);
+    } else if (s.type === 'image') {
+      drawImageShape(s, scale);
+    }
+  } finally {
+    if (hasRot) ctx.restore();
   }
-  if (hasRot) ctx.restore();
   ctx.setLineDash([]); ctx.lineDashOffset = 0; // 図形ごとに破線状態を後始末(ハンドル/後続描画への漏れ防止)
   if (shapeLockedFlag(s)) { // ロック図形の鍵バッジ
     const b = bbox(s);
-    if (b) { ctx.save(); ctx.font = '12px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; safeFillText('🔒', W2Sx(b.x) + 1, W2Sy(b.y) + 1); ctx.restore(); }
+    if (b) {
+      ctx.save();
+      try {
+        ctx.font = '12px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        safeFillText('🔒', W2Sx(b.x) + 1, W2Sy(b.y) + 1);
+      } finally { ctx.restore(); }
+    }
   }
   if (selected) drawSelectionDecor(s);
 }
@@ -5681,12 +5695,13 @@ function drawDimension(s) {
   const tw = safeMeasureTextWidth(label, safeString(label, '').length * 8);
   const rd = ((geomNum(s.rot, 0) * 180 / Math.PI) % 360 + 360) % 360, flip = rd > 90 && rd <= 270; // 回転後に逆さになる文字はπ回して読める向きに
   ctx.save();
-  if (flip) { ctx.translate(mx, my - 10); ctx.rotate(Math.PI); ctx.translate(-mx, -(my - 10)); }
-  ctx.fillStyle = 'rgba(15,23,42,0.85)';
-  ctx.fillRect(mx - tw / 2 - 4, my - 18, tw + 8, 16);
-  ctx.fillStyle = s.stroke || '#fbbf24';
-  safeFillText(label, mx, my - 4);
-  ctx.restore();
+  try {
+    if (flip) { ctx.translate(mx, my - 10); ctx.rotate(Math.PI); ctx.translate(-mx, -(my - 10)); }
+    ctx.fillStyle = 'rgba(15,23,42,0.85)';
+    ctx.fillRect(mx - tw / 2 - 4, my - 18, tw + 8, 16);
+    ctx.fillStyle = s.stroke || '#fbbf24';
+    safeFillText(label, mx, my - 4);
+  } finally { ctx.restore(); }
 }
 
 // 角度寸法の幾何(world)。頂点vから2辺へのレイ、内角(0〜180°)、円弧半径・掃引角。
@@ -5721,24 +5736,25 @@ function drawAngle(s) {
   const scale = viewScale();
   const vx = W2Sx(s.vx), vy = W2Sy(s.vy);
   ctx.save();
-  ctx.setLineDash([]); ctx.lineDashOffset = 0;
-  ctx.strokeStyle = s.stroke || '#fbbf24';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(vx, vy); ctx.lineTo(W2Sx(s.x1), W2Sy(s.y1));
-  ctx.moveTo(vx, vy); ctx.lineTo(W2Sx(s.x2), W2Sy(s.y2));
-  ctx.stroke();
-  const R = g.r * scale;
-  ctx.beginPath(); ctx.arc(vx, vy, R, g.a0, g.a1, g.acw); ctx.stroke();
-  const lx = vx + Math.cos(g.bis) * (R + 14), ly = vy + Math.sin(g.bis) * (R + 14);
-  const label = fmtLen(g.deg) + '°';
-  ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const tw = safeMeasureTextWidth(label, safeString(label, '').length * 8);
-  ctx.fillStyle = 'rgba(15,23,42,0.85)';
-  ctx.fillRect(lx - tw / 2 - 4, ly - 9, tw + 8, 18);
-  ctx.fillStyle = s.stroke || '#fbbf24';
-  safeFillText(label, lx, ly);
-  ctx.restore();
+  try {
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    ctx.strokeStyle = s.stroke || '#fbbf24';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(vx, vy); ctx.lineTo(W2Sx(s.x1), W2Sy(s.y1));
+    ctx.moveTo(vx, vy); ctx.lineTo(W2Sx(s.x2), W2Sy(s.y2));
+    ctx.stroke();
+    const R = g.r * scale;
+    ctx.beginPath(); ctx.arc(vx, vy, R, g.a0, g.a1, g.acw); ctx.stroke();
+    const lx = vx + Math.cos(g.bis) * (R + 14), ly = vy + Math.sin(g.bis) * (R + 14);
+    const label = fmtLen(g.deg) + '°';
+    ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = safeMeasureTextWidth(label, safeString(label, '').length * 8);
+    ctx.fillStyle = 'rgba(15,23,42,0.85)';
+    ctx.fillRect(lx - tw / 2 - 4, ly - 9, tw + 8, 18);
+    ctx.fillStyle = s.stroke || '#fbbf24';
+    safeFillText(label, lx, ly);
+  } finally { ctx.restore(); }
 }
 
 // 選択点線枠(回転追従)。ハンドルは drawHandles で別途
@@ -5750,16 +5766,18 @@ function drawSelectionDecor(s) {
     c.push({ x: W2Sx(p.x), y: W2Sy(p.y) });
   }
   ctx.save();
-  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.lineDashOffset = 0;
-  ctx.beginPath();
-  ctx.moveTo(c[0].x, c[0].y);
-  for (let i = 1; i < 4; i++) ctx.lineTo(c[i].x, c[i].y);
-  ctx.closePath(); ctx.stroke();
-  ctx.setLineDash([]); ctx.lineDashOffset = 0;
-  ctx.restore();
+  try {
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.lineDashOffset = 0;
+    ctx.beginPath();
+    ctx.moveTo(c[0].x, c[0].y);
+    for (let i = 1; i < 4; i++) ctx.lineTo(c[i].x, c[i].y);
+    ctx.closePath(); ctx.stroke();
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
+  } finally { ctx.restore(); }
 }
 // リサイズ/回転ハンドル(単一選択時)
 function drawHandles(s) {
+  if (!isVisible(s)) return; // 非表示レイヤーの図形にはハンドルを出さない
   const hg = handleGeom(s);
   const c = [];
   for (let i = 0; i < hg.corners.length; i++) {
@@ -5769,19 +5787,20 @@ function drawHandles(s) {
   const rh = { x: W2Sx(hg.rotHandle.x), y: W2Sy(hg.rotHandle.y) };
   const tm = { x: W2Sx(hg.topMid.x), y: W2Sy(hg.topMid.y) };
   ctx.save();
-  // 回転ハンドルへの接続線
-  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(tm.x, tm.y); ctx.lineTo(rh.x, rh.y); ctx.stroke();
-  // 角ハンドル(四角)
-  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0ea5e9'; ctx.lineWidth = 1.5;
-  for (let i = 0; i < c.length; i++) {
-    const p = c[i];
-    ctx.beginPath(); ctx.rect(p.x - 5, p.y - 5, 10, 10); ctx.fill(); ctx.stroke();
-  }
-  // 回転ハンドル(丸)
-  ctx.fillStyle = '#34d399';
-  ctx.beginPath(); ctx.arc(rh.x, rh.y, 6, 0, 7); ctx.fill(); ctx.stroke();
-  ctx.restore();
+  try {
+    // 回転ハンドルへの接続線
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(tm.x, tm.y); ctx.lineTo(rh.x, rh.y); ctx.stroke();
+    // 角ハンドル(四角)
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0ea5e9'; ctx.lineWidth = 1.5;
+    for (let i = 0; i < c.length; i++) {
+      const p = c[i];
+      ctx.beginPath(); ctx.rect(p.x - 5, p.y - 5, 10, 10); ctx.fill(); ctx.stroke();
+    }
+    // 回転ハンドル(丸)
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath(); ctx.arc(rh.x, rh.y, 6, 0, 7); ctx.fill(); ctx.stroke();
+  } finally { ctx.restore(); }
 }
 
 // 正多角形の頂点(world)。aim=最初の頂点の方向(既定は上)
@@ -5856,9 +5875,10 @@ function drawPolyDraft() {
   if (cw && last && orthoActive()) cw = orthoPt(last, cw);
   if (cw && last && (cw.x !== last.x || cw.y !== last.y)) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(125,211,252,.7)'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.lineDashOffset = 0;
-    ctx.beginPath(); ctx.moveTo(W2Sx(last.x), W2Sy(last.y)); ctx.lineTo(W2Sx(cw.x), W2Sy(cw.y)); ctx.stroke();
-    ctx.restore();
+    try {
+      ctx.strokeStyle = 'rgba(125,211,252,.7)'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.lineDashOffset = 0;
+      ctx.beginPath(); ctx.moveTo(W2Sx(last.x), W2Sy(last.y)); ctx.lineTo(W2Sx(cw.x), W2Sy(cw.y)); ctx.stroke();
+    } finally { ctx.restore(); }
     const deg = (-Math.atan2(cw.y - last.y, cw.x - last.x) * 180 / Math.PI + 360) % 360;
     const label = fmtLen(Math.hypot(cw.x - last.x, cw.y - last.y)) + ' mm ∠' + deg.toFixed(0) + '°';
     showMeasure((W2Sx(last.x) + W2Sx(cw.x)) / 2, (W2Sy(last.y) + W2Sy(cw.y)) / 2, label);
@@ -5870,24 +5890,26 @@ function drawMarquee() {
   const x = W2Sx(Math.min(marquee.x0, marquee.x1)), y = W2Sy(Math.min(marquee.y0, marquee.y1));
   const w = Math.abs(marquee.x1 - marquee.x0) * scale, h = Math.abs(marquee.y1 - marquee.y0) * scale;
   ctx.save();
-  ctx.fillStyle = 'rgba(56,189,248,0.12)';
-  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.lineDashOffset = 0;
-  ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
-  ctx.restore();
+  try {
+    ctx.fillStyle = 'rgba(56,189,248,0.12)';
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.lineDashOffset = 0;
+    ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
+  } finally { ctx.restore(); }
 }
 function drawSnapMarker(w) {
   const x = W2Sx(w.x), y = W2Sy(w.y);
   ctx.save();
-  ctx.strokeStyle = ctx.fillStyle = '#34d399'; ctx.lineWidth = 1.5;
-  const k = w.k; ctx.beginPath(); // 種類ごとの記号+名前(端点=□ 中点=△ 中心=○ 交点=× 四半円点=◇ ほか□)
-  if (k === 'mid') { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y + 5); ctx.lineTo(x - 6, y + 5); ctx.closePath(); }
-  else if (k === 'cen') ctx.arc(x, y, 6, 0, 2 * Math.PI);
-  else if (k === 'quad') { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); }
-  else if (k === 'int') { ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); }
-  else ctx.rect(x - 5, y - 5, 10, 10);
-  ctx.stroke();
-  if (k) { ctx.font = '11px sans-serif'; safeFillText(OSNAP_LABEL[k], x + 8, y - 8); }
-  ctx.restore();
+  try {
+    ctx.strokeStyle = ctx.fillStyle = '#34d399'; ctx.lineWidth = 1.5;
+    const k = w.k; ctx.beginPath(); // 種類ごとの記号+名前(端点=□ 中点=△ 中心=○ 交点=× 四半円点=◇ ほか□)
+    if (k === 'mid') { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y + 5); ctx.lineTo(x - 6, y + 5); ctx.closePath(); }
+    else if (k === 'cen') ctx.arc(x, y, 6, 0, 2 * Math.PI);
+    else if (k === 'quad') { ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); }
+    else if (k === 'int') { ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); }
+    else ctx.rect(x - 5, y - 5, 10, 10);
+    ctx.stroke();
+    if (k) { ctx.font = '11px sans-serif'; safeFillText(OSNAP_LABEL[k], x + 8, y - 8); }
+  } finally { ctx.restore(); }
 }
 
 function safeMeasureTextWidth(text, fallbackPx = 1) {
@@ -5919,13 +5941,14 @@ function safeFillText(text, x, y, maxWidth) {
 function showMeasure(x, y, text) {
   // ライブ寸法はキャンバスに直接描く
   ctx.save();
-  ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const tw = safeMeasureTextWidth(text, safeString(text, '').length * 8);
-  ctx.fillStyle = 'rgba(15,23,42,0.9)';
-  ctx.fillRect(x - tw / 2 - 5, y - 9, tw + 10, 18);
-  ctx.fillStyle = '#7dd3fc';
-  safeFillText(text, x, y);
-  ctx.restore();
+  try {
+    ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = safeMeasureTextWidth(text, safeString(text, '').length * 8);
+    ctx.fillStyle = 'rgba(15,23,42,0.9)';
+    ctx.fillRect(x - tw / 2 - 5, y - 9, tw + 10, 18);
+    ctx.fillStyle = '#7dd3fc';
+    safeFillText(text, x, y);
+  } finally { ctx.restore(); }
 }
 
 // =========================================================================
@@ -6210,20 +6233,21 @@ function textSize(s) {
   const fs = s.fontSize || 16;
   let saved = false;
   try {
-    ctx.save();
-    saved = true;
-    ctx.font = fs + 'px system-ui, "Noto Sans JP", sans-serif';
-  } catch (e) {}
-  const lines = safeString(s.text || '', '').split('\n');
-  let w = 1;
-  for (let i = 0; i < lines.length; i++) {
-    const ln = lines[i];
-    w = Math.max(w, safeMeasureTextWidth(ln, safeString(ln, '').length * fs * 0.5));
+    try {
+      ctx.save();
+      saved = true;
+      ctx.font = fs + 'px system-ui, "Noto Sans JP", sans-serif';
+    } catch (e) {}
+    const lines = safeString(s.text || '', '').split('\n');
+    let w = 1;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      w = Math.max(w, safeMeasureTextWidth(ln, safeString(ln, '').length * fs * 0.5));
+    }
+    return { w, h: lines.length > 1 ? (lines.length - 1) * fs * 1.25 + fs : fs };
+  } finally {
+    if (saved) { try { ctx.restore(); } catch (e) {} }
   }
-  if (saved) {
-    try { ctx.restore(); } catch (e) {}
-  }
-  return { w, h: lines.length > 1 ? (lines.length - 1) * fs * 1.25 + fs : fs };
 }
 
 // =========================================================================
@@ -6997,6 +7021,8 @@ function doHandleDrag(p) {
     const dxo = o.x - a.x, dyo = o.y - a.y;
     let sx = Math.abs(dxo) > 1e-6 ? (lx - a.x) / dxo : 1;
     let sy = Math.abs(dyo) > 1e-6 ? (ly - a.y) / dyo : 1;
+    // 円は縦横の大きい方の倍率で相似拡縮し、対角(アンカー)を固定する。素の倍率から求め、両方0のときだけ最小寸法(r=0.01)へ潰す
+    if (safeProp(handleDrag.orig, 'type', '') === 'circle') { const k = Math.max(Math.abs(sx), Math.abs(sy)) || 1e-9; sx = sx < 0 ? -k : k; sy = sy < 0 ? -k : k; }
     // ゼロ対角は1(無変化)にする。0.01だと一度潰れると復元不能になるため
     if (!isFinite(sx) || sx === 0) sx = 1;
     if (!isFinite(sy) || sy === 0) sy = 1;
@@ -7323,15 +7349,16 @@ function drawChainDraft() {
   const p = chainPts;
   if (!p || !p.length) return; // 防御(drawArcDraftと同様)
   ctx.save();
-  ctx.strokeStyle = '#fbbf24'; ctx.fillStyle = '#fbbf24'; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.lineDashOffset = 0;
-  ctx.beginPath(); ctx.moveTo(W2Sx(p[0].x), W2Sy(p[0].y));
-  for (let i = 1; i < p.length; i++) ctx.lineTo(W2Sx(p[i].x), W2Sy(p[i].y));
-  ctx.stroke();
-  for (let i = 0; i < p.length; i++) {
-    const v = p[i];
-    ctx.beginPath(); ctx.arc(W2Sx(v.x), W2Sy(v.y), 3.5, 0, 7); ctx.fill();
-  }
-  ctx.restore();
+  try {
+    ctx.strokeStyle = '#fbbf24'; ctx.fillStyle = '#fbbf24'; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    ctx.beginPath(); ctx.moveTo(W2Sx(p[0].x), W2Sy(p[0].y));
+    for (let i = 1; i < p.length; i++) ctx.lineTo(W2Sx(p[i].x), W2Sy(p[i].y));
+    ctx.stroke();
+    for (let i = 0; i < p.length; i++) {
+      const v = p[i];
+      ctx.beginPath(); ctx.arc(W2Sx(v.x), W2Sy(v.y), 3.5, 0, 7); ctx.fill();
+    }
+  } finally { ctx.restore(); }
   // 各区間の長さを表示
   for (let i = 0; i < p.length - 1; i++) {
     const a = p[i], b = p[i + 1];
@@ -8805,6 +8832,8 @@ function isExportMenuOpen() {
 function setExportMenuOpen(open, focusFirst = false) {
   exportMenuOpen = !!open;
   safeSetDisplay(exportMenu, open ? 'block' : 'none');
+  // ボタンが画面右端からはみ出す狭い幅でもメニューは画面内に収める
+  if (open) try { exportMenu.style.right = '0'; const o = exportMenu.getBoundingClientRect().right - innerWidth + 8; if (o > 0) exportMenu.style.right = o + 'px'; } catch (e) {}
   safeSetAttr(exportMenu, 'aria-hidden', open ? 'false' : 'true');
   safeSetAttr(btnExport, 'aria-expanded', open ? 'true' : 'false');
   if (open && focusFirst) focusFirstIn(exportMenu, safeQuery(exportMenu, 'button[data-exp]'));
@@ -8812,6 +8841,9 @@ function setExportMenuOpen(open, focusFirst = false) {
     if (!open && exportMenu.contains(safeActiveElement())) focusElement(btnExport);
   } catch (e) {}
 }
+safeAddEventListener(window, 'resize', () => {
+  if (isExportMenuOpen()) setExportMenuOpen(false);
+});
 safeSetHandler(btnExport, 'onclick', (e) => {
   stopKeyPropagation(e);
   setExportMenuOpen(!isExportMenuOpen());
@@ -9388,6 +9420,7 @@ function runArray() {
   const dy = sanitizedArrayInput('arDy', -ARRAY_SPACING_MAX, ARRAY_SPACING_MAX, 0);
   const base = selectedLayerUnlockedShapesList();
   if (!base.length) { closeArrayDlg(); return; }
+  if ((rows * cols - 1) * base.length > remainingShapeSlots()) { safeSetTextById('arErr', `図形数の上限(${MAX_SHAPES})に達しています`); return; } // 途中で切れないよう事前確認
   const created = [], createdShapes = [];
   outer: for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     if (r === 0 && c === 0) continue; // 原本はそのまま
@@ -9398,7 +9431,7 @@ function runArray() {
       const ns = cloneShapeData(s); if (!ns) continue; ns.id = uid();
       translateShape(ns, c * dx, r * dy);
       if (!addShapeWithLimit(ns, created.length === 0)) { stopArray = true; break; }
-      created.push(ns.id); cell.push(ns); createdShapes.push(ns);
+      created[created.length] = ns.id; cell[cell.length] = ns; createdShapes[createdShapes.length] = ns;
     }
     remapGroups(cell); // 各セルを独立したグループに
     if (stopArray) break outer;
@@ -9616,8 +9649,11 @@ function measurePick(p, down) {
 }
 function drawMeasure() {
   const e = editPick, a = e.p1, b = e.p2;
-  ctx.save(); ctx.strokeStyle = '#facc15'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.beginPath();
-  ctx.moveTo(W2Sx(a.x), W2Sy(a.y)); ctx.lineTo(W2Sx(b.x), W2Sy(b.y)); ctx.stroke(); ctx.restore();
+  ctx.save();
+  try {
+    ctx.strokeStyle = '#facc15'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.beginPath();
+    ctx.moveTo(W2Sx(a.x), W2Sy(a.y)); ctx.lineTo(W2Sx(b.x), W2Sy(b.y)); ctx.stroke();
+  } finally { ctx.restore(); }
   showMeasure((W2Sx(a.x) + W2Sx(b.x)) / 2, (W2Sy(a.y) + W2Sy(b.y)) / 2 - 14, fmtLen(Math.hypot(b.x - a.x, b.y - a.y)) + ' mm');
 }
 function drawPickPreview() {
@@ -9625,15 +9661,20 @@ function drawPickPreview() {
   if (m && m.p2) {
     const list = mirrorTargets();
     for (let i = 0; i < list.length; i++) { const ns = cloneShapeData(list[i]); if (ns && mirrorShape(ns, m.p1, m.p2)) gs.push(ns); }
-    ctx.save(); ctx.strokeStyle = '#f472b6'; ctx.setLineDash([6, 4]); ctx.beginPath();
-    ctx.moveTo(W2Sx(m.p1.x), W2Sy(m.p1.y)); ctx.lineTo(W2Sx(m.p2.x), W2Sy(m.p2.y)); ctx.stroke(); ctx.restore();
+    ctx.save();
+    try {
+      ctx.strokeStyle = '#f472b6'; ctx.setLineDash([6, 4]); ctx.beginPath();
+      ctx.moveTo(W2Sx(m.p1.x), W2Sy(m.p1.y)); ctx.lineTo(W2Sx(m.p2.x), W2Sy(m.p2.y)); ctx.stroke();
+    } finally { ctx.restore(); }
   } else if (o && o.pt) {
     const s = shapeById(o.id), g = s ? offsetGeom(s, o.d, o.pt) : '', ns = typeof g === 'string' ? null : cloneShapeData(s);
     if (ns && setShapePropsSafely(ns, g)) gs.push(ns);
   }
-  ctx.save(); ctx.globalAlpha = 0.5;
-  for (let i = 0; i < gs.length; i++) { delete gs[i].locked; drawShape(gs[i], false); }
-  ctx.restore();
+  ctx.save();
+  try {
+    ctx.globalAlpha = 0.5;
+    for (let i = 0; i < gs.length; i++) { delete gs[i].locked; drawShape(gs[i], false); }
+  } finally { ctx.restore(); }
 }
 const offsetDlg = safeGetElementById('offsetDlg');
 const OFFSET_TYPES = ['line', 'circle', 'arc', 'rect', 'polyline'];
@@ -9857,11 +9898,11 @@ function editCuts(s, Ps, onA) {
   return out.filter(c => Number.isFinite(c.u));
 }
 // クリック位置に最も近い編集可能な図形 {s, Ps, T(=プリミティブ番号+パラメータ)}
-function editTarget(w, types, id) {
+function editTarget(w, types, id, ok) {
   const a = shapeItems(); let best = null, bd = (coarsePointer ? 14 : 8) / viewScale();
-  for (let k = 0; k < a.length; k++) {
+  for (let k = a.length - 1; k >= 0; k--) { // 同距離なら選択と同じく最前面(後に描いた図形)を優先
     const s = a[k];
-    if (!safeListIncludes(types, s.type) || !isVisible(s) || isShapeLocked(s) || (id && s.id !== id)) continue;
+    if (!safeListIncludes(types, s.type) || !isVisible(s) || isShapeLocked(s) || (id && s.id !== id) || (ok && !ok(s))) continue; // 対象外の図形は順位付け前に除く
     const Ps = editPrims(s);
     for (let i = 0; i < Ps.length; i++) {
       const P = Ps[i];
@@ -9929,8 +9970,8 @@ function breakAt(w, id) {
   return editCommit(s, [editPiece(s, Ps, 0, T), editPiece(s, Ps, T, M)]);
 }
 function extendAt(w) {
-  const h = editTarget(w, ['line', 'arc', 'polyline']);
-  if (!h || (h.s.type === 'polyline' && h.s.closed)) return editMsg('延長する線・開いた連線・円弧の端付近をクリックしてください');
+  const h = editTarget(w, ['line', 'arc', 'polyline'], '', s => !(s.type === 'polyline' && s.closed));
+  if (!h) return editMsg('延長する線・開いた連線・円弧の端付近をクリックしてください');
   const { s, Ps } = h, A = Ps[0], M = A.c ? A.sw : Ps.length, q0 = eAt(A, 0), q1 = A.c ? eAt(A, M) : Ps[M - 1].b;
   const end = Math.hypot(w.x - q1.x, w.y - q1.y) < Math.hypot(w.x - q0.x, w.y - q0.y), P = A.c ? A : Ps[end ? M - 1 : 0];
   let bk = Infinity, bu = 0;
@@ -11001,7 +11042,10 @@ function buildSVGString(options = {}) {
       if (!c) throw new Error('PNG_UNSUPPORTED');
       // 白背景に現在のキャンバス内容を重ねる
       c.fillStyle = '#ffffff'; c.fillRect(0, 0, off.width, off.height);
-      c.drawImage(cv, 0, 0, off.width, off.height);
+      // 「選択範囲のみ」はSVG/PDF/DXF(exportShapes)と同じく可視の選択図形だけで描き直して取り込む
+      pruneSelection();
+      pngSelOnly = safeGetCheckedById('expSelOnly', false) && selectionSize() > 0;
+      try { if (pngSelOnly && !draw()) throw new Error('PNG_DRAW'); c.drawImage(cv, 0, 0, off.width, off.height); } finally { if (pngSelOnly) { pngSelOnly = false; draw(); } }
       let settled = false;
       const finish = (b) => {
         if (settled) return;
