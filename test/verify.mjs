@@ -23944,7 +23944,7 @@ const dxfLineTypeDash = await page.evaluate(() => {
   return { line: out[0]?.dash, circle: out[1]?.dash, arc: out[2]?.dash, lwpoly: out[3]?.dash, poly: out[4]?.dash };
 });
 check('DXF線種をentity/LAYER/LTYPEからSimpleCAD線種へ取り込む',
-  dxfLineTypeDash.line === 'dashed' &&
+  dxfLineTypeDash.line === 'dashdot' &&
   dxfLineTypeDash.circle === 'dotted' &&
   dxfLineTypeDash.arc === 'solid' &&
   dxfLineTypeDash.lwpoly === 'dashed' &&

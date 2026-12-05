@@ -603,7 +603,7 @@ AC('AC-37', NS + 'レイヤー行に色・線幅・線種コントロールが�
     ok(r.col && r.wid && r.dash, `${i + 1} 行目に 3 コントロールがある: ` + canon(r));
     eq(r.col, { aria: name + 'の色', value: col }, `${i + 1} 行目の色`);
     eq(r.wid, { aria: name + 'の線幅', value: wid }, `${i + 1} 行目の線幅`);
-    eq(r.dash, { aria: name + 'の線種', value: dash, options: ['solid', 'dashed', 'dotted'] }, `${i + 1} 行目の線種`);
+    eq(r.dash, { aria: name + 'の線種', value: dash, options: ['solid', 'dashed', 'dotted', 'dashdot', 'dashdotdot'] }, `${i + 1} 行目の線種`);
   });
 });
 const rowSet = (page, sel, value, name = 'WALL') => page.evaluate(({ sel, value, name }) => {

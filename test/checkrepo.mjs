@@ -864,7 +864,7 @@ if (!existsSync('package.json')) {
       ['pretest', 'node test/playwright-cli.mjs install chromium'],
       ['test', 'npm run test:functional && npm run test:acceptance && npm run test:pwa && npm run test:pdf && npm run test:sw && npm run test:a11y && npm run test:visual'],
       ['test:functional', 'node test/verify.mjs'],
-      ['test:acceptance', 'node test/acceptance/layer-style.mjs'],
+      ['test:acceptance', 'node test/acceptance/layer-style.mjs && node test/acceptance/line-types.mjs'],
       ['test:pwa', 'node test/pwacheck.mjs'],
       ['test:pdf', 'node test/pdfcheck.mjs'],
       ['test:sw', 'node test/swunit.mjs'],

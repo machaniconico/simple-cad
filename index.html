@@ -182,7 +182,7 @@
   .lrow { flex-wrap: wrap; }
   .lrow .lname { min-width: 60px; }
   .lrow .lcol { width: 26px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; }
-  .lrow .lwid { width: 52px; } .lrow .ldash { max-width: 64px; }
+  .lrow .lwid { width: 52px; } .lrow .ldash { max-width: 84px; }
   .lrow .lwid, .lrow .ldash { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; font-size: 11px; padding: 2px 3px; }
   .lrow .ldot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); cursor: pointer; flex: 0 0 auto; }
   .lrow.active .ldot { border-color: var(--accent); background: var(--accent); }
@@ -347,7 +347,7 @@
         <label>塗り <span><input type="checkbox" id="pFillOn"> <input type="color" id="pFill" value="#1e3a5f" aria-label="塗り色"></span></label>
         <div id="fillSwatches" role="group" aria-label="塗りプリセット"></div>
         <label>線幅 <input type="range" id="pWidth" min="1" max="10" step="0.5" value="2"><span id="pWidthVal" style="width:22px;text-align:right">2</span></label>
-        <label>線種 <select id="pDash"><option value="solid">実線</option><option value="dashed">破線</option><option value="dotted">点線</option></select></label>
+        <label>線種 <select id="pDash"><option value="solid">実線</option><option value="dashed">破線</option><option value="dotted">点線</option><option value="dashdot">一点鎖線</option><option value="dashdotdot">二点鎖線</option></select></label>
         <label class="chk"><input type="checkbox" id="pByLayer"> レイヤー準拠</label>
         <label>字高 <input type="number" id="pFont" min="1" step="1" value="16"> mm</label>
         <label>辺数 <input type="number" id="pSides" min="3" max="60" step="1" value="6"></label>
@@ -512,7 +512,7 @@
         <h2 id="samplesTitle">📚 サンプルを開く</h2>
         <div id="samplesList">
           <button class="tbtn" type="button" data-sample="floor">間取り図<small>レイヤーごとの色・線幅・線種(ByLayer)、建具と寸法つき</small></button>
-          <button class="tbtn" type="button" data-sample="flange">機械部品(フランジ)<small>円・円弧、中心線(破線)、寸法つきの正面図と側面図</small></button>
+          <button class="tbtn" type="button" data-sample="flange">機械部品(フランジ)<small>円・円弧、中心線(一点鎖線)、寸法つきの正面図と側面図</small></button>
           <button class="tbtn" type="button" data-sample="net">展開図(箱)<small>切り線と折り線(破線)、寸法つきの直方体の展開図</small></button>
         </div>
       </div>
@@ -2426,7 +2426,20 @@ const BYLAYER_KEYS = ['stroke', 'strokeWidth', 'dash'];
 function byLayerChecked() { return safeProp(safeGetElementById('pByLayer'), 'checked', false) === true; }
 function byLayerNew() { return byLayerChecked() ? { byLayer: 7 } : null; }
 function byLayerValue(v) { return Number.isInteger(v) && v >= 1 && v <= 7 ? v : 0; }
-function safeDashValue(v, fallback = 'solid') { return safeListIncludes(['solid', 'dashed', 'dotted'], v) ? v : fallback; }
+// 線種(UI の選択肢順)と world mm の 1 周期パターン(線, 空白, …)。添字で対応させ、キー参照はしない
+const LINE_DASHES = ['solid', 'dashed', 'dotted', 'dashdot', 'dashdotdot'];
+const LINE_DASH_PATTERNS = [[], [5, 3], [0.6, 2], [8, 2, 0.6, 2], [8, 2, 0.6, 2, 0.6, 2]];
+function dashPattern(dash) { for (let i = 0; i < LINE_DASHES.length; i++) if (LINE_DASHES[i] === dash) return LINE_DASH_PATTERNS[i]; return []; }
+function safeDashValue(v, fallback = 'solid') { return safeListIncludes(LINE_DASHES, v) ? v : fallback; }
+// 描く区間の長さ列 → 線種(0 は点)。最大の半分以下の短い区間の数で 破線 / 一点鎖線 / 二点鎖線
+function dashFromOnLengths(on) {
+  if (!on.length) return null;
+  let long = 0, n = 0;
+  for (let i = 0; i < on.length; i++) if (on[i] > long) long = on[i];
+  if (long <= 0) return 'dotted';
+  for (let i = 0; i < on.length; i++) if (on[i] <= long * 0.5) n++;
+  return n === 0 ? 'dashed' : n === 1 ? 'dashdot' : 'dashdotdot';
+}
 // レイヤー色: safeColor に加え 5/7 桁の16進(CSS で無効)も拒否
 function layerColorValue(v, fallback) { const c = safeColor(v, fallback); return /^#(?:[0-9a-f]{5}|[0-9a-f]{7})$/i.test(c) ? fallback : c; }
 // 線幅は有限の数値と数値文字列だけ受け付ける
@@ -4366,7 +4379,7 @@ function shapeMetadataNeedsSanitize(s) {
   if (safeColor(s.stroke, '#38bdf8') !== s.stroke) return true;
   if (s.fill == null ? s.fill !== null : safeColor(s.fill, null) !== s.fill) return true;
   if (clampNumber(s.strokeWidth, STYLE_STROKE_WIDTH_MIN, STYLE_STROKE_WIDTH_MAX, 2) !== s.strokeWidth) return true;
-  if (!safeListIncludes(['solid', 'dashed', 'dotted'], s.dash)) return true;
+  if (!safeListIncludes(LINE_DASHES, s.dash)) return true;
   if (safeDashOffset(s.dashOffset, 0) !== s.dashOffset) return true;
   if (safeLineCap(s.lineCap, 'round') !== s.lineCap) return true;
   if (safeLineJoin(s.lineJoin, 'round') !== s.lineJoin) return true;
@@ -4675,7 +4688,7 @@ function sanitizeStyle(st, fallback = defaultStyle()) {
   const fallbackFont = clampNumber(safeProp(base, 'fontSize', 16), FONT_SIZE_MIN, FONT_SIZE_MAX, 16);
   const fallbackSides = clampInteger(safeProp(base, 'sides', 6), POLYGON_SIDES_MIN, POLYGON_SIDES_MAX, 6);
   const baseDash = safeProp(base, 'dash', 'solid');
-  const fallbackDash = safeListIncludes(['solid', 'dashed', 'dotted'], baseDash) ? baseDash : 'solid';
+  const fallbackDash = safeDashValue(baseDash);
   const fallbackDashOffset = safeDashOffset(safeProp(base, 'dashOffset', 0), 0);
   const fallbackLineCap = safeLineCap(safeProp(base, 'lineCap', 'round'), 'round');
   const fallbackLineJoin = safeLineJoin(safeProp(base, 'lineJoin', 'round'), 'round');
@@ -4688,7 +4701,7 @@ function sanitizeStyle(st, fallback = defaultStyle()) {
     strokeWidth: clampNumber(safeProp(src, 'strokeWidth', fallbackWidth), DEFAULT_STROKE_WIDTH_MIN, DEFAULT_STROKE_WIDTH_MAX, fallbackWidth),
     fontSize: clampNumber(safeProp(src, 'fontSize', fallbackFont), FONT_SIZE_MIN, FONT_SIZE_MAX, fallbackFont),
     sides: clampInteger(safeProp(src, 'sides', fallbackSides), POLYGON_SIDES_MIN, POLYGON_SIDES_MAX, fallbackSides),
-    dash: safeListIncludes(['solid', 'dashed', 'dotted'], dash) ? dash : fallbackDash,
+    dash: safeDashValue(dash, fallbackDash),
     dashOffset: safeDashOffset(safeProp(src, 'dashOffset', fallbackDashOffset), fallbackDashOffset),
     lineCap: safeLineCap(safeProp(src, 'lineCap', fallbackLineCap), fallbackLineCap),
     lineJoin: safeLineJoin(safeProp(src, 'lineJoin', fallbackLineJoin), fallbackLineJoin),
@@ -4715,7 +4728,7 @@ function sanitizeShape(s, idFactory = uid) {
       stroke: safeColor(safeProp(s, 'stroke', '#38bdf8'), '#38bdf8'),
       fill: fill == null ? null : safeColor(fill, null),
       strokeWidth: clampNumber(safeProp(s, 'strokeWidth', 2), STYLE_STROKE_WIDTH_MIN, STYLE_STROKE_WIDTH_MAX, 2),
-      dash: safeListIncludes(['solid', 'dashed', 'dotted'], dash) ? dash : 'solid',
+      dash: safeDashValue(dash),
       dashOffset: safeDashOffset(safeProp(s, 'dashOffset', 0), 0),
       lineCap: safeLineCap(safeProp(s, 'lineCap', 'round'), 'round'),
       lineJoin: safeLineJoin(safeProp(s, 'lineJoin', 'round'), 'round'),
@@ -5441,9 +5454,9 @@ function drawImageShape(s, scale) {
 
 // 線種→canvas破線パターン(world mm基準。描画時にscale倍)
 function dashArray(dash, scale) {
-  if (dash === 'dashed') return [5 * scale, 3 * scale];
-  if (dash === 'dotted') return [0.6 * scale, 2 * scale];
-  return [];
+  const p = dashPattern(dash), out = [];
+  for (let i = 0; i < p.length; i++) out[i] = p[i] * scale;
+  return out;
 }
 function applyStyle(s) {
   const st = drawableStyle(s);
@@ -7663,7 +7676,7 @@ const pDash = safeGetElementById('pDash');
 safeSetHandler(pDash, 'onchange', e => {
   const st = normalizeStyle();
   const next = controlValue(e, pDash, st.dash || 'solid');
-  st.dash = safeListIncludes(['solid', 'dashed', 'dotted'], next) ? next : 'solid';
+  st.dash = safeDashValue(next, safeDashValue(st.dash));
   safeSetValueByElement(pDash, st.dash);
   commitPrefsHistory();
 });
@@ -7948,7 +7961,7 @@ function renderLayers() {
       safeSetAttr(el, 'aria-label', layerName + 'の' + label);
       safeSetAttr(el, 'title', label);
       for (const a in attrs) safeSetAttr(el, a, attrs[a]);
-      const opts = tag === 'select' ? ['solid', '実線', 'dashed', '破線', 'dotted', '点線'] : [];
+      const opts = tag === 'select' ? ['solid', '実線', 'dashed', '破線', 'dotted', '点線', 'dashdot', '一点鎖線', 'dashdotdot', '二点鎖線'] : [];
       for (let k = 0; k < opts.length; k += 2) { const o = safeCreateElement('option'); if (o) { safeSetAttr(o, 'value', opts[k]); safeSetText(o, opts[k + 1]); safeAppend(el, o); } }
       safeSetValueByElement(el, String(value));
       safeSetHandler(el, 'onchange', () => { setLayerStyle(layerId, { [key]: safeGetValueByElement(el, '') }); });
@@ -8537,7 +8550,7 @@ const SAMPLE_BUILDERS = {
       [5, 'text', { x: 4300, y: 4200, fontSize: 220, align: 'left', text: '食堂' }],
     ], 0.6),
   flange: () => sampleProject(
-    [['外形', '#111827', 2.5, 'solid'], ['中心線', '#dc2626', 0.8, 'dashed'], ['寸法', '#2563eb', 0.8, 'solid']],
+    [['外形', '#111827', 2.5, 'solid'], ['中心線', '#dc2626', 0.8, 'dashdot'], ['寸法', '#2563eb', 0.8, 'solid']],
     [
       [1, 'circle', { cx: 0, cy: 0, r: 60 }],
       [1, 'circle', { cx: 0, cy: 0, r: 20 }],
@@ -10528,7 +10541,10 @@ function buildSVGString(options = {}) {
     // 属性へ入れる値は色を検証し線幅は数値化(壊れたデータでの属性インジェクション防止)
     const st = safeColor(s.stroke, '#000'), sw = (+s.strokeWidth || 1), fl = safeColor(s.fill, 'none');
     // 線種(寸法は常に実線)
-    const da = (s.type !== 'dim' && s.dash === 'dashed') ? ' stroke-dasharray="5,3"' : (s.type !== 'dim' && s.dash === 'dotted') ? ' stroke-dasharray="0.6,2"' : '';
+    const dp = s.type === 'dim' ? [] : dashPattern(s.dash);
+    let da = '';
+    for (let i = 0; i < dp.length; i++) da += (i ? ',' : ' stroke-dasharray="') + dp[i];
+    if (da) da += '"';
     const dOffset = da && Math.abs(safeDashOffset(s.dashOffset, 0)) > 1e-9 ? ` stroke-dashoffset="${esc(safeDashOffset(s.dashOffset, 0))}"` : '';
     const lj = ` stroke-linecap="${safeLineCap(s.lineCap, 'round')}" stroke-linejoin="${safeLineJoin(s.lineJoin, 'round')}" stroke-miterlimit="${exportMiterLimitText(s.miterLimit)}"`;
     // 回転図形はグループに rotate transform を付与(arc/angleはサンプリング時に回転済みのため除外)
@@ -10742,7 +10758,7 @@ function dxfExportLayerInfo(shapes) {
   };
 }
 function dxfExportLineType(dash) {
-  return dash === 'dashed' ? 'DASHED' : dash === 'dotted' ? 'DOTTED' : 'CONTINUOUS';
+  return dash === 'dashed' ? 'DASHED' : dash === 'dotted' ? 'DOTTED' : dash === 'dashdot' ? 'DASHDOT' : dash === 'dashdotdot' ? 'DIVIDE' : 'CONTINUOUS';
 }
 function dxfExportLineweight(width) {
   const w = clampNumber(width, STYLE_STROKE_WIDTH_MIN, STYLE_STROKE_WIDTH_MAX, 1);
@@ -10884,10 +10900,12 @@ function buildDXF() {
   };
   writeExportProvenanceComments();
   e(0, 'SECTION'); e(2, 'TABLES');
-  e(0, 'TABLE'); e(2, 'LTYPE'); e(70, 3);
+  e(0, 'TABLE'); e(2, 'LTYPE'); e(70, 5);
   writeLtype('CONTINUOUS', 'Solid line', []);
   writeLtype('DASHED', 'Dashed line', [5, -3]);
   writeLtype('DOTTED', 'Dotted line', [0, -2]);
+  writeLtype('DASHDOT', 'Dash dot', [8, -2, 0, -2]);
+  writeLtype('DIVIDE', 'Dash dot dot', [8, -2, 0, -2, 0, -2]);
   e(0, 'ENDTAB');
     e(0, 'TABLE'); e(2, 'LAYER'); e(70, layerInfo.entries.length);
     for (let i = 0; i < layerInfo.entries.length; i++) {
@@ -11160,8 +11178,10 @@ function dxfDashFromName(name, fallback = null) {
   const n = dxfNameKey(name);
   if (!n || n === 'BYLAYER' || n === 'BYBLOCK') return fallback;
   if (n === 'CONTINUOUS' || n === 'SOLID') return 'solid';
+  if (n.includes('DASHDOTDOT') || n.includes('DIVIDE') || n.includes('PHANTOM')) return 'dashdotdot';
+  if (n.includes('DASHDOT') || n.includes('CENTER') || n.includes('CENTRE')) return 'dashdot';
   if (n.includes('DOT')) return 'dotted';
-  if (n.includes('DASH') || n.includes('HIDDEN') || n.includes('CENTER') || n.includes('CENTRE') || n.includes('PHANTOM')) return 'dashed';
+  if (n.includes('DASH') || n.includes('HIDDEN')) return 'dashed';
   return fallback;
 }
 function dxfLtypeDashMap(ls) {
@@ -11177,7 +11197,8 @@ function dxfLtypeDashMap(ls) {
       if (Number.isNaN(c)) continue;
       const v = (ls[j + 1] == null ? '' : String(ls[j + 1])).trim();
       if (c === 0) break;
-      (cur[c] = cur[c] || []).push(v);
+      const a = cur[c] = cur[c] || [];
+      a[a.length] = v;
     }
     const name = cur[2] && cur[2][0];
     const key = dxfNameKey(name);
@@ -11185,14 +11206,15 @@ function dxfLtypeDashMap(ls) {
       let dash = dxfDashFromName(name, null);
       const pattern = safeMapFilterItems(cur[49] || [], v => parseFloat(v), Number.isFinite);
       let hasZero = false, hasPositive = false, hasNegative = false;
+      const on = [];
       for (let p = 0; p < pattern.length; p++) {
-        const v = pattern[p];
-        if (Math.abs(v) < 1e-12) hasZero = true;
+        const v = Math.abs(pattern[p]) < 1e-12 ? 0 : pattern[p];
+        if (v === 0) hasZero = true;
         if (v > 0) hasPositive = true;
         if (v < 0) hasNegative = true;
+        else on[on.length] = v;
       }
-      if (!dash && hasZero) dash = 'dotted';
-      if (!dash && hasPositive && hasNegative) dash = 'dashed';
+      if (!dash && (hasZero || (hasPositive && hasNegative))) dash = dashFromOnLengths(on);
       if (dash) dashes.set(key, dash);
     }
     i = Math.max(i, j - 2);
@@ -13683,9 +13705,15 @@ function svgDashStyle(value) {
   let m;
   while (nums.length < 16 && (m = re.exec(text))) {
     const n = Number(m[0]);
-    if (Number.isFinite(n) && n > 0) nums.push(n);
+    if (Number.isFinite(n) && n > 0) nums[nums.length] = n;
   }
   if (!nums.length) return 'solid';
+  if (nums.length >= 4 && nums.length % 2 === 0) {
+    const on = [];
+    for (let i = 0; i < nums.length; i += 2) on[on.length] = nums[i];
+    const k = dashFromOnLengths(on);
+    if (k === 'dashdot' || k === 'dashdotdot') return k;
+  }
   return nums[0] <= 1.5 ? 'dotted' : 'dashed';
 }
 function svgPathPolys(d) {
