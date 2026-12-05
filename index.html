@@ -67,6 +67,7 @@
   .menu { position: absolute; top: 100%; left: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; z-index: 60; min-width: 130px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
   .menu button { display: block; width: 100%; text-align: left; background: none; color: var(--text); border: none; border-radius: 6px; padding: 8px 10px; font-size: 13px; cursor: pointer; }
   .menu button:hover { background: var(--panel2); }
+  #ctxMenu { position: fixed; margin: 0; max-height: 100vh; overflow: auto; z-index: 90; } #ctxMenu button { display: flex; gap: 16px; justify-content: space-between; } #ctxMenu [aria-disabled=true] { opacity: .45; } #ctxMenu kbd { color: var(--muted); }
   button.tbtn {
     background: var(--panel2); color: var(--text); border: 1px solid var(--line);
     border-radius: 8px; min-width: 44px; height: 38px; padding: 0 8px;
@@ -598,6 +599,7 @@
           <tr><td><kbd>Shift+X</kbd><td>分解
           <tr><td><kbd>Shift+B</kbd><td>点で分割
           <tr><td><kbd>Shift+M</kbd><td>測定
+          <tr><td>右クリック<td>操作メニュー
           <tr><td><kbd>Ctrl/⌘+Z</kbd> <kbd>Ctrl/⌘+Y</kbd> <kbd>Ctrl/⌘+Shift+Z</kbd><td>取消・やり直し
           <tr><td><kbd>Ctrl/⌘+C</kbd> <kbd>Ctrl/⌘+X</kbd> <kbd>Ctrl/⌘+V</kbd> <kbd>Ctrl/⌘+D</kbd><td>コピー・切取・貼付・複製
           <tr><td><kbd>Alt+ドラッグ</kbd><td>複製しながら移動
@@ -683,6 +685,7 @@
     <span id="smeasW" hidden><b id="smeas"></b></span>
   </div>
 </div>
+<div id="ctxMenu" class="menu" role="menu" aria-label="操作メニュー" hidden></div>
 
 <script>
 "use strict";
@@ -2093,6 +2096,7 @@ function notifyCanvas2dUnavailable() {
   return true;
 }
 const cv = getInitialCanvasElement();
+const ctxM = safeGetElementById('ctxMenu');
 const ctx = getInitialCanvasContext(cv);
 const MAX_LAYER_NAME_CHARS = 100;
 const MAX_LAYERS = 1000;
@@ -6690,6 +6694,7 @@ function cancelPointerInteractionOnWindowBlur() {
 }
 
 safeAddEventListener(cv, 'pointerdown', e => {
+  if (ctxRight(e)) return;
   const p = getPointerXY(e);
   if (!p) { cancelActivePointerInteraction(true); return; }
   const pointerId = safePointerId(e);
@@ -6775,10 +6780,14 @@ safeAddEventListener(cv, 'pointermove', e => {
 
 function endPointer(e) {
   const pointerId = finiteEventNumber(e, 'pointerId');
+  const tracked = hasPointerPosition(pointerId);
+  if (!tracked && (panning || pinch)) return;
   if (pointerId == null) { cancelActivePointerInteraction(true); return; }
   const wasPinch = pinch && pointerCount() >= 2;
-  deletePointerPosition(pointerId);
-  if (pointerCount() < 2) pinch = null;
+  if (tracked) {
+    deletePointerPosition(pointerId);
+    if (pointerCount() < 2) pinch = null;
+  }
   if (panning) {
     panning = false;
     if (viewGestureChanged) { viewGestureChanged = false; syncHistoryBaseline(true); }
@@ -6791,6 +6800,7 @@ function endPointer(e) {
   if (pointerCount() >= 1) return;
   const p = getPointerXY(e);
   if (!p) { cancelActivePointerInteraction(true); return; }
+  if (!tracked && ctxRight(e)) return; // 右クリックは作図に使わない
   if (editTouch && editTouch.id === pointerId) {
     const tap = editTouch;
     editTouch = null;
@@ -6800,7 +6810,12 @@ function endPointer(e) {
   onToolUp(p);
 }
 safeAddEventListener(cv, 'pointerup', endPointer);
-safeAddEventListener(cv, 'pointercancel', e => { deletePointerPosition(safePointerId(e)); cancelActivePointerInteraction(true); });
+safeAddEventListener(cv, 'pointercancel', e => {
+  const pointerId = finiteEventNumber(e, 'pointerId');
+  if (hasPointerPosition(pointerId) || (pointerId == null && !panning && !pinch)) {
+    cancelActivePointerInteraction(true);
+  }
+});
 safeAddEventListener(cv, 'pointerleave', () => { if (hoverScreen) { hoverScreen = null; draw(); } });
 safeAddEventListener(window, 'blur', cancelPointerInteractionOnWindowBlur);
 
@@ -7500,6 +7515,7 @@ function toolButtonFor(tool) {
 function applyToolName(nextTool, button = null) {
   nextTool = knownToolName(nextTool);
   if (!nextTool) return false;
+  ctxClose();
   if (polyPts) commitPoly(false);
   if (chainPts) commitChain();
   cancelActivePointerInteraction(true);
@@ -10376,6 +10392,62 @@ safeAddEventListener(window, 'keydown', e => {
   }
 });
 safeAddEventListener(window, 'keyup', e => { const key = keyEventKey(e); if (key === ' ') spaceDown = false; if (key === 'Shift') shiftHeld = false; });
+
+// 右クリックメニュー
+function ctxOpen(x, y) {
+  const m = ctxM, n = selectionSize(), C = 'Ctrl/⌘+', a = (l, k, f, d) => {
+    const b = m.appendChild(document.createElement('button'));
+    b.role = 'menuitem'; b.ariaDisabled = b.d = !!d; b.textContent = l;
+    b.appendChild(document.createElement('kbd')).textContent = k; b.onclick = () => { if (!d) { ctxClose(1); f(); } };
+  };
+  m.textContent = '';
+  if (n) {
+    let g = 0; const s = selectedEditableShapesList();
+    for (let i = 0; i < s.length; i++) if (safeProp(s[i], 'group', '')) g = 1;
+    a('切り取り', C + 'X', cutSelection); a('コピー', C + 'C', copySelection); a('複製', C + 'D', duplicateSelection); a('削除', 'Delete', deleteSelection);
+    a('ミラー', 'I', startMirror); a('分解', 'Shift+X', explodeSelection); a('配列…', '', () => openArrayDlg(cv)); a('変形…', '', () => openXformDlg(cv));
+    g ? a('グループ解除', C + 'Shift+G', ungroupSelection) : a('グループ化', C + 'G', groupSelection, s.length < 2);
+    a('前面へ', '', () => reorderSelection('forward')); a('背面へ', '', () => reorderSelection('backward'));
+  }
+  a('貼り付け', C + 'V', pasteClipboard, !safeArrayLength(clipboard, 0)); a('全選択', C + 'A', selectAll);
+  a('元に戻す', C + 'Z', undo, !historyStackLength(history.undo)); a('やり直し', C + 'Y', redo, !historyStackLength(history.redo)); a('全体表示', 'F', fitView);
+  m.hidden = false;
+  const r = m.getBoundingClientRect(), c = (v, w) => Math.max(0, Math.min(v, w)) + 'px';
+  m.style.left = c(x, innerWidth - r.width); m.style.top = c(y, innerHeight - r.height);
+  ctxFocus(0, 1);
+}
+// Macでは Control+クリックも右クリック
+function ctxRight(e) { return e.button === 2 || (e.button === 0 && e.ctrlKey && /Mac/.test(navigator.platform)); }
+function ctxFocus(i, d) {
+  const b = ctxM.children, n = b.length;
+  for (let k = 0; k < n; k++, i += d) { i = (i + n) % n; if (!b[i].d) return focusElement(b[i]) && b[i].scrollIntoView({ block: 'nearest' }); }
+}
+function ctxClose(f) {
+  if (!ctxM || ctxM.hidden) return;
+  if (f || ctxM.contains(safeActiveElement())) focusElement(cv);
+  ctxM.hidden = true;
+}
+// 連線入力中はEnterと同じ確定。他の作図・ジェスチャー中は何もしない
+safeAddEventListener(cv, 'contextmenu', e => {
+  preventEventDefault(e);
+  const p = getPointerXY(e), s = ensureSelectionSet();
+  if (polyPts || chainPts) return polyPts ? commitPoly(false) : commitChain();
+  if (!p || hasActivePointerInteraction() || mirrorPick || offsetPick || editPick || isModalOpen()) return;
+  const h = hitTest(S2Wx(p.x), S2Wy(p.y));
+  if (h && !s.has(h.id)) { s.clear(); s.add(h.id); expandSelectionToGroups(); draw(); }
+  ctxOpen(e.clientX, e.clientY);
+});
+{
+  const o = e => { const n = safeEventTarget(e); if (!(n instanceof Node && ctxM.contains(n))) ctxClose(); }, t = ['pointerdown', 'wheel', 'scroll', 'resize'];
+  for (let i = 0; i < 4; i++) safeAddEventListener(window, t[i], o, true);
+  safeAddEventListener(ctxM, 'contextmenu', preventEventDefault);
+  safeAddEventListener(ctxM, 'keydown', e => {
+    stopKeyPropagation(e);
+    const k = keyEventKey(e), c = safeListIndexOf(ctxM.children, safeActiveElement());
+    if (k === 'ArrowDown') ctxFocus(c + 1, 1); else if (k === 'ArrowUp') ctxFocus(c - 1, -1); else if (k === 'Escape' || k === 'Tab') ctxClose(1); else return;
+    preventKeyDefault(e);
+  });
+}
 
 // =========================================================================
 // ビュー / ユーティリティ
@@ -16277,6 +16349,7 @@ window.SimpleCAD = {
   editAPI: { copy: copySelection, cut: cutSelection, paste: pasteClipboard, duplicate: duplicateSelection, nudge: nudgeSelection, selectAll, explode: explodeSelection, polarArray, transform: transformSelection, breakAt: (id, x, y) => breakAt({ x, y }, id) },
   alignAPI: { align: alignSelection, distribute: distributeSelection },
   orderAPI: { reorder: reorderSelection },
+  contextMenuAPI: { open: ctxOpen, items: () => { const b = ctxM.children, r = []; for (let i = 0; i < b.length; i++) r[i] = { label: b[i].firstChild.data, disabled: b[i].d }; return r; } },
   groupAPI: { group: groupSelection, ungroup: ungroupSelection },
   lockAPI: { toggle: toggleLockSelection },
   mirrorAPI: { start: startMirror, apply: mirrorSelection, shape: mirrorShape },

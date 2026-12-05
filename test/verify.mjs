@@ -29136,6 +29136,215 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   check('Large-radius arc rejects near, quad, and tan snaps outside its sweep',
     JSON.stringify(snaps) === '{"near":[0,0,""],"quad":[0,0,""],"tan":[0,0,""]}', JSON.stringify(snaps));
 }
+{
+  // 右クリックメニュー
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const box = await pg.locator('#cv').boundingBox();
+  const setup = () => pg.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('select'); S.clipboardAPI.setRawForTest([]);
+    Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 });
+    S.addShape({ id: 'a', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1' });
+    S.addShape({ id: 'b', type: 'line', x1: 0, y1: 100, x2: 100, y2: 100, layer: 'L1' });
+    S.state.selection.clear(); S.draw();
+  });
+  const state = () => pg.evaluate(() => {
+    const m = document.getElementById('ctxMenu'), a = document.activeElement;
+    return { open: !m.hidden, sel: Array.from(window.SimpleCAD.state.selection).sort().join(','), items: window.SimpleCAD.contextMenuAPI.items(),
+      focus: a.id || (a.getAttribute('role') === 'menuitem' ? a.firstChild.data : a.tagName), n: window.SimpleCAD.state.shapes.length,
+      keys: Array.from(m.querySelectorAll('kbd'), k => k.textContent).join(' ') };
+  });
+  const label = (r, l) => { for (let i = 0; i < r.items.length; i++) if (r.items[i].label === l) return r.items[i]; };
+  await setup();
+  await pg.mouse.click(box.x + 350, box.y + 300, { button: 'right' });
+  let r = await state();
+  check('右クリックメニュー: 図形上の右クリックで選択して開く(選択時の項目と既定のショートカット表記)',
+    r.open && r.sel === 'a' && r.keys.startsWith('Ctrl/⌘+X Ctrl/⌘+C Ctrl/⌘+D Delete I Shift+X') && label(r, 'グループ化')?.disabled === true && label(r, '前面へ') && r.focus === '切り取り', JSON.stringify(r));
+  await pg.keyboard.press('Escape');
+  r = await state();
+  check('右クリックメニュー: Escで閉じてフォーカスは#cvへ戻り、選択は残る', !r.open && r.focus === 'cv' && r.sel === 'a', JSON.stringify(r));
+  await pg.evaluate(() => window.SimpleCAD.selectMany(['a', 'b']));
+  await pg.mouse.click(box.x + 350, box.y + 400, { button: 'right' });
+  const keep1 = (await state()).sel;
+  await pg.keyboard.press('Escape');
+  await pg.mouse.click(box.x + 600, box.y + 620, { button: 'right' });
+  r = await state();
+  check('右クリックメニュー: 選択中の図形・空き場所の右クリックは選択を保つ', keep1 === 'a,b' && r.sel === 'a,b' && r.open, JSON.stringify([keep1, r.sel]));
+  await pg.mouse.move(box.x + 200, box.y + 200); await pg.mouse.wheel(0, 100);
+  check('右クリックメニュー: ホイールで閉じる', !(await state()).open);
+  await setup();
+  await pg.mouse.click(box.x + 600, box.y + 620, { button: 'right' });
+  r = await state();
+  check('右クリックメニュー: 空き場所・クリップボード空では貼り付けが無効で選択項目なし',
+    r.open && r.sel === '' && label(r, '貼り付け')?.disabled === true && !label(r, '削除') && label(r, '全選択')?.disabled === false && r.focus === '全選択', JSON.stringify(r.items));
+  const order = [];
+  for (let i = 0; i < 6; i++) { await pg.keyboard.press(i < 3 ? 'ArrowDown' : 'ArrowUp'); order[order.length] = (await state()).focus; }
+  const dis = {}; let skipped = true;
+  for (let i = 0; i < r.items.length; i++) dis[r.items[i].label] = r.items[i].disabled;
+  for (let i = 0; i < order.length; i++) if (dis[order[i]] !== false) skipped = false;
+  check('右クリックメニュー: 矢印キーは無効項目を飛ばして循環する',
+    skipped && order.indexOf('貼り付け') < 0 && order.length === 6, JSON.stringify([order, dis]));
+  await pg.keyboard.press('Escape');
+  await pg.mouse.click(box.x + 350, box.y + 300, { button: 'right' });
+  await pg.locator('#ctxMenu [role=menuitem]', { hasText: '削除' }).click();
+  const afterDel = await state();
+  await pg.evaluate(() => window.SimpleCAD.undo());
+  const afterUndo = await state();
+  check('右クリックメニュー: 削除は選択を消し、1回のUndoで戻る',
+    afterDel.n === 1 && !afterDel.open && afterDel.focus === 'cv' && afterUndo.n === 2, JSON.stringify([afterDel.n, afterUndo.n, afterDel.focus]));
+  // 連線の入力中の右クリックは Enter と同じ確定(右クリック点は頂点にしない)
+  await setup();
+  await pg.evaluate(() => window.SimpleCAD.setTool('polyline'));
+  await pg.mouse.click(box.x + 100, box.y + 500); await pg.mouse.click(box.x + 200, box.y + 500);
+  await pg.mouse.click(box.x + 200, box.y + 600, { button: 'right' });
+  r = await pg.evaluate(() => { const s = window.SimpleCAD.state.shapes; return { n: s.length, pts: s[2] && s[2].points.length, open: !document.getElementById('ctxMenu').hidden }; });
+  check('右クリックメニュー: 連線の入力中の右クリックは連線を確定しメニューを出さない', r.n === 3 && r.pts === 2 && !r.open, JSON.stringify(r));
+  const native = await pg.evaluate(() => {
+    const ev = t => { const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 650, clientY: 500, button: 2 }); t.dispatchEvent(e); return e.defaultPrevented; };
+    const onCv = ev(document.getElementById('cv'));
+    return { onCv, onBody: ev(document.getElementById('helpBtn') || document.body) };
+  });
+  check('右クリックメニュー: ブラウザ標準メニューは#cv上だけ抑止', native.onCv && !native.onBody, JSON.stringify(native));
+  await setup();
+  const broken = await pg.evaluate(() => {
+    const S = window.SimpleCAD, A = Array.prototype, saved = [A.map, A.filter, A.push];
+    let err = '', open = false;
+    S.selectMany(['a']);
+    try {
+      A.map = A.filter = A.push = () => { throw new Error('broken array'); };
+      const cv = document.getElementById('cv');
+      cv.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: cv.getBoundingClientRect().left + 650, clientY: cv.getBoundingClientRect().top + 500, button: 2 }));
+      open = !document.getElementById('ctxMenu').hidden;
+      const btns = document.querySelectorAll('#ctxMenu [role=menuitem]');
+      for (let i = 0; i < btns.length; i++) if (btns[i].firstChild.data === '削除') btns[i].click();
+    } catch (e) { err = String(e); } finally { A.map = saved[0]; A.filter = saved[1]; A.push = saved[2]; }
+    return { err, open, n: S.state.shapes.length };
+  });
+  check('右クリックメニュー: Arrayのmap/filter/pushが壊れていても開いて削除できる', !broken.err && broken.open && broken.n === 1, JSON.stringify(broken));
+  await pg.close();
+  const sp = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await sp.goto(url);
+  await sp.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const rect = await sp.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.addShape({ id: 'z', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, layer: 'L1' }); S.selectMany(['z']);
+    S.contextMenuAPI.open(389, 843);
+    const r = document.getElementById('ctxMenu').getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom, n: S.contextMenuAPI.items().length };
+  });
+  check('右クリックメニュー: 390×844で右下に開いても画面内に収まる', rect.n > 10 && rect.l >= 0 && rect.t >= 0 && rect.r <= 390 && rect.b <= 844, JSON.stringify(rect));
+  await sp.close();
+}
+{
+  // 右クリックメニュー: レビュー指摘の回帰
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Win32' }));
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const box = await pg.locator('#cv').boundingBox();
+  const isOpen = () => pg.evaluate(() => !document.getElementById('ctxMenu').hidden);
+  await pg.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 }); S.draw(); });
+  await pg.mouse.move(box.x + 300, box.y + 200);
+  await pg.mouse.down({ button: 'middle' }); await pg.mouse.down({ button: 'right' });
+  await pg.mouse.up({ button: 'middle' }); await pg.mouse.up({ button: 'right' });
+  const v0 = await pg.evaluate(() => ({ ...window.SimpleCAD.state.view }));
+  await pg.mouse.move(box.x + 400, box.y + 260);
+  const v1 = await pg.evaluate(() => ({ ...window.SimpleCAD.state.view }));
+  check('右クリックメニュー: 中ボタンパン中に右ボタンを押して離してもパンが残らない', v0.offsetX === v1.offsetX && v0.offsetY === v1.offsetY, JSON.stringify([v0, v1]));
+  // Ctrl+クリック: Mac以外は従来どおり左クリック扱い(削除ツールで消える)
+  const ctrlErase = async (p) => {
+    await p.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 }); S.addShape({ id: 'a', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1' }); S.setTool('erase'); });
+    const b = await p.locator('#cv').boundingBox();
+    await p.keyboard.down('Control'); await p.mouse.click(b.x + 350, b.y + 300); await p.keyboard.up('Control');
+    return p.evaluate(() => window.SimpleCAD.state.shapes.length);
+  };
+  const otherCount = await ctrlErase(pg);
+  const mac = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await mac.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+  await mac.goto(url);
+  await mac.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const macCount = await ctrlErase(mac);
+  await mac.close();
+  check('右クリックメニュー: MacのControl+クリックは作図ツールに渡さず(削除されない)、他OSは従来どおり', macCount === 1 && otherCount === 0, JSON.stringify({ macCount, otherCount }));
+  await pg.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); });
+  await pg.evaluate(() => window.SimpleCAD.contextMenuAPI.open(500, 300));
+  const before = await isOpen();
+  await pg.setViewportSize({ width: 900, height: 650 });
+  await pg.waitForFunction(() => document.getElementById('ctxMenu').hidden, null, { timeout: 2000 }).catch(() => {});
+  check('右クリックメニュー: ウィンドウのリサイズで閉じる', before && !(await isOpen()));
+  await pg.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 });
+    S.addShape({ id: 'a', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1' });
+    S.addShape({ id: 'k', type: 'line', x1: 0, y1: 50, x2: 100, y2: 50, layer: 'L1', locked: true });
+    S.selectMany(['a', 'k']); S.draw();
+  });
+  await pg.mouse.click(box.x + 400, box.y + 300, { button: 'right' });
+  const its = await pg.evaluate(() => window.SimpleCAD.contextMenuAPI.items());
+  let grp = null; for (let i = 0; i < its.length; i++) if (its[i].label === 'グループ化') grp = its[i];
+  check('右クリックメニュー: ロック図形と1つだけの編集可能図形ではグループ化が無効', grp && grp.disabled === true, JSON.stringify(its));
+  const second = await pg.evaluate(() => {
+    let prevented = null;
+    const rec = e => { prevented = e.defaultPrevented; };
+    window.addEventListener('contextmenu', rec);
+    const it = document.querySelector('#ctxMenu [role=menuitem]'), r = it.getBoundingClientRect();
+    it.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + 4, button: 2 }));
+    window.removeEventListener('contextmenu', rec);
+    return { prevented, open: !document.getElementById('ctxMenu').hidden };
+  });
+  const mr = await pg.evaluate(() => { const r = document.querySelector('#ctxMenu [role=menuitem]').getBoundingClientRect(); return { x: r.left + 6, y: r.top + 6 }; });
+  await pg.mouse.click(mr.x, mr.y, { button: 'right' });
+  check('右クリックメニュー: メニュー上の右クリックは標準メニューを出さず開いたまま', second.prevented === true && second.open && await isOpen(), JSON.stringify(second));
+  await pg.close();
+  const sm = await browser.newPage({ viewport: { width: 390, height: 230 } });
+  await sm.goto(url);
+  await sm.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  await sm.evaluate(() => { const S = window.SimpleCAD; S.addShape({ id: 'z', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, layer: 'L1' }); S.selectMany(['z']); S.contextMenuAPI.open(10, 10); });
+  await sm.keyboard.press('ArrowUp');
+  const vis = await sm.evaluate(() => {
+    const m = document.getElementById('ctxMenu').getBoundingClientRect(), a = document.activeElement, r = a.getBoundingClientRect();
+    return { label: a.firstChild && a.firstChild.data, top: r.top, bottom: r.bottom, mTop: m.top, mBottom: m.bottom };
+  });
+  check('右クリックメニュー: 矢印キーで選んだ項目は低い画面でもメニュー内に見える', vis.label === '全体表示' && vis.top >= vis.mTop - 1 && vis.bottom <= vis.mBottom + 1, JSON.stringify(vis));
+  await sm.close();
+}
+{
+  const panOffsets = await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll();
+    S.setTool('select');
+    Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 });
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const fire = (type, pointerId, pointerType, x, button, buttons, movementX = 0) => {
+      cv.dispatchEvent(new PointerEvent(type, {
+        pointerId, pointerType, button, buttons, movementX, bubbles: true,
+        clientX: r.left + x, clientY: r.top + 200,
+      }));
+    };
+    const offsets = {};
+    for (const release of ['pointerup', 'pointercancel']) {
+      const start = S.state.view.offsetX;
+      fire('pointerdown', 1, 'mouse', 200, 1, 4);
+      fire('pointermove', 1, 'mouse', 220, -1, 4, 20);
+      const first = S.state.view.offsetX - start;
+      fire('pointerdown', 2, 'pen', 240, 2, 2);
+      fire(release, 2, 'pen', 240, release === 'pointerup' ? 2 : -1, 0);
+      fire('pointermove', 1, 'mouse', 240, -1, 4, 20);
+      const second = S.state.view.offsetX - start;
+      fire('pointerup', 1, 'mouse', 240, 1, 0);
+      fire('pointermove', 1, 'mouse', 260, -1, 0, 20);
+      offsets[release] = { first, second, afterMouseUp: S.state.view.offsetX - start };
+    }
+    return offsets;
+  });
+  const { pointerup, pointercancel } = panOffsets;
+  check('Untracked pen barrel release or cancel preserves middle-button mouse pan',
+    pointerup.first === 20 && pointerup.second === 40 && pointerup.afterMouseUp === 40 &&
+    pointercancel.first === 20 && pointercancel.second === 40 && pointercancel.afterMouseUp === 40,
+    JSON.stringify(panOffsets));
+}
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 await browser.close();
