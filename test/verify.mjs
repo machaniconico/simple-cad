@@ -26208,7 +26208,7 @@ const kbEdit = await page.evaluate(() => {
   inp.dispatchEvent(ev); return ev.defaultPrevented;
 });
 check('入力欄でのCtrl+Sはアプリが奪わない', kbEdit === false);
-check('ヘルプにCtrl+S/Ctrl+Oの記載がある', await page.evaluate(() => /Ctrl\+S/.test(document.getElementById('help').textContent) && /Ctrl\+O/.test(document.getElementById('help').textContent)));
+check('ヘルプにCtrl+S/Ctrl+Oの記載がある', await page.evaluate(() => /Ctrl\/⌘\+S/.test(document.getElementById('help').textContent) && /Ctrl\/⌘\+O/.test(document.getElementById('help').textContent)));
 
 // --- モーダル表示中は図面を変更するキーを無効化 ---
 const modalKeys = await page.evaluate(async () => {
@@ -28949,6 +28949,75 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
     rv.forward === '' && rv.inverse === '' && rv.sameDim, JSON.stringify([rv.dim, rv.restored]));
   check('Rectangular array opens for an angular dimension with broken push',
     !rv.dialogState.error && rv.dialogState.open && rv.dialogState.focus === 'arRows' && rv.dialogState.x === '0' && rv.dialogState.y === '0', JSON.stringify(rv.dialogState));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const expected = ['V', 'L', 'R', 'C', 'O', 'P', 'T', 'M', 'A', 'E', '0-9', 'Enter', 'Ctrl/⌘+Enter', '.', '@', '+', '-', 'Esc', 'X', 'W', 'N', 'K', 'I', 'Shift+X', 'Shift+B', 'Shift+M',
+    'Ctrl/⌘+Z', 'Ctrl/⌘+Y', 'Ctrl/⌘+Shift+Z', 'Ctrl/⌘+C', 'Ctrl/⌘+X', 'Ctrl/⌘+V', 'Ctrl/⌘+D', 'Ctrl/⌘+A', 'Ctrl/⌘+G', 'Ctrl/⌘+Shift+G', 'Delete', 'Backspace', '←↑↓→', 'Shift+←↑↓→', 'Alt+ドラッグ', 'Shift+クリック',
+    'F', 'F8', '?', 'Space', 'Shift', 'Ctrl/⌘+S', 'Ctrl/⌘+O', 'Ctrl/⌘+P'];
+  const rv = await pg.evaluate(() => {
+    toggleHelp(true);
+    const keys = [], kbds = document.querySelectorAll('#helpKeys kbd');
+    for (let i = 0; i < kbds.length; i++) keys[keys.length] = kbds[i].textContent;
+    const card = document.querySelector('#help .helpcard'), table = document.getElementById('helpKeys'), groups = [];
+    const ths = table.querySelectorAll('th[scope=colgroup]'), heads = table.querySelectorAll('th[scope=col]');
+    for (let i = 0; i < ths.length; i++) groups[groups.length] = ths[i].textContent.trim();
+    const toolKeys = Object.keys(TOOL_KEYS);
+    return { keys, groups, toolKeys, over: card.scrollWidth > card.clientWidth, tableOver: table.scrollWidth > table.clientWidth, cols: table.querySelector('tbody tr:nth-child(2)').cells.length, heads: heads[0].textContent + heads[1].textContent };
+  });
+  let missing = '', extra = '', toolMissing = '';
+  for (let i = 0; i < expected.length; i++) if (rv.keys.indexOf(expected[i]) < 0) missing += expected[i] + ' ';
+  for (let i = 0; i < rv.keys.length; i++) if (expected.indexOf(rv.keys[i]) < 0) extra += rv.keys[i] + ' ';
+  for (let i = 0; i < rv.toolKeys.length; i++) if (expected.indexOf(rv.toolKeys[i].toUpperCase()) < 0) toolMissing += rv.toolKeys[i] + ' ';
+  check('ヘルプのショートカット表: ハンドラの全キーが載り、載っているキーはすべてハンドラにある(双方向)',
+    !missing && !extra && !toolMissing && rv.keys.length === expected.length, `missing=${missing} extra=${extra} tool=${toolMissing}`);
+  check('ヘルプのショートカット表: 4グループ・2列・390幅で横溢れなし',
+    rv.groups.join(',') === '作図,編集,表示,ファイル' && rv.cols === 2 && rv.heads === 'キー操作' && !rv.over && !rv.tableOver, JSON.stringify([rv.groups, rv.cols, rv.over, rv.tableOver]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const rv = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ ...j, shapes: [{ id: 'a', type: 'angle', vx: 0, vy: 0, x1: 2, y1: 0, x2: 0, y2: 2, layer: 'L1' }] });
+    S.selectMany(['a']);
+    const button = document.querySelector('#selActions button[data-act=xform]');
+    const push = Array.prototype.push;
+    let err = '';
+    try { Array.prototype.push = () => { throw new Error('broken push'); }; button.onclick(); } catch (e) { err = String(e); } finally { Array.prototype.push = push; }
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const dlg = document.getElementById('xformDlg');
+    return { err, open: dlg.getAttribute('aria-hidden') === 'false', x: document.getElementById('xfX').value, y: document.getElementById('xfY').value };
+  });
+  check('変形ダイアログ: pushが壊れていても角度寸法選択で開き、基点は(0,0)', !rv.err && rv.open && rv.x === '0' && rv.y === '0', JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), out = [];
+    const cases = [[0, Math.PI], [0, 0], [Math.PI / 2, Math.PI / 2], [Math.PI, 0], [Math.PI / 6, Math.PI]];
+    for (let i = 0; i < cases.length; i++) {
+      const dx = Math.cos(cases[i][0]) * 10, dy = Math.sin(cases[i][0]) * 10;
+      S.loadJSON({ ...j, shapes: [{ id: 'd', type: 'dim', x1: 0, y1: 0, x2: dx, y2: dy, rot: cases[i][1], layer: 'L1' }] });
+      const svg = S.buildSVGString(), t = /<text[^>]*>/.exec(svg)[0], g = /<g transform="rotate\((-?[\d.]+)/.exec(svg);
+      const m = /<text[^>]*rotate\((-?[\d.e+-]+)/.exec(t);
+      const total = (g ? +g[1] : 0) + (m ? +m[1] : 0);
+      out[out.length] = { total: ((total % 360) + 360) % 360, stored: S.dumpJSON().shapes[0].rot };
+    }
+    return out;
+  });
+  let ok = true;
+  for (let i = 0; i < rv.length; i++) ok = ok && (rv[i].total <= 90.001 || rv[i].total > 270.001);
+  check('寸法文字: rot=πのSVG文字は(-90°,90°]に正規化され、保存データは変えない',
+    ok && Math.abs(rv[0].stored - Math.PI) < 1e-9, JSON.stringify(rv));
   await pg.close();
 }
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));

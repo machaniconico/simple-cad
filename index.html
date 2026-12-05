@@ -194,6 +194,11 @@
   #help h2, #arrayDlg h2, #xformDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
   #help h3 { margin: 14px 0 4px; font-size: 13px; color: var(--accent2); }
   #help ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+  #help table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #help th { text-align: left; color: var(--accent2); padding: 6px 0 2px; }
+  #help td { padding: 2px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  #help td:first-child { width: 42%; overflow-wrap: anywhere; }
+  #help kbd { display: inline-block; margin: 0 2px 2px 0; font: inherit; color: #fff; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
   #help b { color: #fff; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; }
   #help a { color: var(--accent); }
   #requestPersistentStorage, #downloadSupportInfo, #downloadSupportJson, #copySupportInfo { margin-top: 8px; }
@@ -567,12 +572,54 @@
         <button id="helpClose" title="閉じる">✕</button>
         <h2 id="helpTitle">📐 SimpleCAD の使い方</h2>
         <button id="helpOnboard" class="tbtn" type="button">はじめてのご案内を表示</button>
-        <h3>ツール（キー）</h3>
+        <h3>ショートカットキー</h3>
+        <table id="helpKeys"><thead><tr><th scope="col">キー<th scope="col">操作</thead><tbody>
+          <tr><th colspan="2" scope="colgroup">作図
+          <tr><td><kbd>V</kbd><td>選択
+          <tr><td><kbd>L</kbd><td>線
+          <tr><td><kbd>R</kbd><td>矩形
+          <tr><td><kbd>C</kbd><td>円(連線の入力中は C → Enter で閉じる)
+          <tr><td><kbd>O</kbd><td>楕円
+          <tr><td><kbd>P</kbd><td>連線
+          <tr><td><kbd>T</kbd><td>文字
+          <tr><td><kbd>M</kbd><td>寸法
+          <tr><td><kbd>A</kbd><td>角度寸法
+          <tr><td><kbd>E</kbd><td>削除
+          <tr><td><kbd>0-9</kbd> <kbd>.</kbd> <kbd>@</kbd> <kbd>+</kbd> <kbd>-</kbd><td>数値入力(線・連線・矩形・円)
+          <tr><td><kbd>Enter</kbd><td>連線・連寸を確定
+          <tr><td><kbd>Ctrl/⌘+Enter</kbd><td>文字入力を確定
+          <tr><td><kbd>Esc</kbd><td>取消・選択解除
+          <tr><th colspan="2" scope="colgroup">編集
+          <tr><td><kbd>X</kbd><td>トリム
+          <tr><td><kbd>W</kbd><td>延長
+          <tr><td><kbd>N</kbd><td>フィレット
+          <tr><td><kbd>K</kbd><td>面取り
+          <tr><td><kbd>I</kbd><td>ミラー(選択ツール)
+          <tr><td><kbd>Shift+X</kbd><td>分解
+          <tr><td><kbd>Shift+B</kbd><td>点で分割
+          <tr><td><kbd>Shift+M</kbd><td>測定
+          <tr><td><kbd>Ctrl/⌘+Z</kbd> <kbd>Ctrl/⌘+Y</kbd> <kbd>Ctrl/⌘+Shift+Z</kbd><td>取消・やり直し
+          <tr><td><kbd>Ctrl/⌘+C</kbd> <kbd>Ctrl/⌘+X</kbd> <kbd>Ctrl/⌘+V</kbd> <kbd>Ctrl/⌘+D</kbd><td>コピー・切取・貼付・複製
+          <tr><td><kbd>Alt+ドラッグ</kbd><td>複製しながら移動
+          <tr><td><kbd>Shift+クリック</kbd><td>選択に追加・解除
+          <tr><td><kbd>Ctrl/⌘+A</kbd><td>全選択
+          <tr><td><kbd>Ctrl/⌘+G</kbd> <kbd>Ctrl/⌘+Shift+G</kbd><td>グループ化・解除
+          <tr><td><kbd>Delete</kbd> <kbd>Backspace</kbd><td>削除
+          <tr><td><kbd>←↑↓→</kbd> <kbd>Shift+←↑↓→</kbd><td>移動(Shiftで10倍)
+          <tr><th colspan="2" scope="colgroup">表示
+          <tr><td><kbd>F</kbd><td>画面フィット
+          <tr><td><kbd>F8</kbd><td>直交モード
+          <tr><td><kbd>?</kbd><td>ヘルプ
+          <tr><td><kbd>Space</kbd><td>押しながらドラッグでパン
+          <tr><td><kbd>Shift</kbd><td>押している間 拘束(線は45°、等角グリッドONは30/90/150°軸。直交は解除)
+          <tr><th colspan="2" scope="colgroup">ファイル
+          <tr><td><kbd>Ctrl/⌘+S</kbd><td>JSON保存
+          <tr><td><kbd>Ctrl/⌘+O</kbd><td>JSON読込
+          <tr><td><kbd>Ctrl/⌘+P</kbd><td>印刷
+        </tbody></table>
         <ul>
-          <li>選択 <b>V</b> / 線 <b>L</b> / 矩形 <b>R</b> / 円 <b>C</b> / 楕円 <b>O</b> / 連線 <b>P</b> / 文字 <b>T</b> / 寸法 <b>M</b> / 角度 <b>A</b> / 削除 <b>E</b></li>
           <li>角度寸法: 頂点→1辺目→2辺目の3クリック(プロパティ欄で内角を数値編集)。連続寸法(連寸)は点を連続クリックし確定で隣接区間を一括寸法化</li>
           <li>文字は選択中にプロパティ欄で左/中央/右に整列</li>
-          <li>画面フィット <b>F</b> / ヘルプ <b>?</b></li>
           <li>正多角形は左パレットの ⬡（辺数は右パネル）</li>
         </ul>
         <h3>見取り図・展開図</h3>
@@ -599,13 +646,6 @@
           <li><b>DXF取り込み</b>: 取り込み後に図形数と、未対応で読み飛ばした図形の種類別件数・上限超過で省略した件数を通知</li>
           <li><b>PDF縮尺</b>(書出メニュー): 1:1〜1:100・2:1 から選ぶと図面をその縮尺でPDF化(余白5mmは同じ)。1:1以外は右下に「縮尺」を記入。選択は端末ごとに保存</li>
           <li><b>フィレット</b>(◠ / <b>N</b>)・<b>面取り</b>(◿ / <b>K</b>): 半径/距離を入力し線を2本クリック(残す側をクリック、0で角に揃える)</li>
-        </ul>
-        <h3>ショートカット</h3>
-        <ul>
-          <li>取消/やり直し <b>Ctrl+Z</b> / <b>Ctrl+Y</b></li>
-          <li>JSON保存 / 読込 <b>Ctrl+S</b> / <b>Ctrl+O</b></li>
-          <li>コピー/切取/貼付/複製 <b>Ctrl+C / X / V / D</b></li>
-          <li>移動 矢印キー（Shiftで10倍）、削除 <b>Delete</b></li>
         </ul>
         <h3>その他</h3>
         <ul>
@@ -5603,7 +5643,8 @@ function readableTextDeg(deg) {
 function dimensionLabelRotationDeg(s) {
   const x1 = geomNum(safeProp(s, 'x1', 0), 0), y1 = geomNum(safeProp(s, 'y1', 0), 0);
   const x2 = geomNum(safeProp(s, 'x2', 0), 0), y2 = geomNum(safeProp(s, 'y2', 0), 0);
-  return readableTextDeg(Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI);
+  const rd = geomNum(safeProp(s, 'rot', 0), 0) * 180 / Math.PI; // 図形の回転後の向きで読みやすさを判定(保存値は変えない)
+  return readableTextDeg(Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI + rd) - rd;
 }
 // 寸法線（矢羽根＋距離ラベル）
 function drawDimension(s) {
@@ -5630,10 +5671,14 @@ function drawDimension(s) {
   ctx.font = '12px system-ui';
   ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
   const tw = safeMeasureTextWidth(label, safeString(label, '').length * 8);
+  const rd = ((geomNum(s.rot, 0) * 180 / Math.PI) % 360 + 360) % 360, flip = rd > 90 && rd <= 270; // 回転後に逆さになる文字はπ回して読める向きに
+  ctx.save();
+  if (flip) { ctx.translate(mx, my - 10); ctx.rotate(Math.PI); ctx.translate(-mx, -(my - 10)); }
   ctx.fillStyle = 'rgba(15,23,42,0.85)';
   ctx.fillRect(mx - tw / 2 - 4, my - 18, tw + 8, 16);
   ctx.fillStyle = s.stroke || '#fbbf24';
   safeFillText(label, mx, my - 4);
+  ctx.restore();
 }
 
 // 角度寸法の幾何(world)。頂点vから2辺へのレイ、内角(0〜180°)、円弧半径・掃引角。
@@ -9449,8 +9494,11 @@ const transformSelection = o => !o || typeof o !== 'object' ? '引数が不正' 
 const xfChk = id => !!safeProp(safeGetElementById(id), 'checked', false), xfVal = id => safeGetValueById(id, ''), r3 = v => String(Math.round(v * 1000) / 1000);
 const xformDlg = safeGetElementById('xformDlg'), closeXformDlg = () => closeDialog(xformDlg);
 function openXformDlg(opener) {
-  const b = selBox(selectedShapesList()); if (!b) return;
-  safeSetValueById('xfX', r3(b.x)); safeSetValueById('xfY', r3(b.y)); safeSetTextById('xfErr', '');
+  const selected = selectedShapesList();
+  if (!selected.length) return;
+  let b = null;
+  try { b = selBox(selected); } catch (e) {}
+  safeSetValueById('xfX', r3(b ? b.x : 0)); safeSetValueById('xfY', r3(b ? b.y : 0)); safeSetTextById('xfErr', '');
   openDialog(xformDlg, opener, safeGetElementById('xfK'));
 }
 safeSetHandlerById('xformClose', 'onclick', closeXformDlg);
