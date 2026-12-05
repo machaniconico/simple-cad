@@ -8601,7 +8601,7 @@ function dismissOnboarding(remember = true) {
   if (remember) safeStorageSet(ONBOARDING_KEY, '1');
   if (hadFocus) focusElement(safeGetElementById('cv'));
 }
-// 空の新規図面と見分けがつかない時だけ確認を省く(ビューだけの変更は取り消しで戻る)
+// 空の新規図面と見分けがつかない時だけ確認を省く(ビューだけの変更は取り消しで戻る)。やり直し履歴が残っている時も確認する
 function sampleNeedsConfirm() {
   if (hasProjectData() || historyStackLength(history.undo) > 0 || historyStackLength(history.redo) > 0) return true;
   const layers = safeStateValue('layers', null);
@@ -10894,7 +10894,13 @@ function buildDXF() {
     const outPts = lwPolylinePoints(pts, closed);
     if (outPts.length < 2) return false;
     e(0, 'LWPOLYLINE'); e(100, 'AcDbEntity'); e(8, layer); writeEntityStyle(s); e(100, 'AcDbPolyline');
-    e(90, outPts.length); e(70, closed ? 1 : 0);
+    // 非実線は plinegen(128)を立て、頂点をまたいで線種パターンを連続させる(byLayer は図層の線種で判定)
+    let dash = safeProp(s, 'dash', 'solid');
+    if (byLayerValue(safeProp(s, 'byLayer', 0)) & 4) {
+      const lid = safeString(safeProp(s, 'layer', ''), '');
+      for (let i = 0; i < layerInfo.entries.length; i++) if (layerInfo.entries[i].id === lid) { dash = layerInfo.entries[i].dash; break; }
+    }
+    e(90, outPts.length); e(70, (closed ? 1 : 0) | (dxfExportLineType(dash) !== 'CONTINUOUS' ? 128 : 0));
     for (let i = 0; i < outPts.length; i++) { const p = outPts[i]; e(10, fx(p.x)); e(20, fy(p.y)); }
     return true;
   };
@@ -15634,7 +15640,8 @@ function onboardingFirstVisit() {
     if (!st) return false;
     if (st.getItem(ONBOARDING_KEY) !== null || st.getItem(LS_KEY) !== null ||
         st.getItem(LS_META_KEY) !== null || st.getItem(LS_CORRUPT_KEY) !== null) return false;
-    for (const slot of LS_BACKUP_SLOTS) {
+    for (let i = 0; i < LS_BACKUP_SLOTS.length; i++) {
+      const slot = LS_BACKUP_SLOTS[i];
       if (st.getItem(slot.key) !== null || st.getItem(slot.metaKey) !== null) return false;
     }
     return true;

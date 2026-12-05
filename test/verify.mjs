@@ -28338,6 +28338,57 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
   check('サンプル/開いた直後(取り消し前)に自動保存へ反映される', apSaved);
   await ap.close();
 }
+// DXF書き出し: 非実線のポリラインは plinegen(70 のビット128)で頂点をまたいで線種を連続させる
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.buildDXF, null, { timeout: 5000 });
+  const pgFlags = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const pl = (id, o) => ({ id, type: 'polyline', points: [{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 20 }], closed: false, stroke: '#000000', strokeWidth: 1, fill: null, dash: 'solid', layer: 'L1', ...o });
+    const flagsOf = shape => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 10, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false, stroke: '#000000', strokeWidth: 1, dash: 'dashdot' }],
+        shapes: [shape] });
+      const lines = S.buildDXF().split(/\r?\n/), out = [];
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (lines[i].trim() !== 'LWPOLYLINE') continue;
+        for (let k = i + 1; k < lines.length - 1; k += 2) {
+          if (lines[k].trim() === '0') break;
+          if (lines[k].trim() === '70') { out[out.length] = Number(lines[k + 1]); break; }
+        }
+      }
+      return out;
+    };
+    const rt = (() => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 10, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [pl('r1', { closed: true, dash: 'dashed' })] });
+      const dxf = S.buildDXF();
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 1, nextLayerId: 2, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [] });
+      S.importVector(dxf, 'dxf');
+      const sh = S.state.shapes[0];
+      return sh ? { type: sh.type, closed: sh.closed, dash: sh.dash } : null;
+    })();
+    return {
+      dashedOpen: flagsOf(pl('a1', { dash: 'dashed' })),
+      dashdotClosed: flagsOf(pl('a2', { dash: 'dashdot', closed: true })),
+      dashdotRect: flagsOf({ id: 'a2r', type: 'rect', x: 0, y: 0, w: 10, h: 5, stroke: '#000000', strokeWidth: 1, fill: null, dash: 'dashdot', layer: 'L1' }),
+      solidOpen: flagsOf(pl('a3', {})),
+      solidClosed: flagsOf(pl('a3c', { closed: true })),
+      byLayer: flagsOf(pl('a5', { layer: 'L2', byLayer: 4, dash: 'dashdot' })),
+      byLayerSolidLayer: flagsOf(pl('a5s', { layer: 'L1', byLayer: 4, dash: 'solid' })),
+      rt,
+    };
+  });
+  check('DXF書出/破線の開いたポリラインは70=128(plinegen)', JSON.stringify(pgFlags.dashedOpen) === '[128]', JSON.stringify(pgFlags));
+  check('DXF書出/一点鎖線の閉じたポリゴンは70=129', JSON.stringify(pgFlags.dashdotClosed) === '[129]' && JSON.stringify(pgFlags.dashdotRect) === '[129]', JSON.stringify(pgFlags));
+  check('DXF書出/実線のポリラインは従来どおり開=0・閉=1', JSON.stringify(pgFlags.solidOpen) === '[0]' && JSON.stringify(pgFlags.solidClosed) === '[1]', JSON.stringify(pgFlags));
+  check('DXF書出/閉じた破線ポリラインの書出→読込で closed と dash が保たれる', !!pgFlags.rt && pgFlags.rt.closed === true && pgFlags.rt.dash === 'dashed', JSON.stringify(pgFlags.rt));
+  check('DXF書出/一点鎖線レイヤーのbyLayerポリラインは70にビット128が立つ(実線レイヤーでは立たない)',
+    pgFlags.byLayer.length === 1 && (pgFlags.byLayer[0] & 128) === 128 && pgFlags.byLayerSolidLayer.length === 1 && (pgFlags.byLayerSolidLayer[0] & 128) === 0, JSON.stringify(pgFlags));
+  await pg.close();
+}
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 await browser.close();
