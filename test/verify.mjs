@@ -28613,6 +28613,344 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
     result.error === '' && result.count === 1 && result.type === 'arc' && result.distance <= 1e-6, JSON.stringify(result));
   await pg.close();
 }
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.polarArray, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 3, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: true }], shapes });
+    const run = (shapes, ids, fn) => { load(shapes); S.selectMany(ids); const h = H(), r = fn(); return { r, dh: H() - h, shapes: S.dumpJSON().shapes, sel: Array.from(S.state.selection) }; };
+    const L = (id, x1, y1, x2, y2, extra) => ({ id, type: 'line', x1, y1, x2, y2, layer: 'L1', ...extra });
+    const out = {};
+    out.four = run([L('a', 10, 0, 20, 0)], ['a'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360, rotate: true }));
+    out.four.undo = (S.undo(), S.dumpJSON().shapes.length);
+    out.quarter = run([L('a', 10, 0, 20, 0)], ['a'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 3, angle: 90 }));
+    out.norot = run([{ id: 'r', type: 'rect', x: 10, y: 0, w: 4, h: 2, layer: 'L1' }], ['r'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360, rotate: false }));
+    out.arc = run([{ id: 'c', type: 'arc', cx: 10, cy: 0, r: 5, a0: 0, a1: Math.PI / 2, layer: 'L1' }], ['c'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360 }));
+    out.group = run([L('g1', 10, 0, 20, 0, { group: 'G1' }), L('g2', 10, 5, 20, 5, { group: 'G1' })], ['g1', 'g2'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 3, angle: 360 }));
+    out.locked = run([L('a', 10, 0, 20, 0), L('k', 10, 9, 20, 9, { layer: 'L2' })], ['a', 'k'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2, angle: 360 }));
+    const many = [];
+    for (let i = 0; i < 4999; i++) many[many.length] = L('m' + i, i, 0, i, 1);
+    const lim = run(many, ['m0', 'm1'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2, angle: 360 }));
+    out.limit = { r: lim.r, dh: lim.dh, n: lim.shapes.length };
+    out.bad = run([L('a', 10, 0, 20, 0)], ['a'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 1, angle: 360 }));
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const all = [L('l', 1, 2, 5, 2, { rot: 0.3 }), { id: 'p', type: 'polyline', points: [{ x: 1, y: 1 }, { x: 4, y: 2 }, { x: 3, y: 6 }], layer: 'L1' },
+      { id: 'r', type: 'rect', x: 1, y: 1, w: 4, h: 2, rot: 0.2, layer: 'L1' }, { id: 'c', type: 'circle', cx: 3, cy: 4, r: 2, layer: 'L1' },
+      { id: 'a', type: 'arc', cx: 3, cy: 4, r: 2, a0: 0, a1: 1, layer: 'L1' }, { id: 'e', type: 'ellipse', cx: 3, cy: 4, rx: 3, ry: 1, rot: 0.1, layer: 'L1' },
+      { id: 't', type: 'text', x: 2, y: 3, text: 'AB', fontSize: 8, layer: 'L1' }, { id: 'd', type: 'dim', x1: 1, y1: 8, x2: 6, y2: 8, layer: 'L1' },
+      { id: 'g', type: 'angle', vx: 0, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, layer: 'L1' }, { id: 'i', type: 'image', x: 1, y: 1, w: 3, h: 2, src: png, layer: 'L1' }];
+    const ty = run(all, ['l', 'p', 'r', 'c', 'a', 'e', 't', 'd', 'g', 'i'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2, angle: 360 }));
+    const ctr = s => S.transformAPI.shapeCenter(s);
+    out.types = { r: ty.r, types: ty.shapes.map(s => s.type).join(), src: ty.shapes.slice(0, 10), cp: ty.shapes.slice(10), ctr: ty.shapes.map(ctr) };
+    out.clamp = run([L('a', 999999990, 0, 1000000000, 0)], ['a'], () => S.editAPI.polarArray({ cx: -10, cy: 0, n: 8, angle: 360 }));
+    return out;
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  const ln = (s, x1, y1, x2, y2) => s && s.type === 'line' && near(s.x1, x1) && near(s.y1, y1) && near(s.x2, x2) && near(s.y2, y2);
+  const f = rv.four, fs = f.shapes;
+  check('円形配列/線を360°で4個: 複製3本が反時計回り90°ずつの正確な端点で作られ選択される',
+    f.r === '' && f.dh === 1 && fs.length === 4 && ln(fs[0], 10, 0, 20, 0) && ln(fs[1], 0, -10, 0, -20) && ln(fs[2], -10, 0, -20, 0) && ln(fs[3], 0, 10, 0, 20)
+    && f.sel.length === 3 && f.sel.indexOf('a') < 0, JSON.stringify(f));
+  check('円形配列/1回のUndoで全複製が消える', f.undo === 1, JSON.stringify(f.undo));
+  const q = rv.quarter.shapes, deg = s => Math.atan2(-s.y1, s.x1) * 180 / Math.PI;
+  check('円形配列/90°に3個は45°間隔(原本が1個目)',
+    rv.quarter.r === '' && q.length === 3 && near(deg(q[1]), 45) && near(deg(q[2]), 90) && near(Math.hypot(q[2].x2, q[2].y2), 20), JSON.stringify(q));
+  const nr = rv.norot.shapes;
+  check('円形配列/回転しない設定は向きを保ち外接中心だけ円周上へ移す',
+    rv.norot.r === '' && nr.length === 4 && near(nr[1].x, -1) && near(nr[1].y, -13) && nr[1].w === 4 && nr[1].h === 2 && !nr[1].rot
+    && near(nr[2].x, -14) && near(nr[2].y, -2) && !nr[3].rot, JSON.stringify(nr));
+  const ac = rv.arc.shapes[1];
+  check('円形配列/円弧は中心が回りa0/a1も同じ角度だけ回る',
+    rv.arc.r === '' && near(ac.cx, 0) && near(ac.cy, -10) && ac.r === 5 && near(ac.a0, 1.5 * Math.PI) && near(ac.a1, 2 * Math.PI), JSON.stringify(rv.arc.shapes));
+  const gs = rv.group.shapes, gid = gs.map(s => s.group);
+  check('円形配列/グループの各複製は新しい別グループになる',
+    rv.group.r === '' && gs.length === 6 && gid[0] === 'G1' && gid[1] === 'G1' && gid[2] === gid[3] && gid[4] === gid[5]
+    && gid[2] !== 'G1' && gid[4] !== 'G1' && gid[2] !== gid[4] && !!gid[2], JSON.stringify(gid));
+  check('円形配列/ロックレイヤーの図形は複製しない',
+    rv.locked.r === '' && rv.locked.shapes.length === 3 && rv.locked.shapes[2].layer === 'L1' && ln(rv.locked.shapes[2], -10, 0, -20, 0), JSON.stringify(rv.locked.shapes));
+  check('円形配列/図形数の上限を超える場合は何も変えずエラーを返す',
+    rv.limit.r.indexOf('上限') >= 0 && rv.limit.dh === 0 && rv.limit.n === 4999, JSON.stringify(rv.limit));
+  const ty = rv.types, sc = ty.ctr;
+  const lv = s => [[s.x1, s.y1], [s.x2, s.y2]].map(([x, y]) => { const cx = (s.x1 + s.x2) / 2, cy = (s.y1 + s.y2) / 2, k = Math.cos(s.rot || 0), n = Math.sin(s.rot || 0); return [cx + (x - cx) * k - (y - cy) * n, cy + (x - cx) * n + (y - cy) * k]; });
+  const l0 = lv(ty.src[0]), l1 = lv(ty.cp[0]);
+  const d = lv(ty.cp[7]);
+  check('円形配列/全種類(線・連線・矩形・円・円弧・楕円・文字・寸法・角度寸法・画像)を180°の位置へ複製できる',
+    ty.r === '' && ty.types === 'line,polyline,rect,circle,arc,ellipse,text,dim,angle,image,line,polyline,rect,circle,arc,ellipse,text,dim,angle,image'
+    && near(l1[0][0], -l0[0][0]) && near(l1[0][1], -l0[0][1]) && near(l1[1][0], -l0[1][0]) && near(ty.cp[0].rot, 0.3 - Math.PI)
+    && ty.cp[1].points.every((p, i) => near(p.x, -ty.src[1].points[i].x) && near(p.y, -ty.src[1].points[i].y))
+    && [2, 3, 4, 5, 6, 9].every(i => near(sc[10 + i].x, -sc[i].x) && near(sc[10 + i].y, -sc[i].y))
+    && near(ty.cp[2].rot, 0.2 - Math.PI) && near(ty.cp[5].rot, 0.1 - Math.PI) && near(ty.cp[6].rot, -Math.PI) && ty.cp[6].fontSize === 8
+    && near(d[0][0], -1) && near(d[0][1], -8) && near(d[1][0], -6) && near(d[1][1], -8) && near(ty.cp[7].rot, -Math.PI)
+    && near(ty.cp[8].x1, -5) && near(ty.cp[8].y2, 5), JSON.stringify(ty));
+  check('円形配列/不正な個数・座標制限に掛かる配置は変更しない',
+    rv.bad.r !== '' && rv.bad.dh === 0 && rv.bad.shapes.length === 1 && rv.clamp.r !== '' && rv.clamp.dh === 0 && rv.clamp.shapes.length === 1,
+    JSON.stringify([rv.bad.r, rv.clamp.r]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const run = (shapes, ids, o) => { load(shapes); S.selectMany(ids); const h = H(), r = S.editAPI.transform(o); return { r, dh: H() - h, shapes: S.dumpJSON().shapes, sel: Array.from(S.state.selection) }; };
+    const base = [
+      { id: 'l', type: 'line', x1: 1, y1: 1, x2: 3, y2: 1, strokeWidth: 2, layer: 'L1' },
+      { id: 'c', type: 'circle', cx: 2, cy: 2, r: 1, layer: 'L1' },
+      { id: 'r', type: 'rect', x: 1, y: 1, w: 2, h: 1, layer: 'L1' },
+      { id: 't', type: 'text', x: 1, y: 1, text: 'A', fontSize: 10, layer: 'L1' },
+    ];
+    const out = {};
+    out.scale = run(base, ['l', 'c', 'r', 't'], { x: 0, y: 0, scale: 2 });
+    out.scale.undo = (S.undo(), S.dumpJSON().shapes[0].x2);
+    out.rot = run([{ id: 'r', type: 'rect', x: 0, y: 0, w: 4, h: 2, layer: 'L1' }, { id: 'a', type: 'arc', cx: 10, cy: 0, r: 5, a0: 0, a1: Math.PI / 2, layer: 'L1' }], ['r', 'a'], { x: 0, y: 0, angle: 90 });
+    out.copy = run(base.slice(0, 1), ['l'], { x: 0, y: 0, scale: 2, angle: 90, copy: true });
+    out.bad = [0, -1, 'abc', ''].map(k => run(base.slice(0, 1), ['l'], { x: 0, y: 0, scale: k }));
+    out.clamp = run(base.slice(0, 1), ['l'], { x: 0, y: 0, scale: 1e9 });
+    return out;
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  const [l, c, r, t] = rv.scale.shapes;
+  check('数値変形/基点(0,0)で2倍: 線の端点・円の半径・矩形が2倍になり文字高も2倍、線幅は不変',
+    rv.scale.r === '' && rv.scale.dh === 1 && l.x1 === 2 && l.y1 === 2 && l.x2 === 6 && l.y2 === 2 && l.strokeWidth === 2
+    && c.cx === 4 && c.cy === 4 && c.r === 2 && r.x === 2 && r.y === 2 && r.w === 4 && r.h === 2 && t.fontSize === 20, JSON.stringify(rv.scale.shapes));
+  check('数値変形/1回のUndoで元に戻る', rv.scale.undo === 3, JSON.stringify(rv.scale.undo));
+  const [rr, aa] = rv.rot.shapes;
+  check('数値変形/90°回転: 矩形は中心が回りrotが-90°(画面の反時計回り)、円弧はa0/a1が回る',
+    rv.rot.r === '' && rv.rot.dh === 1 && near(rr.x + rr.w / 2, 1) && near(rr.y + rr.h / 2, -2) && rr.w === 4 && rr.h === 2 && near(rr.rot, -Math.PI / 2)
+    && near(aa.cx, 0) && near(aa.cy, -10) && near(aa.a0, 1.5 * Math.PI) && near(aa.a1, 2 * Math.PI), JSON.stringify(rv.rot.shapes));
+  const cp = rv.copy.shapes;
+  check('数値変形/複製オプションは原本を残し複製だけを選択する',
+    rv.copy.r === '' && rv.copy.dh === 1 && cp.length === 2 && cp[0].x1 === 1 && cp[0].x2 === 3
+    && near(cp[1].x1, 2) && near(cp[1].y1, -2) && near(cp[1].x2, 2) && near(cp[1].y2, -6) && rv.copy.sel.length === 1 && rv.copy.sel[0] === cp[1].id, JSON.stringify(rv.copy));
+  check('数値変形/倍率0・負・非数値・座標制限は何も変えずエラーを返す',
+    rv.bad.every(b => b.r !== '' && b.dh === 0 && b.shapes[0].x2 === 3) && rv.clamp.r !== '' && rv.clamp.dh === 0 && rv.clamp.shapes[0].x2 === 3,
+    JSON.stringify([rv.bad.map(b => b.r), rv.clamp.r]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const shapes = [
+      { id: 'l', type: 'line', x1: 10, y1: 0, x2: 20, y2: 0, group: 'G', layer: 'L1' },
+      { id: 'r', type: 'rect', x: 10, y: 0, w: 4, h: 2, group: 'G', layer: 'L1' },
+      { id: 'a', type: 'arc', cx: 10, cy: 0, r: 5, a0: 0, a1: 1, layer: 'L1' },
+    ];
+    const om = Array.prototype.map, of = Array.prototype.filter, op = Array.prototype.push;
+    let p = 'x', t = 'x', c1 = 0, c2 = 0, err = '';
+    load(shapes); S.selectMany(['l', 'r', 'a']);
+    try {
+      Array.prototype.map = function () { throw new Error('broken map'); };
+      Array.prototype.filter = function () { throw new Error('broken filter'); };
+      Array.prototype.push = function () { throw new Error('broken push'); };
+      p = S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360 });
+      c1 = S.shapeCount();
+      t = S.editAPI.transform({ x: 0, y: 0, scale: 2, angle: 45, copy: true });
+      c2 = S.shapeCount();
+    } catch (e) { err = String(e); } finally { Array.prototype.map = om; Array.prototype.filter = of; Array.prototype.push = op; }
+    return { p, t, c1, c2, err };
+  });
+  check('円形配列・数値変形/Array.prototypeのmap・filter・pushが壊れていても動く',
+    rv.p === '' && rv.t === '' && rv.c1 === 12 && rv.c2 === 21 && rv.err === '', JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [{ id: 'l', type: 'line', x1: 1, y1: 1, x2: 3, y2: 1, layer: 'L1' }] });
+    S.selectMany(['l']);
+    const snap = () => JSON.stringify([S.dumpJSON().shapes, S.historyAPI.stats()]), before = snap(), res = [];
+    let err = '';
+    try {
+      const args = [[], [undefined], [null], [5], ['abc'], [true]];
+      for (let i = 0; i < args.length; i++) res[res.length] = [S.editAPI.polarArray(...args[i]), S.editAPI.transform(...args[i])];
+    } catch (e) { err = String(e); }
+    return { res, err, same: snap() === before };
+  });
+  check('円形配列・数値変形/引数なし・null・非オブジェクトは例外を出さずエラー文を返し何も変えない',
+    rv.err === '' && rv.same && rv.res.length === 6 && rv.res.every(p => p.every(r => typeof r === 'string' && r !== '')), JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const L = (id, x1, y1, x2, y2, extra) => ({ id, type: 'line', x1, y1, x2, y2, layer: 'L1', ...extra });
+    const snap = () => { const d = S.dumpJSON(); delete d.savedAt; return JSON.stringify([d, H()]); };
+    const tryRun = (shapes, ids, fn) => { load(shapes); S.selectMany(ids); const before = snap(), t0 = performance.now(), r = fn(); return { r, ms: performance.now() - t0, same: snap() === before, nextId: S.dumpJSON().nextId }; };
+    const out = {};
+    out.coord = tryRun([L('a', 1, 0, 2, 0), L('b', 1e9, 0, 1e9, 1)], ['a', 'b'], () => S.editAPI.transform({ x: 0, y: 0, scale: 2, copy: true }));
+    const many = [];
+    for (let i = 0; i < 4999; i++) many[many.length] = L('m' + i, i, 0, i, 1);
+    out.copyLimit = tryRun(many, ['m0', 'm1'], () => S.editAPI.transform({ x: 0, y: 0, angle: 10, copy: true }));
+    out.polarLimit = tryRun(many, ['m0', 'm1'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2 }));
+    many[many.length] = L('m4999', 0, 5, 1, 5);
+    const all = [];
+    for (let i = 0; i < 5000; i++) all[i] = 'm' + i;
+    out.big = tryRun(many, all, () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 360 }));
+    return out;
+  });
+  check('円形配列・数値変形/座標制限・図形数上限で拒否した時は図形・履歴・nextIdを変えない',
+    ['coord', 'copyLimit', 'polarLimit'].every(k => rv[k].r !== '' && rv[k].same && rv[k].nextId === 100), JSON.stringify(rv));
+  check('円形配列/5000図形×360個は複製を作る前に上限で即座に拒否する',
+    rv.big.r.indexOf('上限') >= 0 && rv.big.same && rv.big.ms < 1000, JSON.stringify(rv.big));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const all = [{ id: 'l', type: 'line', x1: 0.1, y1: 0.2, x2: 0.7, y2: 0.3, rot: 0.3, layer: 'L1' }, { id: 'p', type: 'polyline', points: [{ x: 0.1, y: 0.3 }, { x: 4, y: 2 }, { x: 3, y: 6 }], layer: 'L1' },
+      { id: 'r', type: 'rect', x: 0.1, y: 0.3, w: 4, h: 2, rot: 0.2, layer: 'L1' }, { id: 'c', type: 'circle', cx: 3.3, cy: 4, r: 2, rot: 0.4, dash: 'dashed', layer: 'L1' },
+      { id: 'a', type: 'arc', cx: 3, cy: 4.1, r: 2, a0: 0.1, a1: 1, rot: 0.2, layer: 'L1' }, { id: 'e', type: 'ellipse', cx: 3, cy: 4, rx: 3, ry: 1, rot: 0.1, layer: 'L1' },
+      { id: 't', type: 'text', x: 2.1, y: 3, text: 'AB', fontSize: 8, rot: 0.5, layer: 'L1' }, { id: 'd', type: 'dim', x1: 1.1, y1: 8, x2: 6, y2: 8.3, rot: Math.PI / 2, layer: 'L1' },
+      { id: 'g', type: 'angle', vx: 0.1, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, rot: Math.PI / 2, layer: 'L1' }, { id: 'i', type: 'image', x: 1.1, y: 1, w: 3, h: 2, rot: 0.7, src: png, layer: 'L1' }];
+    const ids = ['l', 'p', 'r', 'c', 'a', 'e', 't', 'd', 'g', 'i'];
+    load(all); S.selectMany(ids);
+    const before = JSON.stringify(S.dumpJSON().shapes), id1 = S.editAPI.transform({ x: 0.3, y: 0.7, scale: 1, angle: 0 }), after = JSON.stringify(S.dumpJSON().shapes);
+    S.selectMany(ids);
+    const id2 = S.editAPI.transform({ x: 0.3, y: 0.7, scale: '1', angle: '0', copy: true }), cp = S.dumpJSON().shapes.slice(10);
+    const copySame = JSON.stringify(cp.map(s => ({ ...s, id: '' , group: null }))) === JSON.stringify(JSON.parse(before).map(s => ({ ...s, id: '', group: null })));
+    load([{ id: 'd', type: 'dim', x1: 0, y1: 0, x2: 10, y2: 0, rot: Math.PI / 2, layer: 'L1' }, { id: 'c', type: 'circle', cx: 5, cy: 5, r: 3, dash: 'dashed', layer: 'L1' }]);
+    S.selectMany(['d']);
+    const cd = S.transformAPI.shapeCenter(S.dumpJSON().shapes[0]), rd = S.editAPI.transform({ x: cd.x, y: cd.y, angle: 90 });
+    S.selectMany(['c']);
+    const rc = S.editAPI.transform({ x: 5, y: 5, angle: 90 }), sh = S.dumpJSON().shapes;
+    return { id1, id2, identical: before === after, copySame, rd, rc, dim: sh[0], circle: sh[1] };
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  check('数値変形/倍率1・角度0は全種類(rot付き寸法・角度寸法を含む)をバイト単位で変えず、複製もidとグループ以外同一',
+    rv.id1 === '' && rv.identical && rv.id2 === '' && rv.copySame, JSON.stringify(rv));
+  check('数値変形/rot付き寸法は点を回さずrotに角度を足して文字の向きを保つ',
+    rv.rd === '' && near(rv.dim.rot, 0) && near(rv.dim.x1, 0) && near(rv.dim.y1, 0) && near(rv.dim.x2, 10) && near(rv.dim.y2, 0), JSON.stringify(rv.dim));
+  check('数値変形/破線の円を中心まわりに90°回すとrotが-90°になり破線の位相も回る',
+    rv.rc === '' && near(rv.circle.rot, -Math.PI / 2) && rv.circle.cx === 5 && rv.circle.cy === 5 && rv.circle.r === 3, JSON.stringify(rv.circle));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const op = Array.prototype.push, res = [];
+    const cases = [
+      [{ id: 'g', type: 'angle', vx: 0, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, layer: 'L1' }, o => S.editAPI.transform(o), { x: 0, y: 0, angle: 90 }],
+      [{ id: 'g', type: 'angle', vx: 0, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, layer: 'L1' }, o => S.editAPI.polarArray(o), { cx: 0, cy: 0, n: 3 }],
+      [{ id: 'p', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 5, y: 0 }], layer: 'L1' }, o => S.editAPI.transform(o), { x: 0, y: 0, angle: 90 }],
+      [{ id: 'p', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 5, y: 0 }], layer: 'L1' }, o => S.editAPI.polarArray(o), { cx: 0, cy: 0, n: 3 }],
+    ];
+    for (let i = 0; i < cases.length; i++) {
+      load([cases[i][0]]); S.selectMany([cases[i][0].id]);
+      const before = JSON.stringify(S.dumpJSON().shapes);
+      let r = null, err = '';
+      try {
+        Array.prototype.push = function () { throw new Error('broken push'); };
+        r = cases[i][1](cases[i][2]);
+      } catch (e) { err = String(e); } finally { Array.prototype.push = op; }
+      res[i] = { r, err, changed: JSON.stringify(S.dumpJSON().shapes) !== before };
+    }
+    return res;
+  });
+  check('円形配列・数値変形/pushが壊れていても角度寸法・2点の連線で例外を出さず、成功するかエラー文を返して何も変えない',
+    rv.every(c => c.err === '' && typeof c.r === 'string' && (c.r === '' || !c.changed)) && rv[0].r === '', JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const rv = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = (shapes, id) => {
+      S.loadJSON({ ...j, shapes });
+      S.selectMany([id]);
+    };
+    const brokenPush = fn => {
+      const push = Array.prototype.push;
+      try {
+        Array.prototype.push = () => { throw new Error('broken push'); };
+        return fn();
+      } finally { Array.prototype.push = push; }
+    };
+    load([
+      { id: 'l', type: 'line', x1: 1, y1: 0, x2: 2, y2: 0, layer: 'L1' },
+      { id: 'p', type: 'polyline', points: [{ x: 3, y: 4 }, { x: 5, y: 6 }], layer: 'L1' },
+    ], 'l');
+    const beforeCopy = JSON.stringify(S.dumpJSON().shapes);
+    const copy = brokenPush(() => S.editAPI.transform({ x: 0, y: 0, scale: 2, copy: true }));
+    const copied = S.dumpJSON().shapes;
+    const originalsKept = JSON.stringify([copied[0], copied[1]]) === beforeCopy;
+
+    const angle = { id: 'a', type: 'angle', vx: 0, vy: 0, x1: 2, y1: 0, x2: 0, y2: 2, rot: Math.PI / 2, layer: 'L1' };
+    load([angle], 'a');
+    const scale = S.editAPI.transform({ x: 0, y: 0, scale: 2 });
+    const scaled = S.dumpJSON().shapes[0], pivot = S.transformAPI.shapeCenter(scaled);
+    const displayed = (x, y) => [
+      pivot.x + (x - pivot.x) * Math.cos(scaled.rot) - (y - pivot.y) * Math.sin(scaled.rot),
+      pivot.y + (x - pivot.x) * Math.sin(scaled.rot) + (y - pivot.y) * Math.cos(scaled.rot),
+    ];
+    const vertex = displayed(scaled.vx, scaled.vy);
+    const end1 = displayed(scaled.x1, scaled.y1), end2 = displayed(scaled.x2, scaled.y2);
+
+    load([{ id: 'd', type: 'dim', x1: 0, y1: 0, x2: 10, y2: 0, rot: Math.PI / 2, layer: 'L1' }], 'd');
+    const dim = S.dumpJSON().shapes[0];
+    const forward = S.editAPI.transform({ x: 5, y: 0, angle: 90 });
+    const inverse = S.editAPI.transform({ x: 5, y: 0, angle: -90 });
+    const restored = S.dumpJSON().shapes[0], keys = Object.keys(dim);
+    let sameDim = Object.keys(restored).length === keys.length;
+    for (let i = 0; sameDim && i < keys.length; i++) {
+      const key = keys[i];
+      sameDim = typeof dim[key] === 'number' ? Math.abs(dim[key] - restored[key]) <= 1e-9 : dim[key] === restored[key];
+    }
+
+    load([angle], 'a');
+    const button = document.querySelector('#selActions button[data-act=array]');
+    let dialogError = '';
+    try { brokenPush(() => button.onclick()); } catch (e) { dialogError = String(e); }
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const dialog = document.getElementById('arrayDlg');
+    const dialogState = { error: dialogError, open: dialog.getAttribute('aria-hidden') === 'false', focus: document.activeElement.id,
+      x: document.getElementById('arCx').value, y: document.getElementById('arCy').value };
+    return { copy, copied, originalsKept, scale, scaled, vertex, end1, end2, forward, inverse, sameDim, dim, restored, dialogState };
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  check('Transform copy preserves an unselected polyline with broken push',
+    rv.copy === '' && rv.originalsKept && rv.copied.length === 3 && rv.copied[2].x1 === 2 && rv.copied[2].x2 === 4, JSON.stringify(rv.copied));
+  check('Scaling a rotated angular dimension scales its displayed vertex',
+    rv.scale === '' && near(rv.scaled.rot, Math.PI / 2) && near(rv.vertex[0], 10) && near(rv.vertex[1], 0)
+    && near(rv.end1[0], 10) && near(rv.end1[1], 4) && near(rv.end2[0], 6) && near(rv.end2[1], 0), JSON.stringify([rv.vertex, rv.end1, rv.end2]));
+  check('Inverse rotation restores the dimension and its label orientation',
+    rv.forward === '' && rv.inverse === '' && rv.sameDim, JSON.stringify([rv.dim, rv.restored]));
+  check('Rectangular array opens for an angular dimension with broken push',
+    !rv.dialogState.error && rv.dialogState.open && rv.dialogState.focus === 'arRows' && rv.dialogState.x === '0' && rv.dialogState.y === '0', JSON.stringify(rv.dialogState));
+  await pg.close();
+}
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 await browser.close();

@@ -61,6 +61,7 @@
     flex: 0 0 auto;
   }
   #topbar .title { font-weight: 700; font-size: 15px; color: var(--accent); margin-right: 4px; white-space: nowrap; }
+  @media (max-width: 1040px) { #topbar .title { display: none; } } /* 📚 追加で上部バーが 1032px 必要になり 1000px 幅で 2 段に折り返して作図域が 44px 縮むため、狭い幅では表題を省いて 1 段に保つ */
   .group { display: flex; gap: 4px; align-items: center; }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
   .menu { position: absolute; top: 100%; left: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; z-index: 60; min-width: 130px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
@@ -187,10 +188,10 @@
   .lrow .ldot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); cursor: pointer; flex: 0 0 auto; }
   .lrow.active .ldot { border-color: var(--accent); background: var(--accent); }
   /* モーダル(ヘルプ/配列) */
-  #help, #arrayDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
-  #arrayDlg input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-  #help .helpcard, #arrayDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 460px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  #help h2, #arrayDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
+  #help, #arrayDlg, #xformDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+  #arrayDlg input, #xformDlg input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  #help .helpcard, #arrayDlg .helpcard, #xformDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 460px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #help h2, #arrayDlg h2, #xformDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
   #help h3 { margin: 14px 0 4px; font-size: 13px; color: var(--accent2); }
   #help ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
   #help b { color: #fff; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; }
@@ -198,7 +199,8 @@
   #requestPersistentStorage, #downloadSupportInfo, #downloadSupportJson, #copySupportInfo { margin-top: 8px; }
   #requestPersistentStorage { margin-right: 6px; }
   #supportDiagnosticsText { margin-top: 8px; width: 100%; min-height: 118px; box-sizing: border-box; resize: vertical; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
-  #helpClose, #arrayClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  .dl { display: flex; justify-content: space-between; margin: 6px 0; } .dl input { width: 80px; } .xe { color: #ef4444; font-size: 12px; margin: 0; } #arModeP:checked~#arRect, #arModeR:checked~#arPolar { display: none; }
+  #helpClose, #arrayClose, #xformClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
   #netDlg, #offsetDlg, #samplesDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
   #netDlg input, #netDlg select, #offsetDlg input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
   #netDlg .helpcard, #offsetDlg .helpcard, #samplesDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 320px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
@@ -412,6 +414,7 @@
             <button data-act="mirror" title="ミラー (I)">⇋ ミラー</button>
             <button data-act="offset" title="オフセット">⫽ オフセット</button>
             <button data-act="explode" title="分解 (Shift+X)">⧈ 分解</button>
+            <button data-act="xform" title="拡大縮小・回転(数値)">⤡ 変形</button>
             <label style="font-size:12px"><input type="checkbox" id="mirrorKeep" checked> 元を残す</label>
           </div>
         </div>
@@ -467,14 +470,38 @@
       <div class="helpcard" style="max-width:280px">
         <button id="arrayClose" title="閉じる">✕</button>
         <h2 id="arrayTitle">▦ 配列複製</h2>
+        <input type="radio" name="arMode" id="arModeR" checked><label for="arModeR">矩形</label> <input type="radio" name="arMode" id="arModeP"><label for="arModeP">円形</label>
+        <div id="arRect">
         <label style="display:flex;justify-content:space-between;margin:6px 0">行数 <input type="number" id="arRows" min="1" max="100" value="2" style="width:80px"></label>
         <label style="display:flex;justify-content:space-between;margin:6px 0">列数 <input type="number" id="arCols" min="1" max="100" value="3" style="width:80px"></label>
         <label style="display:flex;justify-content:space-between;margin:6px 0">行間隔 <input type="number" id="arDy" value="40" style="width:80px"> mm</label>
         <label style="display:flex;justify-content:space-between;margin:6px 0">列間隔 <input type="number" id="arDx" value="40" style="width:80px"> mm</label>
+        </div>
+        <div id="arPolar">
+          <label class="dl">中心X mm<input type="number" id="arCx"></label>
+          <label class="dl">中心Y mm<input type="number" id="arCy"></label>
+          <label class="dl">個数<input type="number" id="arN" min="2" max="360" value="6"></label>
+          <label class="dl">全体角度°<input type="number" id="arAng" value="360"></label>
+          <label class="dl">回転して配置<input type="checkbox" id="arRot" checked></label>
+        </div>
+        <p id="arErr" class="xe" role="alert"></p>
         <button id="arrayOk" class="tbtn" style="width:100%;margin-top:8px;background:var(--accent2);color:#001;border:none;height:38px;border-radius:8px;cursor:pointer">作成</button>
       </div>
     </div>
 
+    <div id="xformDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="xformTitle" aria-hidden="true" tabindex="-1">
+      <div class="helpcard" style="max-width:280px">
+        <button id="xformClose" title="閉じる">✕</button>
+        <h2 id="xformTitle">⤡ 拡大縮小・回転</h2>
+        <label class="dl">基点X mm<input type="number" id="xfX"></label>
+        <label class="dl">基点Y mm<input type="number" id="xfY"></label>
+        <label class="dl">倍率<input type="number" id="xfK" value="1"></label>
+        <label class="dl">角度°(反時計回り)<input type="number" id="xfA" value="0"></label>
+        <label class="dl">複製を作る<input type="checkbox" id="xfCopy"></label>
+        <p id="xfErr" class="xe" role="alert"></p>
+        <button id="xformOk" class="tbtn" style="width:100%;height:38px">適用</button>
+      </div>
+    </div>
     <div id="offsetDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="offsetTitle" aria-hidden="true" tabindex="-1">
       <div class="helpcard">
         <button id="offsetClose" title="閉じる">✕</button>
@@ -9269,8 +9296,15 @@ const ARRAY_COUNT_MAX = 100;
 const ARRAY_SPACING_MAX = GEOM_COORD_MAX / ARRAY_COUNT_MAX;
 function closeArrayDlg() { closeDialog(arrayDlg); }
 function openArrayDlg(opener) {
-  if (!selectionSize()) return;
-  openDialog(arrayDlg, opener, safeGetElementById('arRows'));
+  const selected = selectedShapesList();
+  if (!selected.length) return;
+  let b = null;
+  try { b = selBox(selected); } catch (e) {}
+  // 円形の既定中心: 選択範囲の中心から下へmax(幅,高さ,10)
+  safeSetValueById('arCx', r3(b ? b.x : 0));
+  safeSetValueById('arCy', r3(b ? b.y + Math.max(b.w, b.h, 10) : 0));
+  safeSetTextById('arErr', '');
+  openDialog(arrayDlg, opener, safeGetElementById(xfChk('arModeP') ? 'arN' : 'arRows'));
 }
 function sanitizedArrayInput(id, min, max, fallback, integer = false) {
   const next = integer
@@ -9310,14 +9344,122 @@ function runArray() {
   closeArrayDlg(); draw();
 }
 safeSetHandlerById('arrayClose', 'onclick', closeArrayDlg);
-safeSetHandlerById('arrayOk', 'onclick', runArray);
-safeAddEventListener(arrayDlg, 'click', e => { if (safeEventTarget(e) === arrayDlg) closeArrayDlg(); });
-safeAddEventListener(arrayDlg, 'keydown', e => {
-  stopKeyPropagation(e);
-  if (dialogIsOpen(arrayDlg) && (keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey')) && !keyEventFlag(e, 'altKey') && /^[so]$/i.test(keyEventKey(e))) { preventKeyDefault(e); return; } // ブラウザ標準の保存/開くを抑止(アプリの保存/読込も実行しない)
-  trapFocus(arrayDlg, e);
-  if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); closeArrayDlg(); }
+safeSetHandlerById('arrayOk', 'onclick', () => {
+  if (!xfChk('arModeP')) return runArray();
+  const e = polarArray({ cx: xfVal('arCx'), cy: xfVal('arCy'), n: xfVal('arN'), angle: xfVal('arAng'), rotate: xfChk('arRot') });
+  if (e) safeSetTextById('arErr', e); else closeArrayDlg();
 });
+safeAddEventListener(arrayDlg, 'click', e => { if (safeEventTarget(e) === arrayDlg) closeArrayDlg(); });
+function dlgKeys(e, dlg, close) {
+  stopKeyPropagation(e);
+  if (dialogIsOpen(dlg) && (keyEventFlag(e, 'ctrlKey') || keyEventFlag(e, 'metaKey')) && !keyEventFlag(e, 'altKey') && /^[so]$/i.test(keyEventKey(e))) { preventKeyDefault(e); return; } // ブラウザ標準の保存/開くを抑止(アプリの保存/読込も実行しない)
+  trapFocus(dlg, e);
+  if (keyEventKey(e) === 'Escape') { preventKeyDefault(e); close(); }
+}
+safeAddEventListener(arrayDlg, 'keydown', e => dlgKeys(e, arrayDlg, closeArrayDlg));
+
+// ===== 円形配列・数値変形: 角度は画面上の反時計回りが正(world角は-θ) =====
+// (p,q)中心にk倍→th回転→(dx,dy)移動した複製(制限で丸まればnull)。恒等変換は複製そのまま
+// 寸法線はrotが0でも文字の向きと端点の向きを一緒に保持する。
+function xfShape(src, p, q, k, th, dx = 0, dy = 0) {
+  const s = cloneShapeData(src); if (!s || (k === 1 && !th && !dx && !dy)) return s;
+  const t = s.type, r = +s.rot || 0, a = s.points, pt = a || t === 'line' || t === 'dim' || t === 'angle';
+  const c = pt && !r && t !== 'dim' ? null : shapeCenter(src);
+  const T = (x, y) => { const o = rotatePt(p + (x - p) * k, q + (y - q) * k, p, q, th); o.x += dx; o.y += dy; return o; }, m = c && T(c.x, c.y), F = c ? (x, y) => ({ x: m.x + (x - c.x) * k, y: m.y + (y - c.y) * k }) : T;
+  if (pt) {
+    for (let i = 0; a && i < a.length; i++) a[i] = F(a[i].x, a[i].y);
+    for (let i = 0; !a && i < 3; i++) { const u = ['x1', 'x2', 'vx'][i], v = u.replace('x', 'y'); if (u in s) ({ x: s[u], y: s[v] } = F(s[u], s[v])); }
+  } else if ('cx' in s) {
+    s.cx = m.x; s.cy = m.y;
+    if (t === 'ellipse') { s.rx *= k; s.ry *= k; } else s.r *= k;
+  } else {
+    ({ x: s.x, y: s.y } = F(s.x, s.y));
+    if (t === 'text') s.fontSize *= k; else { s.w *= k; s.h *= k; }
+  }
+  if (t === 'arc') { const n = Math.floor((s.a0 + th) / 2 / Math.PI) * 2 * Math.PI; s.a0 += th - n; s.a1 += th - n; }
+  else if (c) s.rot = r + th; // 円もrotで破線の位相が回る
+  if (t === 'angle' && c && s.rot && k !== 1) {
+    // 固定のラベル余白で拡縮後の回転中心がずれる分を、頂点と両端点の平行移動で補正する。
+    const pivot = shapeCenter(s);
+    const rotated = rotatePt(m.x, m.y, pivot.x, pivot.y, s.rot);
+    const sx = m.x - rotated.x, sy = m.y - rotated.y;
+    s.vx += sx; s.x1 += sx; s.x2 += sx;
+    s.vy += sy; s.y1 += sy; s.y2 += sy;
+  }
+  const z = sanitizeShape(s), K = safeOwnKeys(s);
+  for (let i = 0; z && i < K.length; i++) if (typeof s[K[i]] === 'number' && s[K[i]] !== z[K[i]]) return null;
+  return z && JSON.stringify(a) === JSON.stringify(z.points) ? z : null;
+}
+function selBox(l) {
+  let x = Infinity, y = x, X = -x, Y = X;
+  for (let i = 0; i < l.length; i++) { const e = shapeExtent(l[i]); if (e) { x = Math.min(x, e.x); y = Math.min(y, e.y); X = Math.max(X, e.x + e.w); Y = Math.max(Y, e.y + e.h); } }
+  return x <= X ? { x: (x + X) / 2, y: (y + Y) / 2, w: X - x, h: Y - y } : null;
+}
+// 複製はレイヤーロック、変形はロック図形も除外。入力・個数上限・全複製の検証が済むまでIDも図形も変えない。''かエラー文
+function xfRun(o, cp, f) {
+  if (shapeArrayNeedsSanitize(safeStateValue('shapes', null))) return '図形データが不正';
+  const l = cp ? selectedLayerUnlockedShapesList() : selectedEditableShapesList(), L = [], N = v => typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? +v : NaN;
+  for (let i = 0; i < l.length; i++) if (isVisible(l[i])) L[L.length] = l[i];
+  const pm = 'n' in o, x = N(o.x), y = N(o.y), n = N(o.n), g = N(o.angle), k = N(o.scale);
+  if (!(Math.abs(x) <= GEOM_COORD_MAX && Math.abs(y) <= GEOM_COORD_MAX)) return '座標が不正';
+  if (pm ? !(Number.isInteger(n) && n > 1 && n <= 360) : !(k > 0 && k <= GEOM_COORD_MAX)) return pm ? '個数は2〜360の整数' : '倍率は0より大きい数値';
+  if (!(pm ? g && Math.abs(g) <= 360 : Math.abs(g) <= ROTATION_DEG_MAX)) return '角度が不正';
+  if (!L.length) return '対象なし';
+  if ((cp ? pm ? n - 1 : 1 : 0) * L.length > remainingShapeSlots()) return `図形数の上限(${MAX_SHAPES})に達しています`;
+  let C = null;
+  try { C = f(L, x, y, n, g * Math.PI / 180, k); } catch (e) {}
+  if (!C) return '座標制限で不可';
+  if (!cp) for (let i = 0; i < L.length; i++) replaceShapeData(L[i], C[0][i]);
+  else {
+    const shapes = shapeItems(), ids = [];
+    const prevId = nextId, prevGroupId = nextGroupId;
+    for (let c = 0; c < C.length; c++) {
+      const cl = C[c];
+      remapGroups(cl); // 複製ごとに新グループ
+      for (let i = 0; i < cl.length; i++) {
+        cl[i].id = uniqueShapeId();
+        shapes[shapes.length] = cl[i];
+        ids[ids.length] = cl[i].id;
+      }
+    }
+    safeSetStateValue('shapes', shapes);
+    if (safeStateValue('shapes', null) !== shapes) {
+      nextId = prevId; nextGroupId = prevGroupId;
+      return '図形を追加できません';
+    }
+    setSelection(ids);
+  }
+  pushHistory(); draw(); return '';
+}
+// 原本が1個目。360°はN等分、他は角度/(N-1)刻み
+const polarArray = o => !o || typeof o !== 'object' ? '引数が不正' : xfRun({ x: o.cx, y: o.cy, n: o.n, angle: o.angle ?? 360 }, 1, (L, x, y, n, g) => {
+  const b = selBox(L), C = [];
+  for (let i = 1; b && i < n; i++) {
+    const th = -i * g / (Math.abs(o.angle ?? 360) == 360 ? n : n - 1), q = rotatePt(b.x, b.y, x, y, th), cell = C[i - 1] = [];
+    for (let j = 0; j < L.length; j++) if (!(cell[j] = o.rotate === false ? xfShape(L[j], 0, 0, 1, 0, q.x - b.x, q.y - b.y) : xfShape(L[j], x, y, 1, th))) return null;
+  }
+  return b && C;
+});
+// 文字高は倍率倍、線幅は不変(ハンドル拡縮と同じ)
+const transformSelection = o => !o || typeof o !== 'object' ? '引数が不正' : xfRun({ x: o.x, y: o.y, angle: o.angle ?? 0, scale: o.scale ?? 1 }, o.copy, (L, x, y, n, g, k) => {
+  const out = [];
+  for (let i = 0; i < L.length; i++) if (!(out[i] = xfShape(L[i], x, y, k, -g))) return null;
+  return [out];
+});
+const xfChk = id => !!safeProp(safeGetElementById(id), 'checked', false), xfVal = id => safeGetValueById(id, ''), r3 = v => String(Math.round(v * 1000) / 1000);
+const xformDlg = safeGetElementById('xformDlg'), closeXformDlg = () => closeDialog(xformDlg);
+function openXformDlg(opener) {
+  const b = selBox(selectedShapesList()); if (!b) return;
+  safeSetValueById('xfX', r3(b.x)); safeSetValueById('xfY', r3(b.y)); safeSetTextById('xfErr', '');
+  openDialog(xformDlg, opener, safeGetElementById('xfK'));
+}
+safeSetHandlerById('xformClose', 'onclick', closeXformDlg);
+safeSetHandlerById('xformOk', 'onclick', () => {
+  const e = transformSelection({ x: xfVal('xfX'), y: xfVal('xfY'), scale: xfVal('xfK'), angle: xfVal('xfA'), copy: xfChk('xfCopy') });
+  if (e) safeSetTextById('xfErr', e); else closeXformDlg();
+});
+safeAddEventListener(xformDlg, 'click', e => { if (safeEventTarget(e) === xformDlg) closeXformDlg(); });
+safeAddEventListener(xformDlg, 'keydown', e => dlgKeys(e, xformDlg, closeXformDlg));
 
 // ===== ミラー / オフセット =====
 // 軸a→bで反転。矩形/楕円は中心と向き、文字/画像は位置のみ(向き・絵は変えない)、他は回転を焼き込んで点を反転
@@ -10011,7 +10153,7 @@ const selActions = safeGetElementById('selActions');
   const buttons = safeQueryAll(selActions, 'button[data-act]');
   for (let i = 0; i < buttons.length; i++) {
     const btn = buttons[i];
-  safeSetHandler(btn, 'onclick', () => { const a = safeGetDataset(btn, 'act', ''); if (a === 'dup') duplicateSelection(); else if (a === 'del') deleteSelection(); else if (a === 'array') openArrayDlg(btn); else if (a === 'group') groupSelection(); else if (a === 'ungroup') ungroupSelection(); else if (a === 'lock') toggleLockSelection(); else if (a === 'mirror') startMirror(); else if (a === 'offset') openOffsetDlg(btn); else if (a === 'explode') explodeSelection(); });
+  safeSetHandler(btn, 'onclick', () => { const a = safeGetDataset(btn, 'act', ''); if (a === 'dup') duplicateSelection(); else if (a === 'del') deleteSelection(); else if (a === 'array') openArrayDlg(btn); else if (a === 'group') groupSelection(); else if (a === 'ungroup') ungroupSelection(); else if (a === 'lock') toggleLockSelection(); else if (a === 'mirror') startMirror(); else if (a === 'offset') openOffsetDlg(btn); else if (a === 'explode') explodeSelection(); else if (a === 'xform') openXformDlg(btn); });
   }
 }
 function updateSelActions() {
@@ -10100,7 +10242,7 @@ function stopKeyPropagation(event) {
 
 // キーボード
 function isModalOpen() {
-  return dialogIsOpen(arrayDlg) || dialogIsOpen(netDlg) || dialogIsOpen(offsetDlg) || dialogIsOpen(samplesDlg) || dialogIsOpen(helpEl);
+  return dialogIsOpen(arrayDlg) || dialogIsOpen(xformDlg) || dialogIsOpen(netDlg) || dialogIsOpen(offsetDlg) || dialogIsOpen(samplesDlg) || dialogIsOpen(helpEl);
 }
 safeAddEventListener(window, 'keydown', e => {
   if (keyEventKey(e) !== 'Escape' || !(mirrorPick || offsetPick || editPick) || isModalOpen()) return;
@@ -10124,6 +10266,7 @@ safeAddEventListener(window, 'keydown', e => {
   if (isModalOpen()) {
     if (key === 'Escape') {
       if (dialogIsOpen(arrayDlg)) closeArrayDlg();
+      else if (dialogIsOpen(xformDlg)) closeXformDlg();
       else if (dialogIsOpen(offsetDlg)) closeOffsetDlg();
       else if (dialogIsOpen(netDlg)) closeNetDlg();
       else if (dialogIsOpen(samplesDlg)) closeSamplesDlg();
@@ -16076,7 +16219,7 @@ window.SimpleCAD = {
   selectMany: (ids) => { setSelection(ids || []); draw(); },
   saveNow,
   reloadFromStore,
-  editAPI: { copy: copySelection, cut: cutSelection, paste: pasteClipboard, duplicate: duplicateSelection, nudge: nudgeSelection, selectAll, explode: explodeSelection, breakAt: (id, x, y) => breakAt({ x, y }, id) },
+  editAPI: { copy: copySelection, cut: cutSelection, paste: pasteClipboard, duplicate: duplicateSelection, nudge: nudgeSelection, selectAll, explode: explodeSelection, polarArray, transform: transformSelection, breakAt: (id, x, y) => breakAt({ x, y }, id) },
   alignAPI: { align: alignSelection, distribute: distributeSelection },
   orderAPI: { reorder: reorderSelection },
   groupAPI: { group: groupSelection, ungroup: ungroupSelection },
