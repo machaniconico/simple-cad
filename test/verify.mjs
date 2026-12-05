@@ -28389,6 +28389,230 @@ await page.evaluate(() => window.SimpleCAD.clearAll());
     pgFlags.byLayer.length === 1 && (pgFlags.byLayer[0] & 128) === 128 && pgFlags.byLayerSolidLayer.length === 1 && (pgFlags.byLayerSolidLayer[0] & 128) === 0, JSON.stringify(pgFlags));
   await pg.close();
 }
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.explode, null, { timeout: 5000 });
+  const xb = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const ST = { stroke: '#ff0000', strokeWidth: 3, dash: 'dashdot', dashOffset: 2, lineCap: 'square', lineJoin: 'miter', layer: 'L2', byLayer: 1 };
+    const load = (shapes) => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 4, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }, { id: 'L3', name: 'C', visible: true, locked: true }], shapes });
+      S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+    };
+    const segs = () => S.dumpJSON().shapes.filter(s => s.type === 'line').map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6).join(','));
+    const ex = (shapes, ids) => { load(shapes); S.selectMany(ids); const src = S.dumpJSON().shapes, h0 = S.historyAPI.stats().undo; const r = S.editAPI.explode(); return { r, src, segs: segs(), shapes: S.dumpJSON().shapes, sel: Array.from(S.state.selection).sort(), dh: S.historyAPI.stats().undo - h0 }; };
+    const out = {};
+    out.open = ex([{ id: 'p1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }], closed: false, fill: '#00ff00', ...ST }], ['p1']);
+    out.closed = ex([{ id: 'p2', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }], closed: true, ...ST }], ['p2']);
+    out.rect = ex([{ id: 'r1', type: 'rect', x: 0, y: 0, w: 10, h: 4, fill: '#00ff00', ...ST }], ['r1']);
+    out.rot = ex([{ id: 'r2', type: 'rect', x: -5, y: -2, w: 10, h: 4, rot: Math.PI / 2, ...ST }], ['r2']);
+    out.group = ex([{ id: 'g1', type: 'circle', cx: 0, cy: 0, r: 5, group: 'G1', ...ST }, { id: 'g2', type: 'line', x1: 0, y1: 0, x2: 5, y2: 0, group: 'G1', ...ST }], ['g1', 'g2']);
+    out.none = ex([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 5, ...ST }, { id: 't1', type: 'text', x: 0, y: 0, text: 'a', ...ST }], ['c1', 't1']);
+    out.locked = ex([{ id: 'k1', type: 'rect', x: 0, y: 0, w: 10, h: 4, ...ST, layer: 'L3' }, { id: 'k2', type: 'rect', x: 0, y: 0, w: 10, h: 4, locked: true, ...ST }], ['k1', 'k2']);
+    // 取消でid込みで元に戻る
+    load([{ id: 'u1', type: 'rect', x: 0, y: 0, w: 10, h: 4, ...ST }, { id: 'u2', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 3, y: 3 }], ...ST }]);
+    const before = JSON.stringify(S.dumpJSON().shapes);
+    S.selectMany(['u1', 'u2']); const h0 = S.historyAPI.stats().undo; S.editAPI.explode();
+    const mid = S.dumpJSON().shapes; const dh = S.historyAPI.stats().undo - h0;
+    S.undo();
+    out.undo = { dh, n: mid.length, same: JSON.stringify(S.dumpJSON().shapes) === before };
+    // Array.prototypeを壊しても分解できる
+    load([{ id: 'h1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }, { x: 0, y: 5 }], closed: true, ...ST }]);
+    S.selectMany(['h1']);
+    const om = Array.prototype.map, of = Array.prototype.filter, op = Array.prototype.push;
+    let herr = '', hr = null;
+    try {
+      Array.prototype.map = function () { throw new Error('broken map'); };
+      Array.prototype.filter = function () { throw new Error('broken filter'); };
+      Array.prototype.push = function () { throw new Error('broken push'); };
+      hr = S.editAPI.explode();
+    } catch (e) { herr = String(e); } finally { Array.prototype.map = om; Array.prototype.filter = of; Array.prototype.push = op; }
+    out.hard = { hr, herr, segs: segs(), n: S.dumpJSON().shapes.length };
+    return out;
+  });
+  const lineSegs = (o) => o.segs.slice().sort().join(' | ');
+  const sel = (o) => o.shapes.filter(s => s.type === 'line').map(s => s.id);
+  check('分解/開いた連線(3点)は2本の線になり1回の履歴、新しい線が選択される',
+    xb.open.r === true && xb.open.shapes.length === 2 && lineSegs(xb.open) === '0,0,10,0 | 10,0,10,5' && xb.open.dh === 1, JSON.stringify(xb.open));
+  check('分解/閉じた連線(3点)は閉じ辺を含む3本の線になる', xb.closed.shapes.length === 3 && lineSegs(xb.closed) === '0,0,10,0 | 10,0,10,5 | 10,5,0,0', JSON.stringify(xb.closed.segs));
+  check('分解/矩形は4本の線になる', xb.rect.shapes.length === 4 && lineSegs(xb.rect) === '0,0,10,0 | 0,4,0,0 | 10,0,10,4 | 10,4,0,4', JSON.stringify(xb.rect.segs));
+  check('分解/回転した矩形は回転後の角で4本の線になる(rot=0)',
+    xb.rot.shapes.length === 4 && lineSegs(xb.rot) === '-2,-5,2,-5 | -2,5,-2,-5 | 2,-5,2,5 | 2,5,-2,5' && xb.rot.shapes.every(s => !s.rot), JSON.stringify(xb.rot.segs));
+  check('分解/新しい線はレイヤー・線色・線幅・線種・ByLayer・線種オフセット・線端・結合を保ち塗りは無し',
+    xb.open.src[0].fill === '#00ff00' && xb.open.shapes.every(s => s.type === 'line' && s.layer === 'L2' && s.stroke === xb.open.src[0].stroke && s.strokeWidth === 3 && s.dash === 'dashdot' && s.byLayer === 1 && s.dashOffset === 2 && s.lineCap === 'square' && s.lineJoin === 'miter' && !s.fill)
+    && xb.rect.shapes.every(s => !s.fill), JSON.stringify(xb.open.shapes));
+  check('分解/グループは1段解除され円・線はそのまま', xb.group.r === true && xb.group.dh === 1 && xb.group.shapes.length === 2
+    && xb.group.shapes.every(s => !s.group) && xb.group.shapes.some(s => s.id === 'g1' && s.type === 'circle') && xb.group.shapes.some(s => s.id === 'g2' && s.type === 'line'), JSON.stringify(xb.group));
+  check('分解/分解できる図形がなければ変更も履歴も無し', xb.none.r === false && xb.none.dh === 0 && xb.none.shapes.length === 2 && xb.none.shapes[0].id === 'c1', JSON.stringify(xb.none));
+  check('分解/ロックしたレイヤー・図形はそのまま', xb.locked.r === false && xb.locked.dh === 0 && xb.locked.shapes.length === 2 && xb.locked.shapes.every(s => s.type === 'rect'), JSON.stringify(xb.locked));
+  check('分解/取消1回で元の図形が同じidで戻る', xb.undo.dh === 1 && xb.undo.n === 5 && xb.undo.same, JSON.stringify(xb.undo));
+  check('分解/Array.prototypeのmap・filter・pushが壊れていても分解できる', xb.hard.hr === true && !xb.hard.herr && xb.hard.n === 4 && xb.hard.segs.length === 4, JSON.stringify(xb.hard));
+  check('分解/新しい線が選択される(矩形は4本)', JSON.stringify(xb.rect.sel) === JSON.stringify(sel(xb.rect).sort()) && xb.rect.sel.length === 4, JSON.stringify(xb.rect.sel));
+
+  const bk = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const ST = { stroke: '#ff0000', strokeWidth: 3, dash: 'dashed', layer: 'L1', lineCap: 'square' };
+    const load = (shapes) => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1', layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+      S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+    };
+    const br = (shapes, id, x, y) => { load(shapes); const h0 = S.historyAPI.stats().undo; const e = S.editAPI.breakAt(id, x, y); return { e, shapes: S.dumpJSON().shapes, dh: S.historyAPI.stats().undo - h0 }; };
+    return {
+      line: br([{ id: 'l1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }], 'l1', 30, 0),
+      poly: br([{ id: 'p1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], ...ST }], 'p1', 10, 4),
+      arc: br([{ id: 'a1', type: 'arc', cx: 0, cy: 0, r: 10, a0: 0, a1: Math.PI, ...ST }], 'a1', 0, 10),
+      circle: br([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 10, ...ST }], 'c1', 0, 10),
+      closed: br([{ id: 'q1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], closed: true, ...ST }], 'q1', 5, 0),
+      end: br([{ id: 'e1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }], 'e1', 100, 0),
+      end2: br([{ id: 'e2', type: 'arc', cx: 0, cy: 0, r: 10, a0: 0, a1: Math.PI, ...ST }], 'e2', 10, 0),
+    };
+  });
+  const r6 = v => Math.round(v * 1e6) / 1e6;
+  const sameStyle = a => a.every(s => s.stroke === '#ff0000' && s.strokeWidth === 3 && s.dash === 'dashed' && s.layer === 'L1' && s.lineCap === 'square');
+  check('点で分割/線はクリック点で2本になり1回の履歴、元のidは残る',
+    bk.line.e === '' && bk.line.dh === 1 && bk.line.shapes.length === 2 && bk.line.shapes[0].id === 'l1'
+    && JSON.stringify(bk.line.shapes.map(s => [s.x1, s.y1, s.x2, s.y2].map(r6))) === '[[0,0,30,0],[30,0,100,0]]' && sameStyle(bk.line.shapes), JSON.stringify(bk.line));
+  check('点で分割/開いた連線は2本の連線になり分割点を両方に含む',
+    bk.poly.dh === 1 && bk.poly.shapes.length === 2 && bk.poly.shapes.every(s => s.type === 'polyline' && !s.closed)
+    && JSON.stringify(bk.poly.shapes.map(s => s.points.map(p => [r6(p.x), r6(p.y)]))) === '[[[0,0],[10,0],[10,4]],[[10,4],[10,10]]]' && sameStyle(bk.poly.shapes), JSON.stringify(bk.poly));
+  check('点で分割/円弧は同じ中心・半径の2つの円弧になる',
+    bk.arc.dh === 1 && bk.arc.shapes.length === 2 && bk.arc.shapes.every(s => s.type === 'arc' && s.cx === 0 && s.cy === 0 && s.r === 10)
+    && r6(bk.arc.shapes[0].a0) === 0 && r6(bk.arc.shapes[0].a1) === r6(Math.PI / 2) && r6(bk.arc.shapes[1].a0) === r6(Math.PI / 2) && r6(bk.arc.shapes[1].a1) === r6(Math.PI) && sameStyle(bk.arc.shapes), JSON.stringify(bk.arc));
+  check('点で分割/円はその点から全周の円弧1つになる',
+    bk.circle.dh === 1 && bk.circle.shapes.length === 1 && bk.circle.shapes[0].type === 'arc' && r6(bk.circle.shapes[0].a0) === r6(Math.PI / 2) && r6(bk.circle.shapes[0].a1 - bk.circle.shapes[0].a0) === r6(2 * Math.PI), JSON.stringify(bk.circle));
+  check('点で分割/閉じた連線はその点で始まり終わる開いた連線になる',
+    bk.closed.dh === 1 && bk.closed.shapes.length === 1 && bk.closed.shapes[0].closed === false
+    && JSON.stringify(bk.closed.shapes[0].points.map(p => [r6(p.x), r6(p.y)])) === '[[5,0],[10,0],[10,10],[0,0],[5,0]]', JSON.stringify(bk.closed));
+  check('点で分割/端点(1e-6mm以内)のクリックは何もしない',
+    bk.end.e !== '' && bk.end.dh === 0 && bk.end.shapes.length === 1 && bk.end2.e !== '' && bk.end2.dh === 0 && bk.end2.shapes.length === 1, JSON.stringify([bk.end, bk.end2]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.breakAt, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), ST = { stroke: '#000000', strokeWidth: 1, layer: 'L1' };
+    const load = (shapes, hidden) => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 9000, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: !hidden, locked: false }], shapes });
+      S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+    };
+    const H = () => S.historyAPI.stats().undo, out = {};
+    // 1: 上限で失敗した分解は何も変えない
+    const fill = []; for (let i = 0; i < 4995; i++) fill[i] = { id: 'f' + i, type: 'line', x1: i, y1: 0, x2: i, y2: 1, ...ST };
+    load(fill.concat([{ id: 'r1', type: 'rect', x: 0, y: 0, w: 5, h: 5, ...ST }, { id: 'g1', type: 'line', x1: 0, y1: 0, x2: 1, y2: 1, group: 'G1', ...ST }, { id: 'g2', type: 'line', x1: 0, y1: 0, x2: 2, y2: 1, group: 'G1', ...ST }]));
+    S.selectMany(['r1', 'g1']);
+    const SN = () => { const d = S.dumpJSON(); return JSON.stringify([d.shapes, d.nextId]); };
+    let b = SN(), h = H(), r = S.editAPI.explode();
+    out.limit = { r, n: S.dumpJSON().shapes.length, same: SN() === b, dh: H() - h };
+    // 3: グループは解除のみ(1段)
+    load([{ id: 'r2', type: 'rect', x: 0, y: 0, w: 5, h: 5, group: 'G2', ...ST }, { id: 'l2', type: 'line', x1: 0, y1: 0, x2: 9, y2: 0, group: 'G2', ...ST }]);
+    S.selectMany(['r2', 'l2']); h = H(); r = S.editAPI.explode();
+    out.group = { r, dh: H() - h, shapes: S.dumpJSON().shapes.map(s => ({ id: s.id, type: s.type, group: s.group || null })) };
+    // 4: 円を2回分割すると2つの円弧(継ぎ目は動かない)
+    load([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 10, ...ST }]);
+    const e1 = S.editAPI.breakAt('c1', 10, 0); h = H(); const e2 = S.editAPI.breakAt('c1', 0, 10);
+    out.circle = { e1, e2, dh: H() - h, arcs: S.dumpJSON().shapes.map(s => ({ type: s.type, a0: Math.round(s.a0 * 1e6) / 1e6, sw: Math.round((s.a1 - s.a0) * 1e6) / 1e6 })) };
+    // 5: 頂点上限を超える分割は拒否
+    const pts = []; for (let i = 0; i < 5000; i++) pts[i] = { x: i, y: i % 2 };
+    load([{ id: 'p1', type: 'polyline', points: pts, closed: true, ...ST }]);
+    b = JSON.stringify(S.dumpJSON().shapes); h = H(); const e5 = S.editAPI.breakAt('p1', 0.5, 0.5);
+    out.vertex = { e5, n0: pts.length, nLoaded: JSON.parse(b)[0].points.length, same: JSON.stringify(S.dumpJSON().shapes) === b, dh: H() - h };
+    // 6: Array.prototype のmap・filter・pushが壊れていても点で分割できる
+    load([{ id: 'b1', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, ...ST }]);
+    h = H();
+    const om = Array.prototype.map, of = Array.prototype.filter, op = Array.prototype.push; let err = '', e6 = null;
+    try {
+      Array.prototype.map = function () { throw new Error('broken map'); };
+      Array.prototype.filter = function () { throw new Error('broken filter'); };
+      Array.prototype.push = function () { throw new Error('broken push'); };
+      e6 = S.editAPI.breakAt('b1', 5, 0);
+    } catch (e) { err = String(e); } finally { Array.prototype.map = om; Array.prototype.filter = of; Array.prototype.push = op; }
+    out.hard = { e6, err, dh: H() - h, lines: S.dumpJSON().shapes.map(s => [s.x1, s.x2]) };
+    return out;
+  });
+  check('分解(修正)/図形数の上限で失敗した分解は図形・グループ・nextId・履歴を一切変えない',
+    rv.limit.r === false && rv.limit.same && rv.limit.dh === 0 && rv.limit.n === 4998, JSON.stringify(rv.limit));
+  check('分解(修正)/グループは1段解除のみで矩形は同じidの矩形のまま',
+    rv.group.r === true && rv.group.dh === 1 && JSON.stringify(rv.group.shapes) === '[{"id":"r2","type":"rect","group":null},{"id":"l2","type":"line","group":null}]', JSON.stringify(rv.group));
+  check('点で分割(修正)/開いた円をもう一度分割すると2つの円弧になり最初の分割点は動かない',
+    rv.circle.e1 === '' && rv.circle.e2 === '' && rv.circle.dh === 1 && JSON.stringify(rv.circle.arcs) === JSON.stringify([{ type: 'arc', a0: 0, sw: Math.round(Math.PI / 2 * 1e6) / 1e6 }, { type: 'arc', a0: Math.round(Math.PI / 2 * 1e6) / 1e6, sw: Math.round(Math.PI * 1.5 * 1e6) / 1e6 }]), JSON.stringify(rv.circle));
+  check('点で分割(修正)/頂点数の上限を超える閉じた連線の分割は拒否し何も変えない',
+    rv.vertex.nLoaded === 5000 && typeof rv.vertex.e5 === 'string' && rv.vertex.e5 !== '' && rv.vertex.same && rv.vertex.dh === 0, JSON.stringify(rv.vertex));
+  check('点で分割(修正)/Array.prototypeのmap・filter・pushが壊れていても線を分割できる',
+    rv.hard.e6 === '' && !rv.hard.err && rv.hard.dh === 1 && JSON.stringify(rv.hard.lines) === '[[0,5],[5,10]]', JSON.stringify(rv.hard));
+  // 2: 非表示レイヤーの図形はShift+Xで分解しない
+  const hid = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 3, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }],
+      shapes: [{ id: 'h1', type: 'rect', x: 0, y: 0, w: 5, h: 5, layer: 'L2' }] });
+    S.select('h1'); S.state.layers[1].visible = false;
+    return { sel: Array.from(S.state.selection), before: JSON.stringify(S.dumpJSON().shapes), h: S.historyAPI.stats().undo };
+  });
+  await pg.keyboard.press('Shift+X');
+  const hid2 = await pg.evaluate(() => ({ after: JSON.stringify(window.SimpleCAD.dumpJSON().shapes), h: window.SimpleCAD.historyAPI.stats().undo, direct: window.SimpleCAD.editAPI.explode(), after2: JSON.stringify(window.SimpleCAD.dumpJSON().shapes) }));
+  check('分解(修正)/非表示レイヤーの図形はShift+X・APIとも分解しない',
+    hid.sel.length === 1 && hid2.after === hid.before && hid2.h === hid.h && hid2.direct === false && hid2.after2 === hid.before, JSON.stringify({ hid, hid2 }));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.breakAt, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    load([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 1000000, layer: 'L1' }]);
+    const open = S.editAPI.breakAt('c1', 1000000, 0), h = S.historyAPI.stats().undo;
+    const split = S.editAPI.breakAt('c1', 1000000, -0.05);
+    const arc = { open, split, dh: S.historyAPI.stats().undo - h, shapes: S.dumpJSON().shapes };
+
+    load([
+      { id: 'r1', type: 'rect', x: 0, y: 0, w: 10, h: 10, layer: 'L1' },
+      { id: 'r2', type: 'rect', x: 1000000000, y: 0, w: 10, h: 10, layer: 'L1' },
+      { id: 'g1', type: 'line', x1: 0, y1: 0, x2: 0, y2: 5, group: 'G1', layer: 'L1' },
+    ]);
+    S.selectMany(['r1', 'r2', 'g1']);
+    const snapshot = () => {
+      const { shapes, nextId } = S.dumpJSON();
+      return JSON.stringify([shapes, nextId, Array.from(S.state.selection), S.historyAPI.stats()]);
+    };
+    const before = snapshot(), r = S.editAPI.explode();
+    const toast = document.getElementById('toast');
+    return { arc, rect: { r, same: snapshot() === before, toast: toast.textContent } };
+  });
+  const arcs = rv.arc.shapes;
+  check('点で分割/大半径の円弧は継ぎ目から0.05mmの位置で分割できる',
+    rv.arc.open === '' && rv.arc.split === '' && rv.arc.dh === 1 && arcs.length === 2
+    && arcs[0].type === 'arc' && arcs[1].type === 'arc' && arcs[0].a0 === 0 && arcs[0].a1 === arcs[1].a0
+    && Math.abs((arcs[1].a1 - arcs[1].a0) * arcs[1].r - 0.05) <= 1e-6, JSON.stringify(rv.arc));
+  check('分解/座標制限で矩形の辺がつぶれる場合は選択全体を変更しない',
+    rv.rect.r === false && rv.rect.same && rv.rect.toast === '座標制限により分解できません', JSON.stringify(rv.rect));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.breakAt, null, { timeout: 5000 });
+  const result = await pg.evaluate(() => {
+    const S = window.SimpleCAD, r = 1e6, angle = -5e-8;
+    S.loadJSON({ ...S.dumpJSON(), activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }],
+      shapes: [{ id: 'c', type: 'circle', cx: 0, cy: 0, r, layer: 'L1' }] });
+    const x = r * Math.cos(angle), y = r * Math.sin(angle);
+    const error = S.editAPI.breakAt('c', x, y), { shapes } = S.dumpJSON(), arc = shapes[0];
+    const distance = Math.hypot(arc.cx + arc.r * Math.cos(arc.a0) - x, arc.cy + arc.r * Math.sin(arc.a0) - y);
+    return { error, count: shapes.length, type: arc.type, distance };
+  });
+  check('点で分割/大半径の円を継ぎ目付近で開くと円弧の始点がクリックの投影から1e-6mm以内になる',
+    result.error === '' && result.count === 1 && result.type === 'arc' && result.distance <= 1e-6, JSON.stringify(result));
+  await pg.close();
+}
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 await browser.close();

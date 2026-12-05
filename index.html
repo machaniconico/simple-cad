@@ -381,6 +381,7 @@
           <button data-edit="fillet" title="フィレット (N)">◠ 丸め</button>
           <button data-edit="chamfer" title="面取り (K)">◿ 面取</button>
           <button data-edit="measure" title="測定 (Shift+M)">📏 測定</button>
+          <button data-edit="break" title="点で分割 (Shift+B)">⫶ 分割</button>
         </div>
         <div id="numProps"></div>
         <div id="alignBox" style="display:none">
@@ -410,6 +411,7 @@
             <button data-act="lock" title="ロック/解除">🔒 施錠</button>
             <button data-act="mirror" title="ミラー (I)">⇋ ミラー</button>
             <button data-act="offset" title="オフセット">⫽ オフセット</button>
+            <button data-act="explode" title="分解 (Shift+X)">⧈ 分解</button>
             <label style="font-size:12px"><input type="checkbox" id="mirrorKeep" checked> 元を残す</label>
           </div>
         </div>
@@ -564,6 +566,7 @@
           <li><b>トリム</b>(✂ / <b>X</b>): 他の図形との交点で区切られた部分をクリックで削除。<b>延長</b>(⇥ / <b>W</b>): 線・開いた連線・円弧の端付近をクリックで次の図形まで延長。どちらもEscまで連続</li>
           <li><b>作図中の数値入力</b>: 線・連線・矩形・円で数字を打つと入力欄が開きます。始点 <b>x,y</b>、線・連線の次点は <b>長さ</b>(カーソル方向)/ <b>長さ&lt;角度</b>(右=0°・上=90°の反時計回り)/ <b>@dx,dy</b>(相対)/ <b>x,y</b>(絶対)、矩形は <b>幅,高さ</b>(符号付き)、円は <b>半径</b>。Enterで確定(連線は続行、作図中の <b>c</b>→Enterで閉じる、空のEnterで終了。タッチはステータスバーの <b>123</b>)、Escで入力取消、もう一度Escで作図取消</li>
           <li><b>直交モード</b>(<b>F8</b> / 右パネル): 線・連線・移動ドラッグを前の点から水平/垂直に拘束。Shiftを押している間は直交を外し、線は従来どおり45°刻み</li>
+          <li><b>分解</b>(⧈ / <b>Shift+X</b>): 選択した連線・矩形を線分に分け、グループは1段解除。<b>点で分割</b>(⫶ / <b>Shift+B</b>): 線・連線・円弧をクリック位置で2つに、円・閉じた連線はその点で開く</li>
           <li><b>測定</b>(📏 / <b>Shift+M</b>): 2点をクリック(スナップ有効)で距離・ΔX/ΔY・角度をステータスバーに表示(図形は作らない)。Escで終了</li>
           <li><b>スナップの種類</b>(右パネル「スナップの種類」): 端点□・中点△・中心○・交点×・垂線(作図中の前の点からの垂線の足)・接線(前の点から円/円弧への接点)・近接点(線/円/円弧/矩形の辺上の最寄り点、他より低優先・既定OFF)を個別にON/OFF。吸着点に種類名を表示。設定は端末ごとに保存</li>
           <li><b>DXF取り込み</b>: 取り込み後に図形数と、未対応で読み飛ばした図形の種類別件数・上限超過で省略した件数を通知</li>
@@ -2200,7 +2203,7 @@ function safeArrayItems(arr, max = MAX_ARRAY_ITEMS) {
   const limit = Math.min(rawLen, Number.isFinite(max) ? Math.max(0, Math.floor(max)) : rawLen);
   const out = [];
   for (let i = 0; i < limit; i++) {
-    try { if (i in arr) out.push(arr[i]); } catch (e) {}
+    try { if (i in arr) out[out.length] = arr[i]; } catch (e) {}
   }
   return out;
 }
@@ -9095,6 +9098,49 @@ function ungroupSelection() {
   }
   if (changed) { pushHistory(); draw(); }
 }
+// 分解: グループ所属の図形はグループ解除のみ(分解しない)。他の連線・矩形は線分へ(塗りは捨てる)。他の種類・非表示はそのまま
+// 上限超過時は何も変えない(先に全件を計算してから適用)
+function explodeSelection() {
+  const list = selectedEditableShapesList(), J = [], ug = [];
+  let add = 0;
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i], t = s.type, P = [];
+    if (!isVisible(s)) continue;
+    if (safeProp(s, 'group', '')) { ug[ug.length] = s; continue; }
+    if (t === 'rect') { P[0] = { x: s.x, y: s.y }; P[1] = { x: s.x + s.w, y: s.y }; P[2] = { x: s.x + s.w, y: s.y + s.h }; P[3] = { x: s.x, y: s.y + s.h }; }
+    else if (t === 'polyline') { const q = safeArrayItems(s.points, MAX_POLYLINE_POINTS); for (let k = 0; k < q.length; k++) P[k] = q[k]; }
+    const n = P.length, m = n > 2 && (t === 'rect' || s.closed) ? n : n - 1, c = shapeCenter(s), r = +s.rot || 0, E = [];
+    for (let k = 0; k < n && r; k++) P[k] = rotatePt(P[k].x, P[k].y, c.x, c.y, r);
+    for (let k = 0; k < m; k++) {
+      const a = P[k], b = P[(k + 1) % n];
+      if (a.x === b.x && a.y === b.y) continue;
+      const x1 = geomNum(a.x), y1 = geomNum(a.y), x2 = geomNum(b.x), y2 = geomNum(b.y);
+      if ((x1 === x2 && y1 === y2) || Math.hypot(x1 - a.x, y1 - a.y) > 1e-6 || Math.hypot(x2 - b.x, y2 - b.y) > 1e-6) {
+        toast('座標制限により分解できません'); return false;
+      }
+      E[E.length] = [a, b];
+    }
+    if (E.length) { J[J.length] = { s, E }; add += E.length - 1; }
+  }
+  if (!J.length && !ug.length) { toast('分解できる図形(連線・矩形・グループ)を選択してください'); return false; }
+  if (add > remainingShapeSlots()) { toast(`図形数の上限(${MAX_SHAPES})に達しています`); return false; }
+  for (let i = 0; i < ug.length; i++) deleteShapePropsSafely(ug[i], 'group');
+  if (J.length) {
+    const rep = new Map(), S = ensureSelectionSet();
+    for (let i = 0; i < J.length; i++) {
+      const { s, E } = J[i], L = [];
+      for (let k = 0; k < E.length; k++) {
+        const ns = sanitizeShape({ ...s, type: 'line', x1: E[k][0].x, y1: E[k][0].y, x2: E[k][1].x, y2: E[k][1].y, fill: null, rot: 0, group: null, id: uid() });
+        if (ns) { L[L.length] = ns; S.add(ns.id); }
+      }
+      rep.set(s.id, L); S.delete(s.id);
+    }
+    const a = safeArrayItems(ensureShapesArray(), MAX_SHAPES), out = [];
+    for (let i = 0; i < a.length; i++) { const L = rep.get(safeProp(a[i], 'id', '')); if (!L) out[out.length] = a[i]; else for (let k = 0; k < L.length; k++) out[out.length] = L[k]; }
+    safeSetStateValue('shapes', out);
+  }
+  pushHistory(); draw(); return true;
+}
 // ツールをキー/APIで切替
 function activateTool(t) {
   const key = knownToolName(t);
@@ -9496,14 +9542,14 @@ function editPrims(s) {
   const poly = (P, cl) => {
     for (let i = 0; i < P.length - (cl && P.length > 2 ? 0 : 1); i++) {
       const a = P[i], b = P[(i + 1) % P.length];
-      if (a.x !== b.x || a.y !== b.y) o.push({ a, b });
+      if (a.x !== b.x || a.y !== b.y) o[o.length] = { a, b };
     }
   };
   if (t === 'line') poly([W(s.x1, s.y1), W(s.x2, s.y2)]);
   else if (t === 'rect') poly([W(s.x, s.y), W(s.x + s.w, s.y), W(s.x + s.w, s.y + s.h), W(s.x, s.y + s.h)], 1);
-  else if (t === 'polyline') poly(safeArrayItems(s.points, MAX_POLYLINE_POINTS).map(q => W(q.x, q.y)), s.closed);
-  else if (t === 'circle' || t === 'arc') o.push({ c: W(s.cx, s.cy), r: s.r, a0: nrmA((t === 'arc' ? s.a0 : 0) + rot), sw: t === 'arc' ? arcSweep(s.a0, s.a1) : TAU });
-  else if (t === 'ellipse' && s.rx > 0 && s.ry > 0) o.push({ e: 1, c: W(s.cx, s.cy), rx: s.rx, ry: s.ry, rot });
+  else if (t === 'polyline') { const q = safeArrayItems(s.points, MAX_POLYLINE_POINTS); for (let i = 0; i < q.length; i++) q[i] = W(q[i].x, q[i].y); poly(q, s.closed); }
+  else if (t === 'circle' || t === 'arc') o[0] = { c: W(s.cx, s.cy), r: s.r, a0: nrmA((t === 'arc' ? s.a0 : 0) + rot), sw: t === 'arc' ? arcSweep(s.a0, s.a1) : TAU };
+  else if (t === 'ellipse' && s.rx > 0 && s.ry > 0) o[0] = { e: 1, c: W(s.cx, s.cy), rx: s.rx, ry: s.ry, rot };
   return o;
 }
 // プリミティブ上のパラメータ(線分は0..1、円弧はa0からの角度[0,2π))と点
@@ -9598,18 +9644,19 @@ function editCuts(s, Ps, onA) {
   return out.filter(c => Number.isFinite(c.u));
 }
 // クリック位置に最も近い編集可能な図形 {s, Ps, T(=プリミティブ番号+パラメータ)}
-function editTarget(w, types) {
+function editTarget(w, types, id) {
   const a = shapeItems(); let best = null, bd = (coarsePointer ? 14 : 8) / viewScale();
   for (let k = 0; k < a.length; k++) {
     const s = a[k];
-    if (!types.includes(s.type) || !isVisible(s) || isShapeLocked(s)) continue;
+    if (!safeListIncludes(types, s.type) || !isVisible(s) || isShapeLocked(s) || (id && s.id !== id)) continue;
     const Ps = editPrims(s);
-    Ps.forEach((P, i) => {
+    for (let i = 0; i < Ps.length; i++) {
+      const P = Ps[i];
       let u = ePar(P, w), d;
       if (P.c) d = eOn(P, w) ? Math.abs(Math.hypot(w.x - P.c.x, w.y - P.c.y) - P.r) : Infinity;
       else { u = Math.max(0, Math.min(1, u)); const q = eAt(P, u); d = Math.hypot(w.x - q.x, w.y - q.y); }
       if (d < bd) { bd = d; best = { s, Ps, T: i + (u > TAU - 1e-7 ? 0 : u) }; }
-    });
+    }
   }
   return best;
 }
@@ -9627,8 +9674,8 @@ function editPiece(s, Ps, t1, t2) {
   const P = Ps[0];
   if (P.c) return { type: 'arc', cx: P.c.x, cy: P.c.y, a0: P.a0 + t1, a1: P.a0 + t2, rot: 0 };
   const m = Ps.length, at = t => { let i = Math.floor(t); if (i >= m && t <= m) i = m - 1; return eAt(Ps[i % m], t - i); }, pts = [at(t1)];
-  for (let k = Math.floor(t1) + 1; k < t2 - 1e-9; k++) pts.push(Ps[k % m].a);
-  pts.push(at(t2));
+  for (let k = Math.floor(t1) + 1; k < t2 - 1e-9; k++) pts[pts.length] = Ps[k % m].a;
+  pts[pts.length] = at(t2);
   return s.type === 'line' ? { x1: pts[0].x, y1: pts[0].y, x2: pts[1].x, y2: pts[1].y, rot: 0 } : { points: pts, closed: false, rot: 0 };
 }
 function trimAt(w) {
@@ -9647,6 +9694,26 @@ function trimAt(w) {
   }
   if (per ? !(hi - lo < per - 1e-7) : lo < 1e-7 && hi > M - 1e-7) return editMsg('切り取る区間の交点がありません');
   return editCommit(s, (per ? [[hi, lo + per]] : [[0, lo], [hi, M]]).filter(r => r[1] - r[0] > 1e-9).map(r => editPiece(s, Ps, r[0], r[1])));
+}
+// 点で分割: 線・開いた連線・円弧は2つに、円(→全周の円弧)・閉じた連線はその点で開く。端点上は何もしない
+function breakAt(w, id) {
+  const h = editTarget(w, ['line', 'arc', 'circle', 'polyline'], id);
+  if (!h) return editMsg('分割する線・円・円弧・連線をクリックしてください');
+  const { s, Ps } = h, A = Ps[0], M = A.c ? A.sw : Ps.length;
+  // 円・円弧の継ぎ目付近も角度を丸めない。
+  const u = A.c ? (Math.atan2(w.y - A.c.y, w.x - A.c.x) - A.a0) % TAU : h.T;
+  const T = Math.min(u < 0 ? u + TAU : u, M);
+  if (s.type === 'circle' || (s.type === 'polyline' && !!s.closed && M > 2)) {
+    const q = editPiece(s, Ps, T, T + M);
+    return q.points && q.points.length > MAX_POLYLINE_POINTS ? editMsg(`頂点数の上限(${MAX_POLYLINE_POINTS})を超えるため分割できません`) : editCommit(s, [q]);
+  }
+  if (A.c) {
+    if (T * A.r <= 1e-6 || (M - T) * A.r <= 1e-6) return editMsg('端点では分割できません');
+  } else {
+    const i = Math.min(Math.floor(T), M - 1), p = eAt(Ps[i], T - i), e0 = eAt(A, 0), e1 = Ps[M - 1].b;
+    if (Math.hypot(p.x - e0.x, p.y - e0.y) <= 1e-6 || Math.hypot(p.x - e1.x, p.y - e1.y) <= 1e-6) return editMsg('端点では分割できません');
+  }
+  return editCommit(s, [editPiece(s, Ps, 0, T), editPiece(s, Ps, T, M)]);
 }
 function extendAt(w) {
   const h = editTarget(w, ['line', 'arc', 'polyline']);
@@ -9691,7 +9758,7 @@ function cornerLines(id1, p1, id2, p2, r, ch) {
   if (add) { const ns = sanitizeShape({ ...cloneShapeData(S[0]), ...add, id: uid(), group: null, rot: 0 }); if (ns) addShapeWithLimit(ns); }
   pushHistory(); draw(); return '';
 }
-const EDIT_TXT = { measure: '測定: 2点をクリック', trim: 'トリム: 削除する部分をクリック', extend: '延長: 延ばす端の近くをクリック', fillet: 'フィレット: 線を2本クリック', chamfer: '面取り: 線を2本クリック' };
+const EDIT_TXT = { measure: '測定: 2点をクリック', trim: 'トリム: 削除する部分をクリック', extend: '延長: 延ばす端の近くをクリック', fillet: 'フィレット: 線を2本クリック', chamfer: '面取り: 線を2本クリック', break: '点で分割: 分割する位置をクリック' };
 function startEditPick(m, d) {
   dropDrafts(); mirrorPick = offsetPick = null; editPick = { m, d };
   toast(EDIT_TXT[m] + '(Escで終了)'); draw();
@@ -9700,6 +9767,7 @@ function editClick(w) {
   const e = editPick;
   if (e.m === 'trim') return trimAt(w);
   if (e.m === 'extend') return extendAt(w);
+  if (e.m === 'break') return breakAt(w);
   const h = editTarget(w, ['line']);
   if (!h) return editMsg('線をクリックしてください');
   if (!e.f) { e.f = { id: h.s.id, p: w }; toast('2本目の線をクリック'); return; }
@@ -9943,7 +10011,7 @@ const selActions = safeGetElementById('selActions');
   const buttons = safeQueryAll(selActions, 'button[data-act]');
   for (let i = 0; i < buttons.length; i++) {
     const btn = buttons[i];
-  safeSetHandler(btn, 'onclick', () => { const a = safeGetDataset(btn, 'act', ''); if (a === 'dup') duplicateSelection(); else if (a === 'del') deleteSelection(); else if (a === 'array') openArrayDlg(btn); else if (a === 'group') groupSelection(); else if (a === 'ungroup') ungroupSelection(); else if (a === 'lock') toggleLockSelection(); else if (a === 'mirror') startMirror(); else if (a === 'offset') openOffsetDlg(btn); });
+  safeSetHandler(btn, 'onclick', () => { const a = safeGetDataset(btn, 'act', ''); if (a === 'dup') duplicateSelection(); else if (a === 'del') deleteSelection(); else if (a === 'array') openArrayDlg(btn); else if (a === 'group') groupSelection(); else if (a === 'ungroup') ungroupSelection(); else if (a === 'lock') toggleLockSelection(); else if (a === 'mirror') startMirror(); else if (a === 'offset') openOffsetDlg(btn); else if (a === 'explode') explodeSelection(); });
   }
 }
 function updateSelActions() {
@@ -10095,6 +10163,7 @@ safeAddEventListener(window, 'keydown', e => {
   if (!mod && (key === 'f' || key === 'F')) { preventKeyDefault(e); fitView(); return; }
   if (!mod && !alt && keyLower === 'i' && toolValue() === 'select') { preventKeyDefault(e); startMirror(); return; }
   if (!mod && !alt && shift && keyLower === 'm') { preventKeyDefault(e); startEditPick('measure'); return; }
+  if (!mod && !alt && shift && (keyLower === 'x' || keyLower === 'b')) { preventKeyDefault(e); if (keyLower === 'x') explodeSelection(); else startEditPick('break'); return; }
   const em = !mod && !alt && { x: 'trim', w: 'extend', n: 'fillet', k: 'chamfer' }[keyLower];
   if (em) { preventKeyDefault(e); editAction(em); return; }
   // ツール切替(単独キー)
@@ -16007,7 +16076,7 @@ window.SimpleCAD = {
   selectMany: (ids) => { setSelection(ids || []); draw(); },
   saveNow,
   reloadFromStore,
-  editAPI: { copy: copySelection, cut: cutSelection, paste: pasteClipboard, duplicate: duplicateSelection, nudge: nudgeSelection, selectAll },
+  editAPI: { copy: copySelection, cut: cutSelection, paste: pasteClipboard, duplicate: duplicateSelection, nudge: nudgeSelection, selectAll, explode: explodeSelection, breakAt: (id, x, y) => breakAt({ x, y }, id) },
   alignAPI: { align: alignSelection, distribute: distributeSelection },
   orderAPI: { reorder: reorderSelection },
   groupAPI: { group: groupSelection, ungroup: ungroupSelection },
