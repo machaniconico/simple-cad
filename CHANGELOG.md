@@ -43,6 +43,7 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Fixed
 
+- データ保全: JSON 保存と読込は同じ上限(16,000,000 B)をバイト数で判定します。整形で超える時はコンパクト形式で保存し、それでも超える時だけ保存を断ります。自動保存は容量不足の時に古いバックアップから退かして主スロットを優先し、失敗した保存はバックアップを変えません。主スロットが空または壊れている時は、第1世代が無くても古い世代から復元します(主スロットを読めなかった時は従来どおり)。上限を超える履歴は途中を抜かず最新 1 件を残すので、Undo の着地先と Redo が正しくなります。別のタブが同じ図面を更新した時は自動保存を止めて通知し、「最新を読み込む」「このタブで上書き」「JSON保存」から選べます(表示だけの違いは競合にしません)。
 - SVG export: rotated text was rotated twice (by the shape group and again on the `<text>`), so it came back at double the angle on re-import. Rotation is now applied once, about the shape center.
 - SVG import: the export's full-page background rectangle (now marked `data-simplecad-bg="1"`) is no longer imported as a 100×100 rectangle; other `%`-sized rectangles still import. Rotated text is placed so its box rotates about its center as in the app (previously shifted).
 - DXF import: `TEXT`/`ATTRIB`/`ATTDEF` follow the DXF justification rules (72 × 73/74: baseline/bottom/middle/top, left/center/right/middle use the 11/21 alignment point; Aligned/Fit span 10/20→11/21 and take their rotation from it), and `MTEXT` applies the vertical part of attachment 71 and the 11/21 X-axis direction (over code 50). Rotated text is converted back to the box position (previously center/right text shifted by half/full width and rotated text drifted).

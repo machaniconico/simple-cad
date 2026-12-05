@@ -250,7 +250,9 @@
   .autosave-notice button.primary:hover { background: #fbbf24; }
   @media (max-width: 560px) {
     .notice-stack { left: 8px; right: 8px; bottom: calc(52px + var(--safe-bottom)); width: auto; }
-    .app-notice button { padding: 0 8px; }
+    .app-notice { flex-wrap: wrap; }
+    .app-notice .msg { flex-basis: 100%; }
+    .app-notice button { padding: 0 8px; height: 36px; }
   }
   button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
     outline: 2px solid var(--accent);
@@ -463,6 +465,12 @@
         <span class="msg">自動保存できません。JSON保存で退避してください。</span>
         <button class="primary" id="autosaveDownload" type="button">JSON保存</button>
         <button id="autosaveRetry" type="button">再試行</button>
+      </div>
+      <div class="app-notice autosave-notice" id="tabConflictNotice" role="alert" aria-live="assertive" aria-atomic="true" aria-hidden="true" hidden>
+        <span class="msg">別のタブでこの図面が更新されました。このタブの自動保存は止めています。</span>
+        <button class="primary" id="tabConflictLoad" type="button">最新を読み込む</button>
+        <button id="tabConflictKeep" type="button">このタブで上書き</button>
+        <button id="tabConflictDownload" type="button">JSON保存</button>
       </div>
       <div class="app-notice update-notice" id="updateNotice" role="status" aria-live="polite" aria-atomic="true" aria-hidden="true" hidden>
         <span class="msg">最新版を取得しました。再読み込みで反映できます。</span>
@@ -709,6 +717,7 @@ let downloadFailureLastKind = '';
 let downloadFailureLastName = '';
 let downloadFailureLastMessage = '';
 let fileOperationFailureLastAt = '';
+let storageGetFailed = false;
 let fileOperationFailureLastKind = '';
 let fileOperationFailureLastName = '';
 let fileOperationFailureLastMessage = '';
@@ -3905,17 +3914,11 @@ function rewriteHistoryStack(stack, entries, start, end) {
     return false;
   }
 }
+// 途中の要素は抜かない。古い側からだけ捨て、最新 1 件は上限超でも残す
 function trimHistoryStack(stack) {
-  const len = historyStackLength(stack);
+  const count = historyStackLength(stack);
   const entries = [];
-  let count = 0;
-  for (let i = 0; i < len; i++) {
-    const entry = safeString(safeProp(stack, i, ''), '');
-    if (historyEntryChars(entry) <= HISTORY_MAX_CHARS) {
-      entries[count] = entry;
-      count++;
-    }
-  }
+  for (let i = 0; i < count; i++) entries[i] = safeString(safeProp(stack, i, ''), '');
   let start = Math.max(0, count - HISTORY_MAX_ENTRIES);
   let total = 0;
   for (let i = start; i < count; i++) total += historyEntryChars(entries[i]);
@@ -3924,6 +3927,16 @@ function trimHistoryStack(stack) {
     start++;
   }
   rewriteHistoryStack(stack, entries, start, count);
+}
+// 積めなければ空にする。上限超は一度だけ通知
+let historyOverLimit = false;
+function pushHistoryEntry(stack, entry) {
+  if (!appendHistoryStack(stack, entry)) clearHistoryStack(stack);
+  trimHistoryStack(stack);
+  if (stack !== history.undo) return;
+  const over = historyEntryChars(lastHistoryStackEntry(stack)) > HISTORY_MAX_CHARS;
+  if (over && !historyOverLimit) toast('図面が大きいため、元に戻せるのは直前の1操作だけです');
+  historyOverLimit = over;
 }
 function historyStats() {
   return { undo: historyStackLength(history.undo), redo: historyStackLength(history.redo), undoChars: historyChars(history.undo), redoChars: historyChars(history.redo), maxEntries: HISTORY_MAX_ENTRIES, maxChars: HISTORY_MAX_CHARS };
@@ -3959,8 +3972,7 @@ function pushHistory() {
     return false;
   }
   releaseModLatchOnce();
-  appendHistoryStack(history.undo, lastSnapshot); // 直前(変更前)の状態を退避
-  trimHistoryStack(history.undo);
+  pushHistoryEntry(history.undo, lastSnapshot); // 直前(変更前)の状態を退避
   clearHistoryStack(history.redo);
   lastSnapshot = current;                    // 現在を最新としてコミット
   updateUndoButtons();
@@ -3970,8 +3982,7 @@ function pushHistory() {
 function commitHistoryFrom(beforeSnapshot) {
   const current = snapshot();
   if (current !== beforeSnapshot) {
-    appendHistoryStack(history.undo, beforeSnapshot);
-    trimHistoryStack(history.undo);
+    pushHistoryEntry(history.undo, beforeSnapshot);
     clearHistoryStack(history.redo);
   }
   lastSnapshot = current;
@@ -4044,8 +4055,7 @@ function undo() {
     return handleHistoryRestoreFailure();
   }
   popHistoryStack(history.undo);
-  appendHistoryStack(history.redo, current); // 現在をredoへ
-  trimHistoryStack(history.redo);
+  pushHistoryEntry(history.redo, current); // 現在をredoへ
   lastSnapshot = prev;
   updateUndoButtons(); draw(); autosave();
   return true;
@@ -4059,13 +4069,13 @@ function redo() {
     return handleHistoryRestoreFailure();
   }
   popHistoryStack(history.redo);
-  appendHistoryStack(history.undo, current);
-  trimHistoryStack(history.undo);
+  pushHistoryEntry(history.undo, current);
   lastSnapshot = next;
   updateUndoButtons(); draw(); autosave();
   return true;
 }
 function updateUndoButtons() {
+  if (historyEntryChars(lastHistoryStackEntry(history.undo)) <= HISTORY_MAX_CHARS) historyOverLimit = false; // 再通知できるようにする
   safeSetDisabled(safeGetElementById('btnUndo'), historyStackLength(history.undo) === 0);
   safeSetDisabled(safeGetElementById('btnRedo'), historyStackLength(history.redo) === 0);
 }
@@ -4300,7 +4310,9 @@ const num = (v, d = 0) => (isNum(v) ? +v : d);
 // 画像配置はラスタdataURLのみ許可(SVGは「取込」でベクター化する。ネストSVGの能動コンテンツ混入を避ける)
 const DATAURL_IMG = /^data:image\/(png|jpeg|jpg|gif|webp|bmp)(;[a-zA-Z0-9.+=\-]+)*;base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_IMAGE_DATAURL_CHARS = 2500000;
-const MAX_JSON_FILE_BYTES = 6000000;
+const MAX_JSON_FILE_BYTES = 16000000;
+// 保存と読込が同じ上限をバイト数で見る
+let jsonMaxBytes = MAX_JSON_FILE_BYTES;
 const MAX_VECTOR_FILE_BYTES = 5000000;
 const MAX_IMAGE_FILE_BYTES = 2000000;
 const FILE_READ_TIMEOUT_MS = 5000;
@@ -8421,10 +8433,19 @@ function projectJsonFilename(date = null) {
 function exportFilename(extension, date = null) {
   return timestampedFilename(extension, date);
 }
+// 整形で上限を超えればコンパクト形式を試す
 function downloadProjectJSON() {
   commitTextEditorForDataCapture();
-  const data = JSON.stringify(projectData(), null, 2);
-  return downloadTextFile(data, 'application/json', projectJsonFilename(), '保存に失敗しました');
+  const data = projectData();
+  let blob = safeCreateBlob([JSON.stringify(data, null, 2)], 'application/json');
+  if (blob && blob.size > jsonMaxBytes) blob = safeCreateBlob([JSON.stringify(data)], 'application/json');
+  if (blob && blob.size > jsonMaxBytes) {
+    const message = '図面が大きすぎてJSON保存できません(16MB以下)。画像を減らしてください';
+    rememberFileOperationFailure(message, { name: 'FileTooLarge', message });
+    toast(message);
+    return false;
+  }
+  return downloadBlob(blob, projectJsonFilename(), '保存に失敗しました');
 }
 safeSetHandlerById('btnSave', 'onclick', downloadProjectJSON);
 function confirmProjectReplace(message) {
@@ -8622,7 +8643,7 @@ safeSetHandlerById('fileInput', 'onchange', e => {
       toast(message);
     },
   })) return;
-  startFileRead(rd, 'readAsText', f, target, '読み込み失敗: ファイルを読み取れませんでした', MAX_JSON_FILE_BYTES, 'JSONファイルが大きすぎます(6MB以下にしてください)');
+  startFileRead(rd, 'readAsText', f, target, '読み込み失敗: ファイルを読み取れませんでした', jsonMaxBytes, 'JSONファイルが大きすぎます(16MB以下にしてください)');
 });
 
 // サンプル図面と初回案内
@@ -15560,6 +15581,10 @@ let autosaveFailureLastMessage = '';
 let storageSetFailureName = '';
 let storageSetFailureMessage = '';
 let autosaveNoticeBound = false;
+// lsBase は最後に読んだか書いた主スロットの値
+let lsBase = null;
+let tabConflict = false;
+let tabConflictDirty = false;
 function autosaveFailureField(value, limit = 160) {
   return safeString(value, '').replace(/\s+/g, ' ').trim().slice(0, limit);
 }
@@ -15598,10 +15623,13 @@ function safeStorageArea() {
   }
 }
 function safeStorageGet(key) {
+  storageGetFailed = true;
   try {
     const storage = safeStorageArea();
     if (!storage || typeof storage.getItem !== 'function') return null;
-    return storage.getItem(key);
+    const value = storage.getItem(key);
+    storageGetFailed = false;
+    return value;
   } catch (e) {
     return null;
   }
@@ -15758,6 +15786,97 @@ function cacheAutosaveBackup(raw, metaRaw) {
     if (!writeAutosaveMeta(slot.metaKey, savedAt, raw)) safeStorageRemove(slot.metaKey);
   } catch (e) {}
 }
+// 比較では未認識のキーも残す
+function autosaveContent(raw) {
+  try {
+    const o = JSON.parse(raw);
+    delete o.savedAt;
+    delete o.view;
+    return JSON.stringify(o);
+  } catch (e) {
+    return null;
+  }
+}
+function foreignAutosave(stored) {
+  if (!stored || stored === lsBase) return false;
+  const content = autosaveContent(stored);
+  if (content !== null && content === autosaveContent(lsBase)) {
+    lsBase = stored;
+    return false;
+  }
+  return true;
+}
+function setTabConflict(on) {
+  tabConflict = on;
+  if (!on) tabConflictDirty = false;
+  const notice = safeGetElementById('tabConflictNotice');
+  if (!notice) return;
+  safeSetHidden(notice, !on);
+  safeSetAttr(notice, 'aria-hidden', on ? 'false' : 'true');
+}
+function writeAutosavePrimary(next) {
+  if (safeStorageSet(LS_KEY, next)) return true;
+  let name = storageSetFailureName, message = storageSetFailureMessage;
+  const kept = [];
+  for (let i = LS_BACKUP_SLOTS.length - 1; i >= 0 && /quota/i.test(name); i--) {
+    const { key, metaKey } = LS_BACKUP_SLOTS[i];
+    const raw = safeStorageGet(key);
+    if (storageGetFailed) break;
+    const meta = safeStorageGet(metaKey);
+    if (storageGetFailed) break;
+    if (raw === null && meta === null) continue;
+    // 同じ値を書けることを確かめてから退かす
+    if (raw !== null && !safeStorageSet(key, raw)) break;
+    if (meta !== null && !safeStorageSet(metaKey, meta)) break;
+    kept[i] = { raw, meta };
+    if (!safeStorageRemove(key) || !safeStorageRemove(metaKey)) break;
+    if (safeStorageSet(LS_KEY, next)) return true;
+    name = storageSetFailureName;
+    message = storageSetFailureMessage;
+  }
+  for (let i = 0; i < LS_BACKUP_SLOTS.length; i++) {
+    if (!kept[i]) continue;
+    const { raw, meta } = kept[i];
+    const { key, metaKey } = LS_BACKUP_SLOTS[i];
+    if (raw !== null && !safeStorageSet(key, raw)) continue;
+    if (meta !== null) safeStorageSet(metaKey, meta);
+  }
+  storageSetFailureName = name;
+  storageSetFailureMessage = message;
+  return false;
+}
+function adoptOtherTab() {
+  if (firstDirtyAt !== null) saveNow();
+  if ((tabConflictDirty || autosaveFailed) && !safeConfirm('このタブの未保存の変更は失われます。別のタブの内容を読み込みますか?')) return;
+  const keep = snapshot(), base = lsBase;
+  if (!reloadFromStore(true)) {
+    lsBase = base;
+    restore(keep);
+    draw();
+    toast('別のタブの内容を読み込めませんでした');
+    return false;
+  }
+  setTabConflict(false);
+  toast('別のタブの内容を読み込みました');
+}
+function syncLsBase() {
+  const raw = safeStorageGet(LS_KEY);
+  if (!storageGetFailed) lsBase = raw; // 読めなければ基準を変えない
+  setTabConflict(false);
+}
+function keepThisTab() {
+  syncLsBase();
+  if (saveNow()) toast('このタブの内容で保存しました');
+}
+safeSetHandlerById('tabConflictLoad', 'onclick', adoptOtherTab);
+safeSetHandlerById('tabConflictKeep', 'onclick', keepThisTab);
+safeSetHandlerById('tabConflictDownload', 'onclick', downloadProjectJSON);
+// イベント受信時の現在値を比較する
+safeAddEventListener(window, 'storage', e => {
+  const key = safeProp(e, 'key', null);
+  if (tabConflict || (key !== null && key !== LS_KEY)) return;
+  if (foreignAutosave(safeStorageGet(LS_KEY))) setTabConflict(true);
+});
 function saveNow() {
   commitTextEditorForDataCapture();
   if (saveTimer) { safeClearTimeout(saveTimer); saveTimer = null; }
@@ -15768,9 +15887,16 @@ function saveNow() {
   try {
     const next = JSON.stringify(projectData());
     const prev = safeStorageGet(LS_KEY);
+    if (storageGetFailed) throw new Error('AUTOSAVE_READ_FAILED'); // 読めない時は書かない(競合扱いにしない)
     const prevMeta = safeStorageGet(LS_META_KEY);
+    if (tabConflict || foreignAutosave(prev)) {
+      setTabConflict(true);
+      tabConflictDirty = true;
+      return false;
+    }
+    if (!writeAutosavePrimary(next)) throw new Error('AUTOSAVE_WRITE_FAILED');
+    lsBase = next;
     cacheAutosaveBackup(prev, prevMeta);
-    if (!safeStorageSet(LS_KEY, next)) throw new Error('AUTOSAVE_WRITE_FAILED');
     if (!writeAutosaveMeta(LS_META_KEY, projectSavedAt(), next)) safeStorageRemove(LS_META_KEY);
     safeStorageRemove(LS_CORRUPT_KEY);
     if (autosaveFailed) {
@@ -15847,7 +15973,7 @@ safeAddEventListener(document, 'visibilitychange', () => {
 safeAddEventListener(window, 'pagehide', flushAutosaveOnLifecyclePause);
 safeAddEventListener(window, 'beforeunload', e => {
   commitTextEditorForLifecycleSave();
-  if (flushPendingAutosave() && !autosaveFailed) return;
+  if (flushPendingAutosave() && !autosaveFailed && !tabConflictDirty) return;
   if (!hasProjectData({ includeSettings: true })) return;
   preventEventDefault(e);
   try { e.returnValue = ''; } catch (err) {}
@@ -15922,13 +16048,15 @@ function restoreAutosaveBackup(options) {
     const slot = LS_BACKUP_SLOTS[i];
     const backupRaw = safeStorageGet(slot.key);
     const backupMetaRaw = safeStorageGet(slot.metaKey);
-    if (i === 0 && !backupRaw) break;
+    // 主スロットを読めなかった時だけ打ち切る(空・壊れていた時は第1世代が空でも古い世代を試す)
+    if (i === 0 && !backupRaw && !safeProp(options, 'skipEmpty', false)) break;
     if (!backupRaw) continue;
     attempted = true;
     try {
       const restored = restoreAutosaveRaw(backupRaw);
       if (restored) {
         if (safeStorageSet(LS_KEY, backupRaw)) {
+          lsBase = backupRaw;
           copyBackupMetaToPrimary(backupMetaRaw, backupRaw);
         }
         else {
@@ -15945,15 +16073,22 @@ function restoreAutosaveBackup(options) {
   if (notifyFailure && attempted) toast('自動保存バックアップが壊れていたため、初期状態で起動しました');
   return false;
 }
-function loadAutosave() {
+function loadAutosave(keepOnFailure) {
   let raw = null;
+  const base = lsBase;
+  lsBase = null;
   try {
     raw = safeStorageGet(LS_KEY);
-    if (!raw) return restoreAutosaveBackup({ notifyFailure: true });
-    return restoreAutosaveRaw(raw);
+    const unread = storageGetFailed; // 読めなかった時は何も読んでいないので基準を変えない
+    if (unread) lsBase = base;
+    if (!raw) return restoreAutosaveBackup({ notifyFailure: true, skipEmpty: !unread });
+    const restored = restoreAutosaveRaw(raw);
+    lsBase = raw; // 読んだ文字列を基準にする(読み直さない)
+    return restored;
   } catch (e) {
+    if (keepOnFailure) return false;
     quarantineAutosave(raw, errorMessage(e, safeString(e, 'unknown')));
-    if (restoreAutosaveBackup()) return true;
+    if (restoreAutosaveBackup({ skipEmpty: true })) return true;
     toast('自動保存データが壊れていたため、初期状態で起動しました');
     return false;
   }
@@ -16037,6 +16172,7 @@ function init() {
   notifyCanvas2dUnavailable();
   const firstVisit = onboardingFirstVisit();
   const restored = loadAutosave();
+  setTabConflict(false);
   if (!restored) {
     resetFailedRestoreState();
     // 初期ビューを画面中央に
@@ -16352,8 +16488,9 @@ function registerServiceWorker(options) {
   serviceWorkerRegisterLoadQueued = false;
   queueServiceWorkerRegistration(sw, options);
 }
-function reloadFromStore() {
-  const restored = loadAutosave();
+function reloadFromStore(keepOnFailure = false) {
+  const restored = loadAutosave(keepOnFailure);
+  if (!restored && keepOnFailure) return false;
   if (!restored) resetFailedRestoreState();
   resetHistory();
   syncPrefsUI();
@@ -16406,7 +16543,8 @@ window.SimpleCAD = {
     clipboardAPI: { stats: clipboardStats, setRawForTest: (items) => { clipboard = items; } },
     pwaAPI: { notifyUpdate: notifyServiceWorkerUpdate, watchRegistration: watchServiceWorkerRegistration, register: registerServiceWorker, reloadLocation: reloadLocationSafely },
     safetyAPI: { addEventListener: safeAddEventListener, setHandler: safeSetHandler },
-    fileInputAPI: { setReadTimeoutMs: setFileReadTimeoutMs, resetReadTimeoutMs: resetFileReadTimeoutMs },
+    fileInputAPI: { setReadTimeoutMs: setFileReadTimeoutMs, resetReadTimeoutMs: resetFileReadTimeoutMs, setJsonMaxBytes: n => { if (Number.isInteger(n) && n > 0) jsonMaxBytes = n; }, resetJsonMaxBytes: () => { jsonMaxBytes = MAX_JSON_FILE_BYTES; } },
+    storageAPI: { syncBase: syncLsBase, conflict: () => tabConflict },
     imageInputAPI: { setLoadTimeoutMs: setImageInputLoadTimeoutMs, resetLoadTimeoutMs: resetImageInputLoadTimeoutMs },
     appInfo: appSupportInfo,
     supportDiagnostics: appSupportDiagnostics,

@@ -9825,6 +9825,7 @@ const projectBoundaryInputReset = await page.evaluate(() => {
       localStorage.setItem('simplecad.autosave.v1', '{"shapes":');
       localStorage.removeItem('simplecad.autosave.backup.v1');
       localStorage.removeItem('simplecad.autosave.backup.meta.v1');
+      for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
       return window.SimpleCAD.reloadFromStore();
     }),
   };
@@ -10426,7 +10427,7 @@ const autosaveGetItemFailureSave = await page.evaluate(() => {
     window.SimpleCAD.addShape({ id: 'getFailSave', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000', strokeWidth: 1, fill: null });
     toastEl.textContent = '';
     Storage.prototype.getItem = function (itemKey) {
-      if (itemKey === key || itemKey === metaKey) {
+      if (itemKey === metaKey) {
         getAttempts++;
         throw new Error('getItem failed');
       }
@@ -10447,9 +10448,9 @@ const autosaveGetItemFailureSave = await page.evaluate(() => {
     Storage.prototype.getItem = originalGetItem;
   }
 });
-check('自動保存の既存データ取得が失敗しても新規保存は成功扱いで継続する',
+check('自動保存のメタ取得が失敗しても新規保存は成功扱いで継続する',
   autosaveGetItemFailureSave.ok === true &&
-  autosaveGetItemFailureSave.getAttempts >= 2 &&
+  autosaveGetItemFailureSave.getAttempts >= 1 &&
   autosaveGetItemFailureSave.storedId === 'getFailSave' &&
   !autosaveGetItemFailureSave.msg.includes('自動保存に失敗') &&
   autosaveGetItemFailureSave.noticeHidden === true,
@@ -12348,7 +12349,7 @@ const oversizedFileReject = await page.evaluate(() => {
       this.readAsText = () => { readCalls++; };
       this.readAsDataURL = () => { readCalls++; };
     };
-    const jsonTarget = fakeTarget({ name: 'huge.json', type: 'application/json', size: 6000001 });
+    const jsonTarget = fakeTarget({ name: 'huge.json', type: 'application/json', size: 16000001 });
     document.getElementById('fileInput').onchange({ target: jsonTarget });
     const jsonMsg = toastEl.textContent;
     const importTarget = fakeTarget({ name: 'huge.svg', type: 'image/svg+xml', size: 5000001 });
@@ -12434,6 +12435,7 @@ const corruptAutosave = await page.evaluate(() => {
   localStorage.removeItem(backupKey);
   localStorage.removeItem(backupMetaKey);
   localStorage.removeItem(corruptKey);
+  for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
   const restored = window.SimpleCAD.reloadFromStore();
   const backup = JSON.parse(localStorage.getItem(corruptKey) || '{}');
   const result = {
@@ -12476,6 +12478,7 @@ const unsupportedAutosaveMetadata = await page.evaluate(() => {
   localStorage.removeItem(backupKey);
   localStorage.removeItem(backupMetaKey);
   localStorage.removeItem(corruptKey);
+  for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
   const restored = window.SimpleCAD.reloadFromStore();
   const corrupt = JSON.parse(localStorage.getItem(corruptKey) || '{}');
   const result = {
@@ -12526,6 +12529,7 @@ const autosaveBrokenErrorMessage = await page.evaluate(() => {
       return originalGetItem.call(this, itemKey);
     };
     try {
+      for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
       restored = window.SimpleCAD.reloadFromStore();
     } catch (e) {
       threw = true;
@@ -12562,6 +12566,7 @@ const hugeCorruptAutosave = await page.evaluate(() => {
   localStorage.removeItem(backupKey);
   localStorage.removeItem(backupMetaKey);
   localStorage.removeItem(corruptKey);
+  for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
   const restored = window.SimpleCAD.reloadFromStore();
   const backup = JSON.parse(localStorage.getItem(corruptKey) || '{}');
   const result = {
@@ -13395,6 +13400,7 @@ const autosaveSkipsCorruptPrimaryBackup = await page.evaluate(() => {
   });
   window.SimpleCAD.saveNow();
   localStorage.setItem(key, '{"shapes":');
+  window.SimpleCAD.storageAPI.syncBase();
   window.SimpleCAD.loadJSON({
     shapes: [{ id: 'good3', type: 'rect', x: 21, y: 22, w: 23, h: 24, stroke: '#000000', strokeWidth: 1, fill: null }],
     layers: [{ id: 'L1', name: 'レイヤー1' }],
@@ -13456,6 +13462,7 @@ const autosaveSkipsUnsupportedPrimaryBackup = await page.evaluate(() => {
     activeLayer: 'L1',
   });
   localStorage.setItem(key, unsupportedRaw);
+  window.SimpleCAD.storageAPI.syncBase();
   window.SimpleCAD.loadJSON({
     shapes: [{ id: 'good3', type: 'rect', x: 21, y: 22, w: 23, h: 24, stroke: '#000000', strokeWidth: 1, fill: null }],
     layers: [{ id: 'L1', name: 'レイヤー1' }],
@@ -16256,10 +16263,10 @@ const oversizedSingleHistory = await page.evaluate(() => {
   window.SimpleCAD.clearAll();
   return { before, after, count };
 });
-check('単一で履歴文字量上限を超えるスナップショットは保持しない',
+check('単一で履歴文字量上限を超えるスナップショットは最新の1件だけ保持する',
   oversizedSingleHistory.count === 3 &&
   oversizedSingleHistory.before.undoChars <= oversizedSingleHistory.before.maxChars &&
-  oversizedSingleHistory.after.undoChars <= oversizedSingleHistory.after.maxChars,
+  oversizedSingleHistory.after.undo === 1 && oversizedSingleHistory.after.undoChars > oversizedSingleHistory.after.maxChars,
   JSON.stringify(oversizedSingleHistory));
 const historyPrototypeMethodRecoveryErrorsBefore = consoleErrors.length;
 const historyPrototypeMethodRecovery = await page.evaluate(() => {
