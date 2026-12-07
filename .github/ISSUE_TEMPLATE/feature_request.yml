@@ -1,0 +1,58 @@
+name: Feature request
+description: Suggest a focused SimpleCAD improvement.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the workflow and outcome. Small, testable requests are easier to review and ship safely.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow
+      description: What user workflow is difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: What should SimpleCAD add or change?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Drawing/editing
+        - Import/export
+        - PWA/offline
+        - Accessibility
+        - Security/privacy
+        - CI/repository hygiene
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How can we verify that the improvement is complete?
+      placeholder: |
+        - ...
+        - ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Scope checks
+      options:
+        - label: This request can be verified without private or confidential drawing data.
+          required: true
+        - label: I described the user outcome, not only the implementation idea.
+          required: true

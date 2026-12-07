@@ -35,6 +35,7 @@ const pass = (m) => console.log('  ✅ ' + m);
 buf.length > 2000 ? pass('サイズ ' + buf.length + ' bytes') : fail('サイズが小さい');
 s.startsWith('%PDF-1.') ? pass('ヘッダ %PDF-1.x') : fail('ヘッダ不正');
 s.includes('%%EOF') ? pass('%%EOF あり') : fail('%%EOF なし');
+s.includes('/Info 6 0 R') && s.includes('/Producer (SimpleCAD 1.0.0)') ? pass('Info辞書に出所メタデータあり') : fail('Info辞書の出所メタデータなし');
 
 // startxref のオフセットが xref を指すか
 const sx = s.match(/startxref\s+(\d+)/);
@@ -51,7 +52,7 @@ entries.forEach((off, i) => {
   const expect = `${i + 1} 0 obj`;
   if (s.slice(off, off + expect.length) !== expect) { objOk = false; fail(`obj${i + 1}のオフセット不正: "${s.slice(off, off + 12)}"`); }
 });
-if (objOk && entries.length === 5) pass('全5オブジェクトのxrefオフセットが正確');
+if (objOk && entries.length === 6) pass('全6オブジェクトのxrefオフセットが正確');
 else if (objOk) fail('xrefエントリ数=' + entries.length);
 
 console.log(ok ? '\nPDF構造検証: OK' : '\nPDF構造検証: FAILED');

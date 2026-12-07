@@ -13,6 +13,11 @@ function check(name, cond, detail = '') {
   if (cond) { pass++; results.push(`  ✅ ${name}`); }
   else { fail++; results.push(`  ❌ ${name}${detail ? ' — ' + detail : ''}`); }
 }
+const PROJECT_JSON_FILENAME_RE = /^simplecad-\d{8}-\d{6}-\d{3}\.json$/;
+const EXPORT_FILENAME_RE = ext => new RegExp(`^simplecad-\\d{8}-\\d{6}-\\d{3}\\.${ext}$`);
+const SUPPORT_DIAGNOSTICS_ID_RE = /^scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}$/;
+const SUPPORT_DIAGNOSTICS_FILENAME_RE = /^simplecad-(scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})-support\.txt$/;
+const SUPPORT_DIAGNOSTICS_JSON_FILENAME_RE = /^simplecad-(scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})-support\.json$/;
 
 // キャンバス上の (clientX,clientY) を rect 基準で渡してマウス作図
 async function drawDrag(page, box, x1, y1, x2, y2) {
@@ -22,6 +27,13 @@ async function drawDrag(page, box, x1, y1, x2, y2) {
   await page.mouse.move(box.x + x2, box.y + y2);
   await page.mouse.up();
 }
+
+// 回転文字の基準点: 未回転枠の (x, y+oy) を枠中心まわりに rot 回した位置(アプリの文字回転は枠中心基準)
+const rotatedTextAnchor = async (t, oy) => {
+  const c = await page.evaluate(s => window.SimpleCAD.transformAPI.shapeCenter(s), t);
+  const a = t.rot || 0, dx = t.x - c.x, dy = t.y + oy - c.y;
+  return { x: c.x + dx * Math.cos(a) - dy * Math.sin(a), y: c.y + dx * Math.sin(a) + dy * Math.cos(a) };
+};
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
@@ -33,6 +45,8 @@ page.on('dialog', d => d.accept()); // confirm()は承認
 
 await page.goto(url);
 await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 });
+// 初回案内カードが既存の作図クリックを覆わないよう、フラグを保存せず隠す(案内自体は専用ページで検証)
+await page.evaluate(() => window.SimpleCAD.onboardAPI.dismiss(false));
 // 自動保存の復元を消してクリーン状態に
 await page.evaluate(() => window.SimpleCAD.clearAll());
 
@@ -42,6 +56,1795 @@ const box = await canvas.boundingBox();
 // --- A: ロード/初期化 ---
 check('ページがコンソールエラーなくロードされる', consoleErrors.length === 0, consoleErrors.join(' | '));
 check('window.SimpleCAD が公開されている', await page.evaluate(() => !!window.SimpleCAD));
+const appSupportMetadata = await page.evaluate(async () => {
+  const info = window.SimpleCAD.appInfo && window.SimpleCAD.appInfo();
+  const diagnostics = window.SimpleCAD.supportDiagnostics && window.SimpleCAD.supportDiagnostics();
+  const diagnosticsText = window.SimpleCAD.supportDiagnosticsText && window.SimpleCAD.supportDiagnosticsText(diagnostics);
+  let copied = '';
+  let copyResult = null;
+  const clipboardMock = { writeText(text) { copied = String(text); return Promise.resolve(); } };
+  const ownClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoClipboard = proto && Object.getOwnPropertyDescriptor(proto, 'clipboard');
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboardMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'clipboard', { configurable: true, value: clipboardMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  document.getElementById('btnHelp').click();
+  let storageEstimateRefreshResult = null;
+  if (window.SimpleCAD.refreshSupportStorageEstimate) {
+    storageEstimateRefreshResult = await window.SimpleCAD.refreshSupportStorageEstimate();
+  }
+  let storagePersistenceRefreshResult = null;
+  if (window.SimpleCAD.refreshSupportStoragePersistence) {
+    storagePersistenceRefreshResult = await window.SimpleCAD.refreshSupportStoragePersistence();
+  }
+  const helpText = document.getElementById('supportInfo')?.textContent || '';
+  const diagnosticsUiText = document.getElementById('supportDiagnosticsText')?.value || '';
+  const diagnosticsAfterStorageEstimate = window.SimpleCAD.supportDiagnostics && window.SimpleCAD.supportDiagnostics();
+  const diagnosticsTextAfterStorageEstimate = window.SimpleCAD.supportDiagnosticsText && window.SimpleCAD.supportDiagnosticsText();
+    const diagnosticsUiTextAfterStorageEstimate = document.getElementById('supportDiagnosticsText')?.value || '';
+    const persistenceButton = document.getElementById('requestPersistentStorage');
+    const persistenceButtonExists = !!persistenceButton;
+    const persistenceButtonText = persistenceButton?.textContent || '';
+      const persistenceButtonDisabled = persistenceButton ? persistenceButton.disabled === true : null;
+      const persistenceButtonAriaDisabled = persistenceButton?.getAttribute('aria-disabled') || '';
+      const persistenceButtonTitle = persistenceButton?.getAttribute('title') || '';
+      const downloadButtonExists = !!document.getElementById('downloadSupportInfo');
+      const downloadApiExists = typeof window.SimpleCAD.downloadSupportDiagnostics === 'function';
+      const downloadJsonButtonExists = !!document.getElementById('downloadSupportJson');
+      const downloadJsonApiExists = typeof window.SimpleCAD.downloadSupportDiagnosticsJson === 'function';
+      const diagnosticsJsonApiExists = typeof window.SimpleCAD.supportDiagnosticsJson === 'function';
+      const copyButtonExists = !!document.getElementById('copySupportInfo');
+  if (installedOn) {
+    copyResult = window.SimpleCAD.copySupportDiagnostics && window.SimpleCAD.copySupportDiagnostics();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const copyToast = document.getElementById('toast')?.textContent || '';
+  const copiedDiagnosticsId = (copied.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+  let copyFailureResult = null;
+  let copyFailureToast = '';
+  let copyFailureFocus = '';
+  let copyFailureSelection = null;
+  let copyFailureDiagnostics = null;
+  let copyFailureDiagnosticsText = '';
+  let copyFailureDiagnosticsUiText = '';
+  if (installedOn === 'own') {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    copyFailureResult = window.SimpleCAD.copySupportDiagnostics && window.SimpleCAD.copySupportDiagnostics();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const diagnosticsEl = document.getElementById('supportDiagnosticsText');
+    copyFailureToast = document.getElementById('toast')?.textContent || '';
+    copyFailureFocus = document.activeElement?.id || '';
+    copyFailureSelection = diagnosticsEl ? { start: diagnosticsEl.selectionStart, end: diagnosticsEl.selectionEnd, length: diagnosticsEl.value.length } : null;
+    copyFailureDiagnostics = window.SimpleCAD.supportDiagnostics && window.SimpleCAD.supportDiagnostics();
+    copyFailureDiagnosticsText = window.SimpleCAD.supportDiagnosticsText && window.SimpleCAD.supportDiagnosticsText(copyFailureDiagnostics);
+    copyFailureDiagnosticsUiText = diagnosticsEl?.value || '';
+  }
+  document.getElementById('helpClose').click();
+  try {
+    if (installedOn === 'own') {
+      if (ownClipboard) Object.defineProperty(navigator, 'clipboard', ownClipboard);
+      else delete navigator.clipboard;
+    } else if (installedOn === 'proto') {
+      if (protoClipboard) Object.defineProperty(proto, 'clipboard', protoClipboard);
+      else delete proto.clipboard;
+    }
+  } catch (e) {}
+  return {
+    info,
+    diagnostics,
+    diagnosticsText,
+    diagnosticsUiText,
+    diagnosticsAfterStorageEstimate,
+    diagnosticsTextAfterStorageEstimate,
+    diagnosticsUiTextAfterStorageEstimate,
+    storageEstimateRefreshResult,
+      storagePersistenceRefreshResult,
+      helpText,
+      persistenceButtonExists,
+      persistenceButtonText,
+        persistenceButtonDisabled,
+        persistenceButtonAriaDisabled,
+      persistenceButtonTitle,
+      downloadButtonExists,
+      downloadApiExists,
+      downloadJsonButtonExists,
+      downloadJsonApiExists,
+      diagnosticsJsonApiExists,
+      copyButtonExists,
+    copied,
+    copiedDiagnosticsId,
+    copyResult,
+    copyToast,
+    copyFailureResult,
+    copyFailureToast,
+    copyFailureFocus,
+    copyFailureSelection,
+    copyFailureDiagnostics,
+    copyFailureDiagnosticsText,
+    copyFailureDiagnosticsUiText,
+    helpHidden: document.getElementById('help')?.getAttribute('aria-hidden'),
+  };
+});
+check('アプリ内サポート情報はバージョン/公開URL/報告先を表示しAPIでも読める',
+  appSupportMetadata.info &&
+  appSupportMetadata.info.name === 'SimpleCAD' &&
+  appSupportMetadata.info.version === '1.0.0' &&
+  appSupportMetadata.info.publicUrl === 'https://machaniconico.github.io/simple-cad/' &&
+  appSupportMetadata.info.supportUrl.endsWith('/SUPPORT.md') &&
+  appSupportMetadata.info.securityUrl.endsWith('/security/advisories/new') &&
+  appSupportMetadata.helpText.includes('バージョン') &&
+  appSupportMetadata.helpText.includes('1.0.0') &&
+    appSupportMetadata.helpText.includes('SUPPORT.md') &&
+    appSupportMetadata.helpText.includes('GitHub private vulnerability reporting') &&
+    appSupportMetadata.persistenceButtonExists === true &&
+    ['保存領域の保持をリクエスト', '保存領域は保持済み', '保存領域保持は未対応'].includes(appSupportMetadata.persistenceButtonText) &&
+      typeof appSupportMetadata.persistenceButtonDisabled === 'boolean' &&
+      ['true', 'false'].includes(appSupportMetadata.persistenceButtonAriaDisabled) &&
+      appSupportMetadata.persistenceButtonTitle.length > 0 &&
+      appSupportMetadata.downloadButtonExists === true &&
+      appSupportMetadata.downloadApiExists === true &&
+      appSupportMetadata.downloadJsonButtonExists === true &&
+      appSupportMetadata.downloadJsonApiExists === true &&
+      appSupportMetadata.diagnosticsJsonApiExists === true &&
+      appSupportMetadata.helpHidden === 'true',
+      JSON.stringify(appSupportMetadata));
+check('サポート診断情報は図面データを含めずコピーできる',
+  appSupportMetadata.diagnostics &&
+  appSupportMetadata.diagnostics.diagnosticsFormat === 'simplecad.support-diagnostics' &&
+  appSupportMetadata.diagnostics.diagnosticsSchemaVersion === 1 &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(appSupportMetadata.diagnostics.diagnosticsId) &&
+  appSupportMetadata.diagnostics.drawingDataIncluded === false &&
+  appSupportMetadata.diagnostics.projectFormat === 'simplecad.project' &&
+  appSupportMetadata.diagnostics.projectVersion === '1' &&
+  appSupportMetadata.diagnosticsText.includes('Diagnostics format: simplecad.support-diagnostics') &&
+  appSupportMetadata.diagnosticsText.includes('Diagnostics schema version: 1') &&
+  appSupportMetadata.diagnosticsText.includes(`Diagnostics ID: ${appSupportMetadata.diagnostics.diagnosticsId}`) &&
+  appSupportMetadata.diagnosticsText.includes('Drawing data included: no') &&
+  appSupportMetadata.diagnosticsUiText.includes('Drawing data included: no') &&
+  appSupportMetadata.copyButtonExists === true &&
+  appSupportMetadata.copyResult === true &&
+  appSupportMetadata.copied.includes('SimpleCAD support diagnostics') &&
+  appSupportMetadata.copied.includes('Diagnostics format: simplecad.support-diagnostics') &&
+  /Diagnostics ID: scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}/.test(appSupportMetadata.copied) &&
+  appSupportMetadata.copied.includes('Version: 1.0.0') &&
+  appSupportMetadata.copied.includes('Drawing data included: no') &&
+  appSupportMetadata.copyToast.includes('診断情報をコピー') &&
+  appSupportMetadata.copiedDiagnosticsId &&
+  appSupportMetadata.copyToast.includes(`ID: ${appSupportMetadata.copiedDiagnosticsId}`) &&
+  appSupportMetadata.copyFailureResult === false &&
+  appSupportMetadata.copyFailureToast.includes('手動コピー') &&
+  appSupportMetadata.copyFailureFocus === 'supportDiagnosticsText' &&
+  appSupportMetadata.copyFailureSelection &&
+  appSupportMetadata.copyFailureSelection.start === 0 &&
+  appSupportMetadata.copyFailureSelection.end === appSupportMetadata.copyFailureSelection.length,
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報は診断コピー失敗を内容なしで報告する',
+  appSupportMetadata.diagnostics &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.supportDiagnosticsCopyFailureLastMessage === 'string' &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Support diagnostics copy failure last message:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Support diagnostics copy failure last kind:') &&
+  appSupportMetadata.copied.includes('Support diagnostics copy failure last at:') &&
+  appSupportMetadata.copyFailureDiagnostics &&
+  Number.isFinite(Date.parse(appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastAt)) &&
+  appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastKind === 'unsupported' &&
+  appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastName === 'ClipboardUnavailable' &&
+  appSupportMetadata.copyFailureDiagnostics.supportDiagnosticsCopyFailureLastMessage.includes('writeText unavailable') &&
+  appSupportMetadata.copyFailureDiagnosticsText.includes('Support diagnostics copy failure last kind: unsupported') &&
+  appSupportMetadata.copyFailureDiagnosticsUiText.includes('Support diagnostics copy failure last name: ClipboardUnavailable') &&
+  !appSupportMetadata.copyFailureDiagnosticsText.includes('simplecad.autosave.v1'),
+  JSON.stringify(appSupportMetadata));
+const supportDiagnosticsDownload = await page.evaluate(async () => {
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const blobs = [];
+  const revoked = [];
+  try {
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({
+      id: 'supportSecret1',
+      type: 'text',
+      x: 0,
+      y: 0,
+      fontSize: 12,
+      text: 'support-private-drawing-secret',
+      stroke: '#000',
+      fill: null,
+    });
+    URL.createObjectURL = blob => { blobs.push(blob); return 'blob:support-diagnostics'; };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    const result = window.SimpleCAD.downloadSupportDiagnostics();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const blob = blobs[0] || null;
+    const text = blob && typeof blob.text === 'function' ? await blob.text() : '';
+    const diagnosticsId = (text.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+    const type = blob?.type || '';
+    const toastText = document.getElementById('toast')?.textContent || '';
+    const anchors = document.querySelectorAll('a[download]').length;
+    window.SimpleCAD.clearAll();
+    return { result, downloads, revoked, type, text, diagnosticsId, toastText, anchors };
+  } finally {
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('サポート診断情報は図面データを含めずテキスト保存できる',
+  supportDiagnosticsDownload.result === true &&
+  supportDiagnosticsDownload.downloads.length === 1 &&
+  SUPPORT_DIAGNOSTICS_FILENAME_RE.test(supportDiagnosticsDownload.downloads[0].name) &&
+  supportDiagnosticsDownload.diagnosticsId &&
+  supportDiagnosticsDownload.downloads[0].name === `simplecad-${supportDiagnosticsDownload.diagnosticsId}-support.txt` &&
+  supportDiagnosticsDownload.type.includes('text/plain') &&
+  supportDiagnosticsDownload.text.includes('SimpleCAD support diagnostics') &&
+  supportDiagnosticsDownload.text.includes('Diagnostics schema version: 1') &&
+  /Diagnostics ID: scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7}/.test(supportDiagnosticsDownload.text) &&
+  supportDiagnosticsDownload.text.includes('Drawing data included: no') &&
+  supportDiagnosticsDownload.toastText.includes('診断情報を保存') &&
+  supportDiagnosticsDownload.toastText.includes(`ID: ${supportDiagnosticsDownload.diagnosticsId}`) &&
+  JSON.stringify(supportDiagnosticsDownload.revoked) === '["blob:support-diagnostics"]' &&
+  supportDiagnosticsDownload.anchors === 0 &&
+  !supportDiagnosticsDownload.text.includes('support-private-drawing-secret') &&
+  !supportDiagnosticsDownload.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsDownload));
+const supportDiagnosticsJsonDownload = await page.evaluate(async () => {
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const blobs = [];
+  const revoked = [];
+  try {
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({
+      id: 'supportSecretJson1',
+      type: 'text',
+      x: 0,
+      y: 0,
+      fontSize: 12,
+      text: 'support-private-drawing-secret-json',
+      stroke: '#000',
+      fill: null,
+    });
+    URL.createObjectURL = blob => { blobs.push(blob); return 'blob:support-diagnostics-json'; };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    const result = window.SimpleCAD.downloadSupportDiagnosticsJson();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const blob = blobs[0] || null;
+    const text = blob && typeof blob.text === 'function' ? await blob.text() : '';
+    const type = blob?.type || '';
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (e) {}
+    const toastText = document.getElementById('toast')?.textContent || '';
+    const anchors = document.querySelectorAll('a[download]').length;
+    window.SimpleCAD.clearAll();
+    return { result, downloads, revoked, type, text, parsed, toastText, anchors };
+  } finally {
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('サポート診断JSONは図面データを含めず保存できる',
+  supportDiagnosticsJsonDownload.result === true &&
+  supportDiagnosticsJsonDownload.downloads.length === 1 &&
+  SUPPORT_DIAGNOSTICS_JSON_FILENAME_RE.test(supportDiagnosticsJsonDownload.downloads[0].name) &&
+  supportDiagnosticsJsonDownload.type.includes('application/json') &&
+  supportDiagnosticsJsonDownload.parsed &&
+  supportDiagnosticsJsonDownload.downloads[0].name === `simplecad-${supportDiagnosticsJsonDownload.parsed.diagnosticsId}-support.json` &&
+  supportDiagnosticsJsonDownload.parsed.diagnosticsFormat === 'simplecad.support-diagnostics' &&
+  supportDiagnosticsJsonDownload.parsed.diagnosticsSchemaVersion === 1 &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsJsonDownload.parsed.diagnosticsId) &&
+  supportDiagnosticsJsonDownload.parsed.drawingDataIncluded === false &&
+  typeof supportDiagnosticsJsonDownload.parsed.serviceWorkerControlled === 'boolean' &&
+  supportDiagnosticsJsonDownload.toastText.includes('診断JSONを保存') &&
+  supportDiagnosticsJsonDownload.toastText.includes(`ID: ${supportDiagnosticsJsonDownload.parsed.diagnosticsId}`) &&
+  JSON.stringify(supportDiagnosticsJsonDownload.revoked) === '["blob:support-diagnostics-json"]' &&
+  supportDiagnosticsJsonDownload.anchors === 0 &&
+  !supportDiagnosticsJsonDownload.text.includes('support-private-drawing-secret-json') &&
+  !supportDiagnosticsJsonDownload.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsJsonDownload));
+const supportDiagnosticsMalformedInput = await page.evaluate(() => {
+  const broken = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: 1,
+    drawingDataIncluded: false,
+    storageUsageBytes: 123n,
+  };
+  broken.self = broken;
+  Object.defineProperty(broken, 'diagnosticsId', {
+    get() { throw new Error('support-private-diagnostics-id-secret'); },
+  });
+  Object.defineProperty(broken, 'userAgent', {
+    get() { throw new Error('support-private-user-agent-secret'); },
+  });
+  broken.publicUrl = {
+    toString() { throw new Error('support-private-url-secret'); },
+  };
+  const result = {};
+  try {
+    result.text = window.SimpleCAD.supportDiagnosticsText(broken);
+  } catch (e) {
+    result.textError = String(e && e.message || e);
+  }
+  try {
+    result.json = window.SimpleCAD.supportDiagnosticsJson(broken);
+    result.parsed = JSON.parse(result.json);
+  } catch (e) {
+    result.jsonError = String(e && e.message || e);
+  }
+  return result;
+});
+check('サポート診断APIは壊れた診断スナップショットでも安全にテキスト/JSONを生成する',
+  !supportDiagnosticsMalformedInput.textError &&
+  !supportDiagnosticsMalformedInput.jsonError &&
+  supportDiagnosticsMalformedInput.text.includes('SimpleCAD support diagnostics') &&
+  supportDiagnosticsMalformedInput.text.includes('Diagnostics format: simplecad.support-diagnostics') &&
+  supportDiagnosticsMalformedInput.text.includes('User agent: (unavailable)') &&
+  supportDiagnosticsMalformedInput.text.includes('Public URL: https://machaniconico.github.io/simple-cad/') &&
+  supportDiagnosticsMalformedInput.parsed &&
+  supportDiagnosticsMalformedInput.parsed.diagnosticsFormat === 'simplecad.support-diagnostics' &&
+  supportDiagnosticsMalformedInput.parsed.diagnosticsSchemaVersion === 1 &&
+  supportDiagnosticsMalformedInput.parsed.storageUsageBytes === 123 &&
+  supportDiagnosticsMalformedInput.parsed.drawingDataIncluded === false &&
+  !supportDiagnosticsMalformedInput.text.includes('support-private') &&
+  !supportDiagnosticsMalformedInput.json.includes('support-private') &&
+  !supportDiagnosticsMalformedInput.json.includes('"self"'),
+  JSON.stringify(supportDiagnosticsMalformedInput));
+const supportDiagnosticsUnknownFields = await page.evaluate(() => {
+  const diagnostics = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: 1,
+    diagnosticsId: 'scd-20260102-030405-006-abc1234',
+    diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    drawingDataIncluded: false,
+    storageUsageBytes: 42,
+    supportPrivateUnknownField: 'support-private-unknown-secret',
+    nested: { token: 'support-private-nested-secret' },
+    shapes: [{ text: 'support-private-drawing-secret' }],
+  };
+  const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+  const parsed = JSON.parse(json);
+  return { json, parsed };
+});
+check('サポート診断JSONは外部スナップショットの未知フィールドを保存しない',
+  supportDiagnosticsUnknownFields.parsed &&
+  supportDiagnosticsUnknownFields.parsed.diagnosticsId === 'scd-20260102-030405-006-abc1234' &&
+  supportDiagnosticsUnknownFields.parsed.storageUsageBytes === 42 &&
+  supportDiagnosticsUnknownFields.parsed.drawingDataIncluded === false &&
+  !Object.prototype.hasOwnProperty.call(supportDiagnosticsUnknownFields.parsed, 'supportPrivateUnknownField') &&
+  !Object.prototype.hasOwnProperty.call(supportDiagnosticsUnknownFields.parsed, 'nested') &&
+  !Object.prototype.hasOwnProperty.call(supportDiagnosticsUnknownFields.parsed, 'shapes') &&
+  !supportDiagnosticsUnknownFields.json.includes('support-private'),
+  JSON.stringify(supportDiagnosticsUnknownFields));
+const supportDiagnosticsFieldNormalization = await page.evaluate(() => {
+  const diagnostics = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: '2.9',
+    diagnosticsId: 'scd-20260102-030405-006-def5678',
+    diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    userAgent: 'ua-' + 'x'.repeat(400),
+    downloadFailureLastMessage: 'download-' + 'y'.repeat(400),
+    secureContext: 'false',
+    online: 'yes',
+    serviceWorkerControlled: 'true',
+    devicePixelRatio: '2.25',
+    viewportWidth: '320.8',
+    storageUsageBytes: '123.9',
+    storageQuotaBytes: -50,
+    storageUsageRatioPercent: '12.5',
+    autosaveCorruptRawLength: 999999999999999999999999999999999999n,
+  };
+  const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+  const parsed = JSON.parse(json);
+  return { json, parsed };
+});
+check('サポート診断JSONは既知フィールドの型と長さを正規化する',
+  supportDiagnosticsFieldNormalization.parsed &&
+  supportDiagnosticsFieldNormalization.parsed.diagnosticsSchemaVersion === 2 &&
+  supportDiagnosticsFieldNormalization.parsed.userAgent.length === 240 &&
+  supportDiagnosticsFieldNormalization.parsed.downloadFailureLastMessage.length === 160 &&
+  supportDiagnosticsFieldNormalization.parsed.secureContext === false &&
+  supportDiagnosticsFieldNormalization.parsed.online === true &&
+  supportDiagnosticsFieldNormalization.parsed.serviceWorkerControlled === true &&
+  supportDiagnosticsFieldNormalization.parsed.devicePixelRatio === 2.25 &&
+  supportDiagnosticsFieldNormalization.parsed.viewportWidth === 320 &&
+  supportDiagnosticsFieldNormalization.parsed.storageUsageBytes === 123 &&
+  supportDiagnosticsFieldNormalization.parsed.storageQuotaBytes === 0 &&
+  supportDiagnosticsFieldNormalization.parsed.storageUsageRatioPercent === 12.5 &&
+  supportDiagnosticsFieldNormalization.parsed.autosaveCorruptRawLength === Number.MAX_SAFE_INTEGER &&
+  !supportDiagnosticsFieldNormalization.json.includes('y'.repeat(200)),
+  JSON.stringify(supportDiagnosticsFieldNormalization));
+const supportDiagnosticsPrototypePollutedFieldMaps = await page.evaluate(() => {
+  const pollutedKeys = ['userAgent', 'downloadFailureLastMessage', 'projectFormat'];
+  const descriptors = {};
+  for (let i = 0; i < pollutedKeys.length; i++) {
+    const key = pollutedKeys[i];
+    descriptors[key] = Object.getOwnPropertyDescriptor(Object.prototype, key);
+  }
+  try {
+    for (let i = 0; i < pollutedKeys.length; i++) {
+      Object.defineProperty(Object.prototype, pollutedKeys[i], { configurable: true, value: true });
+    }
+    const diagnostics = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: 1,
+      diagnosticsId: 'scd-20260102-030405-006-ghi9012',
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+      userAgent: 'ua-' + 'u'.repeat(400),
+      downloadFailureLastMessage: 'download-' + 'd'.repeat(400),
+      projectFormat: 'custom.project',
+    };
+    const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+    const parsed = JSON.parse(json);
+    return { json, parsed };
+  } finally {
+    for (let i = 0; i < pollutedKeys.length; i++) {
+      const key = pollutedKeys[i];
+      if (descriptors[key]) Object.defineProperty(Object.prototype, key, descriptors[key]);
+      else delete Object.prototype[key];
+    }
+  }
+});
+check('サポート診断JSONはObject.prototype汚染下でもフィールド分類を崩さない',
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.userAgent.length === 240 &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.userAgent.startsWith('ua-') &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.downloadFailureLastMessage.length === 160 &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.downloadFailureLastMessage.startsWith('download-') &&
+  supportDiagnosticsPrototypePollutedFieldMaps.parsed.projectFormat === 'custom.project' &&
+  !supportDiagnosticsPrototypePollutedFieldMaps.json.includes('d'.repeat(200)),
+  JSON.stringify(supportDiagnosticsPrototypePollutedFieldMaps));
+const supportDiagnosticsInheritedKnownFields = await page.evaluate(() => {
+  const pollutedKeys = ['diagnosticsId', 'userAgent', 'downloadFailureLastMessage', 'storageUsageBytes'];
+  const descriptors = {};
+  for (let i = 0; i < pollutedKeys.length; i++) {
+    const key = pollutedKeys[i];
+    descriptors[key] = Object.getOwnPropertyDescriptor(Object.prototype, key);
+  }
+  try {
+    Object.defineProperty(Object.prototype, 'diagnosticsId', { configurable: true, value: 'scd-20260102-030405-006-leakse7' });
+    Object.defineProperty(Object.prototype, 'userAgent', { configurable: true, value: 'support-private-inherited-user-agent' });
+    Object.defineProperty(Object.prototype, 'downloadFailureLastMessage', { configurable: true, value: 'support-private-inherited-download' });
+    Object.defineProperty(Object.prototype, 'storageUsageBytes', { configurable: true, value: 987654321 });
+    const source = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: 1,
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    };
+    const text = window.SimpleCAD.supportDiagnosticsText(source);
+    const json = window.SimpleCAD.supportDiagnosticsJson(source);
+    const parsed = JSON.parse(json);
+    return { text, json, parsed };
+  } finally {
+    for (let i = 0; i < pollutedKeys.length; i++) {
+      const key = pollutedKeys[i];
+      if (descriptors[key]) Object.defineProperty(Object.prototype, key, descriptors[key]);
+      else delete Object.prototype[key];
+    }
+  }
+});
+check('サポート診断JSONは継承由来の既知フィールドを保存しない',
+  supportDiagnosticsInheritedKnownFields.parsed &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsInheritedKnownFields.parsed.diagnosticsId) &&
+  supportDiagnosticsInheritedKnownFields.parsed.diagnosticsId !== 'scd-20260102-030405-006-leakse7' &&
+  supportDiagnosticsInheritedKnownFields.parsed.diagnosticsId.startsWith('scd-20260102-030405-006-') &&
+  supportDiagnosticsInheritedKnownFields.parsed.userAgent === '' &&
+  supportDiagnosticsInheritedKnownFields.parsed.downloadFailureLastMessage === '' &&
+  supportDiagnosticsInheritedKnownFields.parsed.storageUsageBytes === 0 &&
+  supportDiagnosticsInheritedKnownFields.text.includes('User agent: (unavailable)') &&
+  !supportDiagnosticsInheritedKnownFields.text.includes('support-private') &&
+  !supportDiagnosticsInheritedKnownFields.json.includes('support-private') &&
+  !supportDiagnosticsInheritedKnownFields.text.includes('987654321') &&
+  !supportDiagnosticsInheritedKnownFields.json.includes('987654321'),
+  JSON.stringify(supportDiagnosticsInheritedKnownFields));
+const supportDiagnosticsHasOwnPolluted = await page.evaluate(() => {
+  const hasOwnDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'hasOwnProperty');
+  const platformDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'platform');
+  const result = {};
+  try {
+    Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+      configurable: true,
+      value() { throw new Error('support-private-has-own-secret'); },
+    });
+    Object.defineProperty(Object.prototype, 'platform', {
+      configurable: true,
+      value: 'support-private-inherited-platform',
+    });
+    const source = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: '2.9',
+      diagnosticsId: 'scd-20260102-030405-006-own0001',
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+      userAgent: 'ua-' + 'z'.repeat(400),
+      secureContext: 'true',
+      storageUsageBytes: '123.9',
+    };
+    const text = window.SimpleCAD.supportDiagnosticsText(source);
+    const json = window.SimpleCAD.supportDiagnosticsJson(source);
+    const parsed = JSON.parse(json);
+    result.text = text;
+    result.json = json;
+    result.parsed = parsed;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    try {
+      if (hasOwnDescriptor) Object.defineProperty(Object.prototype, 'hasOwnProperty', hasOwnDescriptor);
+      else delete Object.prototype.hasOwnProperty;
+    } catch (e) {}
+    try {
+      if (platformDescriptor) Object.defineProperty(Object.prototype, 'platform', platformDescriptor);
+      else delete Object.prototype.platform;
+    } catch (e) {}
+  }
+  return result;
+});
+check('サポート診断JSONはhasOwnProperty汚染下でもown判定と型分類を保つ',
+  !supportDiagnosticsHasOwnPolluted.error &&
+  supportDiagnosticsHasOwnPolluted.parsed &&
+  supportDiagnosticsHasOwnPolluted.parsed.diagnosticsId === 'scd-20260102-030405-006-own0001' &&
+  supportDiagnosticsHasOwnPolluted.parsed.diagnosticsSchemaVersion === 2 &&
+  supportDiagnosticsHasOwnPolluted.parsed.userAgent.length === 240 &&
+  supportDiagnosticsHasOwnPolluted.parsed.userAgent.startsWith('ua-') &&
+  supportDiagnosticsHasOwnPolluted.parsed.secureContext === true &&
+  supportDiagnosticsHasOwnPolluted.parsed.storageUsageBytes === 123 &&
+  supportDiagnosticsHasOwnPolluted.parsed.platform === '' &&
+  supportDiagnosticsHasOwnPolluted.text.includes('Platform: (unavailable)') &&
+  !supportDiagnosticsHasOwnPolluted.text.includes('support-private') &&
+  !supportDiagnosticsHasOwnPolluted.json.includes('support-private'),
+  JSON.stringify(supportDiagnosticsHasOwnPolluted));
+const startupSupportDiagnosticsHasOwnPollutedPage = await browser.newPage({ viewport: { width: 600, height: 420 } });
+const startupSupportDiagnosticsHasOwnPollutedErrors = [];
+startupSupportDiagnosticsHasOwnPollutedPage.on('pageerror', e => startupSupportDiagnosticsHasOwnPollutedErrors.push('pageerror: ' + e.message));
+startupSupportDiagnosticsHasOwnPollutedPage.on('console', m => { if (m.type() === 'error') startupSupportDiagnosticsHasOwnPollutedErrors.push(m.text()); });
+await startupSupportDiagnosticsHasOwnPollutedPage.addInitScript(() => {
+  Object.defineProperty(Object.prototype, 'hasOwnProperty', {
+    configurable: true,
+    value() { throw new Error('support-private-startup-has-own-secret'); },
+  });
+  Object.defineProperty(Object.prototype, 'platform', {
+    configurable: true,
+    value: 'support-private-startup-inherited-platform',
+  });
+});
+await startupSupportDiagnosticsHasOwnPollutedPage.goto(url);
+await startupSupportDiagnosticsHasOwnPollutedPage.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.supportDiagnosticsJson === 'function', null, { timeout: 5000 });
+const startupSupportDiagnosticsHasOwnPolluted = await startupSupportDiagnosticsHasOwnPollutedPage.evaluate(() => {
+  const source = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: '2.9',
+    diagnosticsId: 'scd-20260102-030405-006-preown1',
+    diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    userAgent: 'startup-ua-' + 's'.repeat(400),
+    storageUsageBytes: '456.7',
+  };
+  const text = window.SimpleCAD.supportDiagnosticsText(source);
+  const json = window.SimpleCAD.supportDiagnosticsJson(source);
+  const parsed = JSON.parse(json);
+  return { text, json, parsed, apiReady: typeof window.SimpleCAD.supportDiagnosticsText === 'function' };
+});
+await startupSupportDiagnosticsHasOwnPollutedPage.close();
+check('起動前hasOwnProperty汚染下でもサポート診断のown判定と型分類を保つ',
+  startupSupportDiagnosticsHasOwnPollutedErrors.length === 0 &&
+  startupSupportDiagnosticsHasOwnPolluted.apiReady === true &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.diagnosticsId === 'scd-20260102-030405-006-preown1' &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.diagnosticsSchemaVersion === 2 &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.userAgent.length === 240 &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.userAgent.startsWith('startup-ua-') &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.storageUsageBytes === 456 &&
+  startupSupportDiagnosticsHasOwnPolluted.parsed.platform === '' &&
+  startupSupportDiagnosticsHasOwnPolluted.text.includes('Platform: (unavailable)') &&
+  !startupSupportDiagnosticsHasOwnPolluted.text.includes('support-private') &&
+  !startupSupportDiagnosticsHasOwnPolluted.json.includes('support-private'),
+  JSON.stringify({ startupSupportDiagnosticsHasOwnPolluted, startupSupportDiagnosticsHasOwnPollutedErrors }));
+const supportDiagnosticsInvalidIdAndTime = await page.evaluate(() => {
+  const diagnostics = {
+    name: 'SimpleCAD',
+    version: '1.0.0',
+    diagnosticsFormat: 'simplecad.support-diagnostics',
+    diagnosticsSchemaVersion: 1,
+    diagnosticsId: 'support-private-invalid-id',
+    diagnosticsGeneratedAt: 'not-a-valid-date',
+    drawingDataIncluded: true,
+  };
+  const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+  const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+  const parsed = JSON.parse(json);
+  const textId = (text.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+  const textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+  return { text, json, parsed, textId, textGeneratedAt };
+});
+check('サポート診断JSONは不正なIDと生成時刻を安定形式へ置き換える',
+  supportDiagnosticsInvalidIdAndTime.parsed &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsInvalidIdAndTime.parsed.diagnosticsId) &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsInvalidIdAndTime.textId) &&
+  Number.isFinite(Date.parse(supportDiagnosticsInvalidIdAndTime.parsed.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportDiagnosticsInvalidIdAndTime.textGeneratedAt)) &&
+  supportDiagnosticsInvalidIdAndTime.parsed.drawingDataIncluded === false &&
+  !supportDiagnosticsInvalidIdAndTime.json.includes('support-private-invalid-id') &&
+  !supportDiagnosticsInvalidIdAndTime.text.includes('support-private-invalid-id') &&
+  !supportDiagnosticsInvalidIdAndTime.json.includes('not-a-valid-date') &&
+  !supportDiagnosticsInvalidIdAndTime.text.includes('not-a-valid-date'),
+  JSON.stringify(supportDiagnosticsInvalidIdAndTime));
+const supportDiagnosticsBrokenRandomApis = await page.evaluate(() => {
+  const originalRandom = Math.random;
+  const cryptoDescriptor = Object.getOwnPropertyDescriptor(window, 'crypto');
+  const result = {};
+  try {
+    Object.defineProperty(window, 'crypto', {
+      configurable: true,
+      value: {
+        getRandomValues() { throw new Error('support-private-crypto-random-secret'); },
+      },
+    });
+    Math.random = () => 'support-private-math-random-secret';
+    const diagnostics = {
+      name: 'SimpleCAD',
+      version: '1.0.0',
+      diagnosticsFormat: 'simplecad.support-diagnostics',
+      diagnosticsSchemaVersion: 1,
+      diagnosticsId: 'support-private-random-id',
+      diagnosticsGeneratedAt: '2026-01-02T03:04:05.006Z',
+    };
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+    const parsed = JSON.parse(json);
+    result.text = text;
+    result.json = json;
+    result.textId = (text.match(/Diagnostics ID: (scd-\d{8}-\d{6}-\d{3}-[a-z0-9]{7})/) || [])[1] || '';
+    result.parsedId = parsed.diagnosticsId || '';
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Math.random = originalRandom;
+    try {
+      if (cryptoDescriptor) Object.defineProperty(window, 'crypto', cryptoDescriptor);
+      else delete window.crypto;
+    } catch (e) {}
+  }
+  return result;
+});
+check('サポート診断IDは乱数APIが不正値でも安定形式へ落ちる',
+  !supportDiagnosticsBrokenRandomApis.error &&
+  supportDiagnosticsBrokenRandomApis.textId === 'scd-20260102-030405-006-0000000' &&
+  supportDiagnosticsBrokenRandomApis.parsedId === 'scd-20260102-030405-006-0000000' &&
+  !supportDiagnosticsBrokenRandomApis.text.includes('support-private') &&
+  !supportDiagnosticsBrokenRandomApis.json.includes('support-private') &&
+  !supportDiagnosticsBrokenRandomApis.text.includes('NaN') &&
+  !supportDiagnosticsBrokenRandomApis.json.includes('NaN'),
+  JSON.stringify(supportDiagnosticsBrokenRandomApis));
+const supportDiagnosticsBrokenDateSerialization = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { throw new Error('support-private-date-iso-secret'); };
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const json = window.SimpleCAD.supportDiagnosticsJson(diagnostics);
+    const parsed = JSON.parse(json);
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.text = text;
+    result.json = json;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+  }
+  return result;
+});
+check('サポート診断はDate.toISOString故障下でも有効な時刻を出す',
+  !supportDiagnosticsBrokenDateSerialization.error &&
+  Number.isFinite(Date.parse(supportDiagnosticsBrokenDateSerialization.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportDiagnosticsBrokenDateSerialization.textGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportDiagnosticsBrokenDateSerialization.parsedGeneratedAt)) &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportDiagnosticsBrokenDateSerialization.parsedId) &&
+  !supportDiagnosticsBrokenDateSerialization.text.includes('support-private-date-iso-secret') &&
+  !supportDiagnosticsBrokenDateSerialization.json.includes('support-private-date-iso-secret'),
+  JSON.stringify(supportDiagnosticsBrokenDateSerialization));
+const supportAndSaveRejectBrokenDateIsoString = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { return 'support-private-date-iso-string-secret'; };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+  }
+  return result;
+});
+check('Date.toISOStringが不正文字列を返しても診断/保存時刻へ採用しない',
+  !supportAndSaveRejectBrokenDateIsoString.error &&
+  supportAndSaveRejectBrokenDateIsoString.saved === true &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.textGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.parsedGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.dumpSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.storedSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenDateIsoString.metaSavedAt)) &&
+  !JSON.stringify(supportAndSaveRejectBrokenDateIsoString).includes('support-private-date-iso-string-secret'),
+  JSON.stringify(supportAndSaveRejectBrokenDateIsoString));
+const supportAndSaveRejectBrokenUtcGetter = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const originalGetUTCFullYear = Date.prototype.getUTCFullYear;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { return 'support-private-date-iso-string-secret'; };
+    Date.prototype.getUTCFullYear = function () { return 'support-private-date-getter-secret'; };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const storedRaw = localStorage.getItem('simplecad.autosave.v1') || '';
+    const metaRaw = localStorage.getItem('simplecad.autosave.meta.v1');
+    const stored = storedRaw ? JSON.parse(storedRaw) : {};
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.saved = saved;
+    result.metaRaw = metaRaw;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+    result.storedRaw = storedRaw;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+    Date.prototype.getUTCFullYear = originalGetUTCFullYear;
+  }
+  return result;
+});
+check('UTC Date getterが不正値を返しても診断/保存時刻へ採用しない',
+  !supportAndSaveRejectBrokenUtcGetter.error &&
+  supportAndSaveRejectBrokenUtcGetter.saved === true &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveRejectBrokenUtcGetter.parsedId) &&
+  supportAndSaveRejectBrokenUtcGetter.parsedId.startsWith('scd-19700101-000000-000-') &&
+  supportAndSaveRejectBrokenUtcGetter.dumpSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveRejectBrokenUtcGetter.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  typeof supportAndSaveRejectBrokenUtcGetter.metaRaw === 'string' &&
+  supportAndSaveRejectBrokenUtcGetter.metaRaw.includes('1970-01-01T00:00:00.000Z') &&
+  !JSON.stringify(supportAndSaveRejectBrokenUtcGetter).includes('support-private-date-iso-string-secret') &&
+  !JSON.stringify(supportAndSaveRejectBrokenUtcGetter).includes('support-private-date-getter-secret'),
+  JSON.stringify(supportAndSaveRejectBrokenUtcGetter));
+const supportAndSaveRejectBrokenGetTime = await page.evaluate(() => {
+  const originalGetTime = Date.prototype.getTime;
+  const result = {};
+  try {
+    Date.prototype.getTime = function () { return 'support-private-date-gettime-secret'; };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const storedRaw = localStorage.getItem('simplecad.autosave.v1') || '{}';
+    const metaRaw = localStorage.getItem('simplecad.autosave.meta.v1') || '{}';
+    const stored = JSON.parse(storedRaw);
+    const meta = JSON.parse(metaRaw);
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+    result.storedRaw = storedRaw;
+    result.metaRaw = metaRaw;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getTime = originalGetTime;
+  }
+  return result;
+});
+check('Date.getTimeが不正値を返しても診断/保存時刻へ採用しない',
+  !supportAndSaveRejectBrokenGetTime.error &&
+  supportAndSaveRejectBrokenGetTime.saved === true &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.diagnosticsGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.textGeneratedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.parsedGeneratedAt)) &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveRejectBrokenGetTime.parsedId) &&
+  !supportAndSaveRejectBrokenGetTime.parsedId.startsWith('scd-00000000-000000-000-') &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.dumpSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.storedSavedAt)) &&
+  Number.isFinite(Date.parse(supportAndSaveRejectBrokenGetTime.metaSavedAt)) &&
+  !JSON.stringify(supportAndSaveRejectBrokenGetTime).includes('support-private-date-gettime-secret'),
+  JSON.stringify(supportAndSaveRejectBrokenGetTime));
+const supportAndSaveFallbackWhenClockUnavailable = await page.evaluate(() => {
+  const RealDate = window.Date;
+  const result = {};
+  function BrokenClockDate(...args) {
+    if (new.target) {
+      if (!args.length) throw new Error('support-private-date-now-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenClockDate, RealDate);
+  BrokenClockDate.prototype = RealDate.prototype;
+  BrokenClockDate.now = () => 'support-private-date-now-secret';
+  BrokenClockDate.parse = RealDate.parse;
+  BrokenClockDate.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenClockDate;
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('Date.nowと既定Dateコンストラクタが使えなくても診断/保存時刻は安全に決まる',
+  !supportAndSaveFallbackWhenClockUnavailable.error &&
+  supportAndSaveFallbackWhenClockUnavailable.saved === true &&
+  supportAndSaveFallbackWhenClockUnavailable.diagnosticsGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.textGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.parsedGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.dumpSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenClockUnavailable.metaSavedAt === '1970-01-01T00:00:00.000Z' &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveFallbackWhenClockUnavailable.parsedId) &&
+  supportAndSaveFallbackWhenClockUnavailable.parsedId.startsWith('scd-19700101-000000-000-') &&
+  !JSON.stringify(supportAndSaveFallbackWhenClockUnavailable).includes('support-private-date-now-secret'),
+  JSON.stringify(supportAndSaveFallbackWhenClockUnavailable));
+const supportAndSaveFallbackWhenDefaultDateInvalid = await page.evaluate(() => {
+  const RealDate = window.Date;
+  const result = {};
+  function InvalidDefaultDate(...args) {
+    if (new.target) {
+      if (!args.length) return new RealDate(NaN);
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(InvalidDefaultDate, RealDate);
+  InvalidDefaultDate.prototype = RealDate.prototype;
+  InvalidDefaultDate.now = () => 'support-private-invalid-date-now-secret';
+  InvalidDefaultDate.parse = RealDate.parse;
+  InvalidDefaultDate.UTC = RealDate.UTC;
+  try {
+    window.Date = InvalidDefaultDate;
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('既定DateコンストラクタがInvalid Dateを返しても診断/保存時刻は安全に決まる',
+  !supportAndSaveFallbackWhenDefaultDateInvalid.error &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.saved === true &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.diagnosticsGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.parsedGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.metaSavedAt === '1970-01-01T00:00:00.000Z' &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveFallbackWhenDefaultDateInvalid.parsedId) &&
+  supportAndSaveFallbackWhenDefaultDateInvalid.parsedId.startsWith('scd-19700101-000000-000-') &&
+  !JSON.stringify(supportAndSaveFallbackWhenDefaultDateInvalid).includes('support-private-invalid-date-now-secret'),
+  JSON.stringify(supportAndSaveFallbackWhenDefaultDateInvalid));
+const supportAndSaveFallbackWhenDateConstructionUnavailable = await page.evaluate(() => {
+  const RealDate = window.Date;
+  const result = {};
+  function BrokenDateConstruction(...args) {
+    if (new.target) throw new Error('support-private-date-construction-secret');
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenDateConstruction, RealDate);
+  BrokenDateConstruction.prototype = RealDate.prototype;
+  BrokenDateConstruction.now = () => 'support-private-date-construction-now-secret';
+  BrokenDateConstruction.parse = RealDate.parse;
+  BrokenDateConstruction.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenDateConstruction;
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    const parsed = JSON.parse(window.SimpleCAD.supportDiagnosticsJson(diagnostics));
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.diagnosticsGeneratedAt = diagnostics.diagnosticsGeneratedAt;
+    result.textGeneratedAt = (text.match(/Generated at: ([^\n]+)/) || [])[1] || '';
+    result.parsedGeneratedAt = parsed.diagnosticsGeneratedAt;
+    result.parsedId = parsed.diagnosticsId;
+    result.dumpSavedAt = dumped.savedAt || '';
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+    result.text = text;
+    result.json = JSON.stringify(parsed);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('Dateコンストラクタが全て使えなくても診断/保存時刻とIDは安全に決まる',
+  !supportAndSaveFallbackWhenDateConstructionUnavailable.error &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.saved === true &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.diagnosticsGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.textGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.parsedGeneratedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.dumpSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.storedSavedAt === '1970-01-01T00:00:00.000Z' &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.metaSavedAt === '1970-01-01T00:00:00.000Z' &&
+  SUPPORT_DIAGNOSTICS_ID_RE.test(supportAndSaveFallbackWhenDateConstructionUnavailable.parsedId) &&
+  supportAndSaveFallbackWhenDateConstructionUnavailable.parsedId.startsWith('scd-19700101-000000-000-') &&
+  !JSON.stringify(supportAndSaveFallbackWhenDateConstructionUnavailable).includes('support-private-date-construction-secret'),
+  JSON.stringify(supportAndSaveFallbackWhenDateConstructionUnavailable));
+check('サポート診断情報は取得時刻と表示環境を報告する',
+  appSupportMetadata.diagnostics &&
+  Number.isFinite(Date.parse(appSupportMetadata.diagnostics.diagnosticsGeneratedAt)) &&
+  typeof appSupportMetadata.diagnostics.timeZone === 'string' &&
+  /^[a-z][a-z0-9+.-]*:$/.test(appSupportMetadata.diagnostics.appProtocol) &&
+  typeof appSupportMetadata.diagnostics.secureContext === 'boolean' &&
+  Number.isFinite(appSupportMetadata.diagnostics.devicePixelRatio) &&
+  appSupportMetadata.diagnostics.devicePixelRatio > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.viewportWidth) &&
+  appSupportMetadata.diagnostics.viewportWidth > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.viewportHeight) &&
+  appSupportMetadata.diagnostics.viewportHeight > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasCssWidth) &&
+  appSupportMetadata.diagnostics.canvasCssWidth > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasCssHeight) &&
+  appSupportMetadata.diagnostics.canvasCssHeight > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasPixelWidth) &&
+  appSupportMetadata.diagnostics.canvasPixelWidth > 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.canvasPixelHeight) &&
+  appSupportMetadata.diagnostics.canvasPixelHeight > 0 &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerControlled === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerControllerState === 'string' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerUpdatePending === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationQueued === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationInFlight === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.serviceWorkerRegistrationFailureLastMessage === 'string' &&
+  appSupportMetadata.diagnosticsText.includes('Generated at:') &&
+  appSupportMetadata.diagnosticsText.includes(`App URL protocol: ${appSupportMetadata.diagnostics.appProtocol}`) &&
+  appSupportMetadata.diagnosticsText.includes('Secure context:') &&
+  appSupportMetadata.diagnosticsText.includes('Device pixel ratio:') &&
+  appSupportMetadata.diagnosticsText.includes('Viewport:') &&
+  appSupportMetadata.diagnosticsText.includes('Canvas CSS size:') &&
+  appSupportMetadata.diagnosticsText.includes('Canvas bitmap size:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker controlled:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker controller state:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker update pending:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration queued:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration in flight:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Service Worker registration failure last message:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Generated at:') &&
+  appSupportMetadata.diagnosticsUiText.includes('App URL protocol:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Service Worker registration failure last name:') &&
+  appSupportMetadata.copied.includes('Canvas bitmap size:') &&
+  appSupportMetadata.copied.includes('App URL protocol:') &&
+  appSupportMetadata.copied.includes('Service Worker controlled:') &&
+  appSupportMetadata.copied.includes('Service Worker registration failure last at:') &&
+  !appSupportMetadata.diagnosticsText.includes('file:///'),
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報は自動保存状態を内容なしで報告する',
+  appSupportMetadata.diagnostics &&
+  typeof appSupportMetadata.diagnostics.localStorageAvailable === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.downloadFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.fileOperationFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.printFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.printFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.printFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.fullscreenFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.localStorageWritable === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.localStorageProbeStatus === 'string' &&
+  ['ok', 'unavailable', 'api_unavailable', 'write_failed', 'read_failed', 'readback_mismatch', 'remove_failed'].includes(appSupportMetadata.diagnostics.localStorageProbeStatus) &&
+  typeof appSupportMetadata.diagnostics.localStorageProbeName === 'string' &&
+  typeof appSupportMetadata.diagnostics.localStorageProbeMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateAvailable === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.storageUsageBytes) &&
+  appSupportMetadata.diagnostics.storageUsageBytes >= 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.storageQuotaBytes) &&
+  appSupportMetadata.diagnostics.storageQuotaBytes >= 0 &&
+  Number.isFinite(appSupportMetadata.diagnostics.storageUsageRatioPercent) &&
+  appSupportMetadata.diagnostics.storageUsageRatioPercent >= 0 &&
+  typeof appSupportMetadata.diagnostics.storageEstimateUpdatedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageEstimateFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceRequestSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceAvailable === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersisted === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceUpdatedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.storagePersistenceFailureLastMessage === 'string' &&
+  Number.isInteger(appSupportMetadata.diagnostics.simpleCadStorageKeyCount) &&
+  appSupportMetadata.diagnostics.simpleCadStorageKeyCount >= 0 &&
+  Number.isInteger(appSupportMetadata.diagnostics.simpleCadStorageSizeChars) &&
+  appSupportMetadata.diagnostics.simpleCadStorageSizeChars >= 0 &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.storageFootprintFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosavePresent === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveSizeChars) &&
+  appSupportMetadata.diagnostics.autosaveSizeChars >= 0 &&
+  typeof appSupportMetadata.diagnostics.autosaveSavedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveMetadataValid === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveBackupCount) &&
+  appSupportMetadata.diagnostics.autosaveBackupCount >= 0 &&
+  appSupportMetadata.diagnostics.autosaveBackupCount <= 3 &&
+  typeof appSupportMetadata.diagnostics.autosaveLatestBackupSavedAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailurePending === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveFailureLastMessage === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptPresent === 'boolean' &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptAt === 'string' &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptReason === 'string' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveCorruptRawLength) &&
+  appSupportMetadata.diagnostics.autosaveCorruptRawLength >= 0 &&
+  typeof appSupportMetadata.diagnostics.autosaveCorruptTruncated === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnostics.autosaveCorruptBackupCount) &&
+  appSupportMetadata.diagnostics.autosaveCorruptBackupCount >= 0 &&
+  appSupportMetadata.diagnostics.autosaveCorruptBackupCount <= 3 &&
+  appSupportMetadata.diagnosticsText.includes('Local storage available:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Download failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('File operation failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Print failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Print failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Print failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Fullscreen failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage writable:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage probe status:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage probe name:') &&
+  appSupportMetadata.diagnosticsText.includes('Local storage probe message:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate supported:') &&
+  appSupportMetadata.diagnosticsText.includes('Browser storage usage:') &&
+  appSupportMetadata.diagnosticsText.includes('Browser storage quota:') &&
+  appSupportMetadata.diagnosticsText.includes('Browser storage usage ratio:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage estimate failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence supported:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence request supported:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence granted:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Storage persistence failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage keys:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage size:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last kind:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('SimpleCAD storage scan failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave present:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave size:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave saved at:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave metadata valid:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave backups:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave latest backup saved at:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure pending:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure last at:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure last name:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave failure last message:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave corrupt snapshot:') &&
+  appSupportMetadata.diagnosticsText.includes('Autosave corrupt raw length:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Download failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('File operation failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Print failure last name:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Fullscreen failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Storage estimate failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Storage persistence failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Local storage writable:') &&
+  appSupportMetadata.diagnosticsUiText.includes('SimpleCAD storage keys:') &&
+  appSupportMetadata.diagnosticsUiText.includes('SimpleCAD storage scan failure last kind:') &&
+  appSupportMetadata.diagnosticsUiText.includes('Autosave backups:') &&
+  appSupportMetadata.copied.includes('SimpleCAD storage size:') &&
+  appSupportMetadata.copied.includes('SimpleCAD storage scan failure last at:') &&
+  appSupportMetadata.copied.includes('Download failure last at:') &&
+  appSupportMetadata.copied.includes('File operation failure last at:') &&
+  appSupportMetadata.copied.includes('Print failure last at:') &&
+  appSupportMetadata.copied.includes('Fullscreen failure last at:') &&
+  appSupportMetadata.copied.includes('Storage estimate failure last at:') &&
+  appSupportMetadata.copied.includes('Storage persistence failure last at:') &&
+  appSupportMetadata.copied.includes('Autosave failure pending:') &&
+  !appSupportMetadata.diagnosticsText.includes('simplecad.autosave.v1'),
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報はブラウザ保存容量見積もりを報告する',
+  typeof appSupportMetadata.storageEstimateRefreshResult === 'boolean' &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateAvailable === 'boolean' &&
+  Number.isInteger(appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageBytes) &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageBytes >= 0 &&
+  Number.isInteger(appSupportMetadata.diagnosticsAfterStorageEstimate.storageQuotaBytes) &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate.storageQuotaBytes >= 0 &&
+  Number.isFinite(appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageRatioPercent) &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate.storageUsageRatioPercent >= 0 &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateFailureLastMessage === 'string' &&
+  (!appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateAvailable ||
+    Number.isFinite(Date.parse(appSupportMetadata.diagnosticsAfterStorageEstimate.storageEstimateUpdatedAt))) &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate supported:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate available:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Browser storage usage:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Browser storage quota:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate updated at:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage estimate failure last name:') &&
+  appSupportMetadata.diagnosticsUiTextAfterStorageEstimate.includes('Browser storage usage:'),
+  JSON.stringify(appSupportMetadata));
+check('サポート診断情報は永続ストレージ状態を報告する',
+  typeof appSupportMetadata.storagePersistenceRefreshResult === 'boolean' &&
+  appSupportMetadata.diagnosticsAfterStorageEstimate &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceRequestSupported === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceAvailable === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersisted === 'boolean' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceUpdatedAt === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastAt === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastKind === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastName === 'string' &&
+  typeof appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceFailureLastMessage === 'string' &&
+  (!appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceAvailable ||
+    Number.isFinite(Date.parse(appSupportMetadata.diagnosticsAfterStorageEstimate.storagePersistenceUpdatedAt))) &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence supported:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence request supported:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence available:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence granted:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence updated at:') &&
+  appSupportMetadata.diagnosticsTextAfterStorageEstimate.includes('Storage persistence failure last name:') &&
+  appSupportMetadata.diagnosticsUiTextAfterStorageEstimate.includes('Storage persistence granted:'),
+  JSON.stringify(appSupportMetadata));
+const supportDiagnosticsStorageEstimate = await page.evaluate(async () => {
+  if (window.SimpleCAD.refreshSupportStorageEstimate) await window.SimpleCAD.refreshSupportStorageEstimate();
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let calls = 0;
+  const storageMock = { estimate() { calls++; return Promise.resolve({ usage: 4096.9, quota: 16384.2 }); } };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const refreshed = await window.SimpleCAD.refreshSupportStorageEstimate();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { installed: true, refreshed, calls, diagnostics, text };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は保存容量見積もり値を内容なしで表示する',
+  supportDiagnosticsStorageEstimate.installed === true &&
+  supportDiagnosticsStorageEstimate.refreshed === true &&
+  supportDiagnosticsStorageEstimate.calls === 1 &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageEstimateSupported === true &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageEstimateAvailable === true &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageUsageBytes === 4096 &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageQuotaBytes === 16384 &&
+  supportDiagnosticsStorageEstimate.diagnostics.storageUsageRatioPercent === 25 &&
+  Number.isFinite(Date.parse(supportDiagnosticsStorageEstimate.diagnostics.storageEstimateUpdatedAt)) &&
+  supportDiagnosticsStorageEstimate.text.includes('Browser storage usage: 4096 bytes') &&
+  supportDiagnosticsStorageEstimate.text.includes('Browser storage quota: 16384 bytes') &&
+  supportDiagnosticsStorageEstimate.text.includes('Browser storage usage ratio: 25%') &&
+  !supportDiagnosticsStorageEstimate.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStorageEstimate.text.includes('4096.9') &&
+  !supportDiagnosticsStorageEstimate.text.includes('16384.2'),
+  JSON.stringify(supportDiagnosticsStorageEstimate));
+const supportDiagnosticsStorageEstimateFailure = await page.evaluate(async () => {
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let calls = 0;
+  const storageMock = {
+    estimate() {
+      calls++;
+      return Promise.reject({ name: 'QuotaUnavailableError', message: 'quota estimate blocked' });
+    },
+  };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    if (document.getElementById('help')?.getAttribute('aria-hidden') !== 'true') {
+      document.getElementById('helpClose')?.click();
+    }
+    document.getElementById('btnHelp')?.click();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    const uiText = document.getElementById('supportDiagnosticsText')?.value || '';
+    return { installed: true, refreshed: calls > 0, calls, diagnostics, text, uiText };
+  } finally {
+    try {
+      if (document.getElementById('help')?.getAttribute('aria-hidden') !== 'true') {
+        document.getElementById('helpClose')?.click();
+      }
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は保存容量見積もり失敗を内容なしで報告する',
+  supportDiagnosticsStorageEstimateFailure.installed === true &&
+  supportDiagnosticsStorageEstimateFailure.refreshed === true &&
+  supportDiagnosticsStorageEstimateFailure.calls === 1 &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateSupported === true &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateAvailable === false &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageUsageBytes === 0 &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageQuotaBytes === 0 &&
+  Number.isFinite(Date.parse(supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastAt)) &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastKind === 'estimate' &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastName === 'QuotaUnavailableError' &&
+  supportDiagnosticsStorageEstimateFailure.diagnostics.storageEstimateFailureLastMessage.includes('quota estimate blocked') &&
+  supportDiagnosticsStorageEstimateFailure.text.includes('Storage estimate failure last kind: estimate') &&
+  supportDiagnosticsStorageEstimateFailure.uiText.includes('Storage estimate failure last name: QuotaUnavailableError') &&
+  !supportDiagnosticsStorageEstimateFailure.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsStorageEstimateFailure));
+const supportDiagnosticsStoragePersistence = await page.evaluate(async () => {
+  if (window.SimpleCAD.refreshSupportStoragePersistence) await window.SimpleCAD.refreshSupportStoragePersistence();
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let calls = 0;
+  const storageMock = { persisted() { calls++; return Promise.resolve(true); } };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const refreshed = await window.SimpleCAD.refreshSupportStoragePersistence();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { installed: true, refreshed, calls, diagnostics, text };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は永続ストレージ状態を内容なしで表示する',
+  supportDiagnosticsStoragePersistence.installed === true &&
+  supportDiagnosticsStoragePersistence.refreshed === true &&
+  supportDiagnosticsStoragePersistence.calls === 1 &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceSupported === true &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceRequestSupported === false &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceAvailable === true &&
+  supportDiagnosticsStoragePersistence.diagnostics.storagePersisted === true &&
+  Number.isFinite(Date.parse(supportDiagnosticsStoragePersistence.diagnostics.storagePersistenceUpdatedAt)) &&
+  supportDiagnosticsStoragePersistence.text.includes('Storage persistence supported: yes') &&
+  supportDiagnosticsStoragePersistence.text.includes('Storage persistence available: yes') &&
+  supportDiagnosticsStoragePersistence.text.includes('Storage persistence granted: yes') &&
+  !supportDiagnosticsStoragePersistence.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStoragePersistence.text.includes('true'),
+  JSON.stringify(supportDiagnosticsStoragePersistence));
+const supportDiagnosticsStoragePersistenceRequest = await page.evaluate(async () => {
+  if (window.SimpleCAD.refreshSupportStoragePersistence) await window.SimpleCAD.refreshSupportStoragePersistence();
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let persistCalls = 0;
+  let persistedCalls = 0;
+  const storageMock = {
+    persisted() { persistedCalls++; return Promise.resolve(false); },
+    persist() { persistCalls++; return Promise.resolve(true); },
+  };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const requested = await window.SimpleCAD.requestSupportStoragePersistence();
+      const diagnostics = window.SimpleCAD.supportDiagnostics();
+      const text = window.SimpleCAD.supportDiagnosticsText();
+      const uiText = document.getElementById('supportDiagnosticsText')?.value || '';
+      const toastText = document.getElementById('toast')?.textContent || '';
+      const button = document.getElementById('requestPersistentStorage');
+      const buttonText = button?.textContent || '';
+      const buttonDisabled = button ? button.disabled === true : null;
+      const buttonAriaDisabled = button?.getAttribute('aria-disabled') || '';
+      const buttonTitle = button?.getAttribute('title') || '';
+      return { installed: true, requested, persistCalls, persistedCalls, diagnostics, text, uiText, toastText, buttonText, buttonDisabled, buttonAriaDisabled, buttonTitle };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は永続保存リクエスト結果を内容なしで反映する',
+  supportDiagnosticsStoragePersistenceRequest.installed === true &&
+  supportDiagnosticsStoragePersistenceRequest.requested === true &&
+  supportDiagnosticsStoragePersistenceRequest.persistCalls === 1 &&
+  supportDiagnosticsStoragePersistenceRequest.persistedCalls === 0 &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceSupported === true &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceRequestSupported === true &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceAvailable === true &&
+  supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersisted === true &&
+  Number.isFinite(Date.parse(supportDiagnosticsStoragePersistenceRequest.diagnostics.storagePersistenceUpdatedAt)) &&
+  supportDiagnosticsStoragePersistenceRequest.text.includes('Storage persistence request supported: yes') &&
+  supportDiagnosticsStoragePersistenceRequest.text.includes('Storage persistence granted: yes') &&
+    supportDiagnosticsStoragePersistenceRequest.uiText.includes('Storage persistence granted: yes') &&
+    supportDiagnosticsStoragePersistenceRequest.toastText.includes('保存領域の保持') &&
+    supportDiagnosticsStoragePersistenceRequest.buttonText === '保存領域は保持済み' &&
+    supportDiagnosticsStoragePersistenceRequest.buttonDisabled === true &&
+    supportDiagnosticsStoragePersistenceRequest.buttonAriaDisabled === 'true' &&
+    supportDiagnosticsStoragePersistenceRequest.buttonTitle.includes('有効') &&
+    !supportDiagnosticsStoragePersistenceRequest.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStoragePersistenceRequest.text.includes('true'),
+  JSON.stringify(supportDiagnosticsStoragePersistenceRequest));
+const supportDiagnosticsStoragePersistenceFailure = await page.evaluate(async () => {
+  const ownStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const proto = Object.getPrototypeOf(navigator);
+  const protoStorage = proto && Object.getOwnPropertyDescriptor(proto, 'storage');
+  let persistCalls = 0;
+  let persistedCalls = 0;
+  const storageMock = {
+    persisted() { persistedCalls++; return Promise.resolve(false); },
+    persist() {
+      persistCalls++;
+      return Promise.reject({ name: 'NotAllowedError', message: 'persist blocked by policy' });
+    },
+  };
+  let installedOn = '';
+  try {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: storageMock });
+    installedOn = 'own';
+  } catch (e) {
+    try {
+      Object.defineProperty(proto, 'storage', { configurable: true, value: storageMock });
+      installedOn = 'proto';
+    } catch (err) {}
+  }
+  if (!installedOn) return { installed: false };
+  try {
+    const requested = await window.SimpleCAD.requestSupportStoragePersistence();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    const uiText = document.getElementById('supportDiagnosticsText')?.value || '';
+    const toastText = document.getElementById('toast')?.textContent || '';
+    const button = document.getElementById('requestPersistentStorage');
+    const buttonText = button?.textContent || '';
+    const buttonDisabled = button ? button.disabled === true : null;
+    const buttonAriaDisabled = button?.getAttribute('aria-disabled') || '';
+    return { installed: true, requested, persistCalls, persistedCalls, diagnostics, text, uiText, toastText, buttonText, buttonDisabled, buttonAriaDisabled };
+  } finally {
+    try {
+      if (installedOn === 'own') {
+        if (ownStorage) Object.defineProperty(navigator, 'storage', ownStorage);
+        else delete navigator.storage;
+      } else if (installedOn === 'proto') {
+        if (protoStorage) Object.defineProperty(proto, 'storage', protoStorage);
+        else delete proto.storage;
+      }
+    } catch (e) {}
+  }
+});
+check('サポート診断情報は永続保存リクエスト失敗を内容なしで報告する',
+  supportDiagnosticsStoragePersistenceFailure.installed === true &&
+  supportDiagnosticsStoragePersistenceFailure.requested === false &&
+  supportDiagnosticsStoragePersistenceFailure.persistCalls === 1 &&
+  supportDiagnosticsStoragePersistenceFailure.persistedCalls === 0 &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceSupported === true &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceRequestSupported === true &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceAvailable === false &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersisted === false &&
+  Number.isFinite(Date.parse(supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastAt)) &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastKind === 'request' &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastName === 'NotAllowedError' &&
+  supportDiagnosticsStoragePersistenceFailure.diagnostics.storagePersistenceFailureLastMessage.includes('persist blocked') &&
+  supportDiagnosticsStoragePersistenceFailure.text.includes('Storage persistence failure last kind: request') &&
+  supportDiagnosticsStoragePersistenceFailure.uiText.includes('Storage persistence failure last name: NotAllowedError') &&
+  supportDiagnosticsStoragePersistenceFailure.toastText.includes('保持リクエストに失敗') &&
+  supportDiagnosticsStoragePersistenceFailure.buttonText === '保存領域の保持をリクエスト' &&
+  supportDiagnosticsStoragePersistenceFailure.buttonDisabled === false &&
+  supportDiagnosticsStoragePersistenceFailure.buttonAriaDisabled === 'false' &&
+  !supportDiagnosticsStoragePersistenceFailure.text.includes('simplecad.autosave.v1'),
+  JSON.stringify(supportDiagnosticsStoragePersistenceFailure));
+const supportDiagnosticsStorageFootprint = await page.evaluate(() => {
+  const simpleCadKeys = [
+    'simplecad.autosave.v1',
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+    'simplecad.autosave.corrupt.v1',
+  ];
+  const unrelatedKey = 'unrelated.analytics';
+  const keys = simpleCadKeys.concat([unrelatedKey]);
+  const previous = keys.map(key => [key, localStorage.getItem(key)]);
+  const restore = () => {
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    for (const key of simpleCadKeys) localStorage.removeItem(key);
+    localStorage.removeItem(unrelatedKey);
+    const simpleCadValues = [
+      ['simplecad.autosave.v1', 'abc'],
+      ['simplecad.autosave.meta.v1', 'defgh'],
+    ];
+    for (const [key, value] of simpleCadValues) localStorage.setItem(key, value);
+    localStorage.setItem(unrelatedKey, 'support-private-token');
+    const expectedSize = simpleCadValues.reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text, expectedSize };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報はSimpleCAD保存フットプリントを内容なしで報告する',
+  supportDiagnosticsStorageFootprint.diagnostics.simpleCadStorageKeyCount === 2 &&
+  supportDiagnosticsStorageFootprint.diagnostics.simpleCadStorageSizeChars === supportDiagnosticsStorageFootprint.expectedSize &&
+  supportDiagnosticsStorageFootprint.text.includes('SimpleCAD storage keys: 2') &&
+  supportDiagnosticsStorageFootprint.text.includes(`SimpleCAD storage size: ${supportDiagnosticsStorageFootprint.expectedSize} chars`) &&
+  supportDiagnosticsStorageFootprint.text.includes('SimpleCAD storage scan failure last at:') &&
+  !supportDiagnosticsStorageFootprint.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStorageFootprint.text.includes('simplecad.autosave.meta.v1') &&
+  !supportDiagnosticsStorageFootprint.text.includes('unrelated.analytics') &&
+  !supportDiagnosticsStorageFootprint.text.includes('support-private-token') &&
+  !supportDiagnosticsStorageFootprint.text.includes('abc') &&
+  !supportDiagnosticsStorageFootprint.text.includes('defgh'),
+  JSON.stringify(supportDiagnosticsStorageFootprint));
+const supportDiagnosticsStorageFootprintFailure = await page.evaluate(() => {
+  const failKey = 'simplecad.autosave.v1';
+  const healthyKey = 'simplecad.autosave.meta.v1';
+  const unrelatedKey = 'unrelated.analytics';
+  const keys = [failKey, healthyKey, unrelatedKey];
+  const originalGetItem = Storage.prototype.getItem;
+  const previous = keys.map(key => [key, originalGetItem.call(localStorage, key)]);
+  const restore = () => {
+    Storage.prototype.getItem = originalGetItem;
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    for (const key of keys) localStorage.removeItem(key);
+    localStorage.setItem(failKey, 'support-private-token');
+    localStorage.setItem(healthyKey, 'safe-meta');
+    localStorage.setItem(unrelatedKey, 'unrelated-private-token');
+    const expectedSize = failKey.length + healthyKey.length + 'safe-meta'.length;
+    Storage.prototype.getItem = function getItemWithFootprintFailure(key) {
+      if (key === failKey) {
+        const error = new Error('footprint read blocked');
+        error.name = 'FootprintReadBlocked';
+        throw error;
+      }
+      return originalGetItem.call(this, key);
+    };
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text, expectedSize };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報はSimpleCAD保存フットプリント計測失敗を内容なしで報告する',
+  supportDiagnosticsStorageFootprintFailure.diagnostics.simpleCadStorageKeyCount === 2 &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.simpleCadStorageSizeChars === supportDiagnosticsStorageFootprintFailure.expectedSize &&
+  Number.isFinite(Date.parse(supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastAt)) &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastKind === 'value' &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastName === 'FootprintReadBlocked' &&
+  supportDiagnosticsStorageFootprintFailure.diagnostics.storageFootprintFailureLastMessage.includes('footprint read blocked') &&
+  supportDiagnosticsStorageFootprintFailure.text.includes('SimpleCAD storage scan failure last kind: value') &&
+  supportDiagnosticsStorageFootprintFailure.text.includes('SimpleCAD storage scan failure last name: FootprintReadBlocked') &&
+  supportDiagnosticsStorageFootprintFailure.text.includes('SimpleCAD storage scan failure last message: footprint read blocked') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('simplecad.autosave.v1') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('simplecad.autosave.meta.v1') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('unrelated.analytics') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('support-private-token') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('unrelated-private-token') &&
+  !supportDiagnosticsStorageFootprintFailure.text.includes('safe-meta'),
+  JSON.stringify(supportDiagnosticsStorageFootprintFailure));
+const supportDiagnosticsAutosaveTimestamps = await page.evaluate(() => {
+  const keys = [
+    'simplecad.autosave.v1',
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+  ];
+  const previous = keys.map(key => [key, localStorage.getItem(key)]);
+  const restore = () => {
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    const raw = JSON.stringify({
+      format: 'simplecad.project',
+      version: 1,
+      units: 'mm',
+      shapes: [{ id: 'supportPrimary', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+      layers: [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false }],
+      activeLayer: 'L1',
+    });
+    const backupRaw = JSON.stringify({
+      format: 'simplecad.project',
+      version: 1,
+      units: 'mm',
+      shapes: [{ id: 'supportBackup', type: 'circle', x: 5, y: 6, r: 7, stroke: '#000000', strokeWidth: 1, fill: null }],
+      layers: [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false }],
+      activeLayer: 'L1',
+    });
+    localStorage.setItem('simplecad.autosave.v1', raw);
+    localStorage.setItem('simplecad.autosave.meta.v1', JSON.stringify({ savedAt: '2026-01-02T03:04:05.000Z', bytes: raw.length }));
+    localStorage.setItem('simplecad.autosave.backup.v1', backupRaw);
+    localStorage.setItem('simplecad.autosave.backup.meta.v1', JSON.stringify({ savedAt: '2026-01-01T01:02:03.000Z', bytes: backupRaw.length }));
+    localStorage.removeItem('simplecad.autosave.backup.2.v1');
+    localStorage.removeItem('simplecad.autosave.backup.2.meta.v1');
+    localStorage.removeItem('simplecad.autosave.backup.3.v1');
+    localStorage.removeItem('simplecad.autosave.backup.3.meta.v1');
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報は自動保存時刻を内容なしで報告する',
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosavePresent === true &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveSizeChars > 0 &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveSavedAt === '2026-01-02T03:04:05.000Z' &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveMetadataValid === true &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveBackupCount === 1 &&
+  supportDiagnosticsAutosaveTimestamps.diagnostics.autosaveLatestBackupSavedAt === '2026-01-01T01:02:03.000Z' &&
+  supportDiagnosticsAutosaveTimestamps.text.includes('Autosave saved at: 2026-01-02T03:04:05.000Z') &&
+  supportDiagnosticsAutosaveTimestamps.text.includes('Autosave latest backup saved at: 2026-01-01T01:02:03.000Z') &&
+  !supportDiagnosticsAutosaveTimestamps.text.includes('supportPrimary') &&
+  !supportDiagnosticsAutosaveTimestamps.text.includes('supportBackup'),
+  JSON.stringify(supportDiagnosticsAutosaveTimestamps));
+const supportDiagnosticsCorruptAutosave = await page.evaluate(() => {
+  const keys = [
+    'simplecad.autosave.v1',
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+    'simplecad.autosave.corrupt.v1',
+  ];
+  const previous = keys.map(key => [key, localStorage.getItem(key)]);
+  const restore = () => {
+    for (const [key, value] of previous) {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  };
+  try {
+    const raw = '{"secretShapeId":"supportCorruptPrimary","shapes":';
+    const backupRaw = '{"secretShapeId":"supportCorruptBackup","shapes":';
+    localStorage.setItem('simplecad.autosave.corrupt.v1', JSON.stringify({
+      at: '2026-01-03T04:05:06.000Z',
+      reason: 'SyntaxError: test corrupt primary',
+      raw,
+      rawLength: raw.length,
+      truncated: true,
+      backupAt: '2026-01-03T04:06:07.000Z',
+      backupReason: 'SyntaxError: test corrupt backup',
+      backupRaw,
+      backupRawLength: backupRaw.length,
+      backupTruncated: false,
+    }));
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const text = window.SimpleCAD.supportDiagnosticsText();
+    return { diagnostics, text };
+  } finally {
+    restore();
+  }
+});
+check('サポート診断情報は隔離された自動保存を内容なしで報告する',
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptPresent === true &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptAt === '2026-01-03T04:05:06.000Z' &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptReason === 'SyntaxError: test corrupt primary' &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptRawLength > 0 &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptTruncated === true &&
+  supportDiagnosticsCorruptAutosave.diagnostics.autosaveCorruptBackupCount === 1 &&
+  supportDiagnosticsCorruptAutosave.text.includes('Autosave corrupt snapshot: yes') &&
+  supportDiagnosticsCorruptAutosave.text.includes('Autosave corrupt captured at: 2026-01-03T04:05:06.000Z') &&
+  supportDiagnosticsCorruptAutosave.text.includes('Autosave corrupt backup entries: 1') &&
+  !supportDiagnosticsCorruptAutosave.text.includes('supportCorruptPrimary') &&
+  !supportDiagnosticsCorruptAutosave.text.includes('supportCorruptBackup') &&
+  !supportDiagnosticsCorruptAutosave.text.includes('secretShapeId'),
+  JSON.stringify(supportDiagnosticsCorruptAutosave));
 const startupSchemaArrayIteratorPage = await browser.newPage({ viewport: { width: 600, height: 420 } });
 const startupSchemaArrayIteratorErrors = [];
 startupSchemaArrayIteratorPage.on('console', m => { if (m.type() === 'error') startupSchemaArrayIteratorErrors.push(m.text()); });
@@ -1235,6 +3038,10 @@ const projectVersionGuard = await page.evaluate(() => {
     format: before.format,
     units: before.units,
     version: before.version,
+    appName: before.appName,
+    appVersion: before.appVersion,
+    appUrl: before.appUrl,
+    savedAt: before.savedAt,
     futureRejected,
     futureMessage,
     preservedIds: afterFuture.shapes.map(s => s.id),
@@ -1259,10 +3066,15 @@ const projectVersionGuard = await page.evaluate(() => {
     emptyVersion,
   };
 });
-check('保存JSONは形式識別子・単位・バージョンを持ち、識別子/単位なし旧データも読める',
+check('保存JSONは形式識別子・単位・バージョン・出所・保存時刻を持ち、識別子/単位なし旧データも読める',
   projectVersionGuard.format === 'simplecad.project' &&
   projectVersionGuard.units === 'mm' &&
   projectVersionGuard.version === 1 &&
+  projectVersionGuard.appName === 'SimpleCAD' &&
+  projectVersionGuard.appVersion === '1.0.0' &&
+  projectVersionGuard.appUrl === 'https://machaniconico.github.io/simple-cad/' &&
+  typeof projectVersionGuard.savedAt === 'string' &&
+  Number.isFinite(Date.parse(projectVersionGuard.savedAt)) &&
   projectVersionGuard.legacyOk === true &&
   projectVersionGuard.legacyFormat === 'simplecad.project' &&
   projectVersionGuard.legacyUnits === 'mm' &&
@@ -1300,6 +3112,69 @@ check('空メタデータJSONは現在図面を保持して拒否する',
   projectVersionGuard.emptyVersion.message.includes('未対応') &&
   JSON.stringify(projectVersionGuard.emptyVersion.ids) === JSON.stringify(projectVersionGuard.legacyIds),
   JSON.stringify(projectVersionGuard));
+const projectSavedAtBrokenDateSerialization = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { throw new Error('support-private-project-date-iso-secret'); };
+    localStorage.removeItem('simplecad.autosave.v1');
+    localStorage.removeItem('simplecad.autosave.meta.v1');
+    const dumped = window.SimpleCAD.dumpJSON();
+    const saved = window.SimpleCAD.saveNow();
+    const stored = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || '{}');
+    const meta = JSON.parse(localStorage.getItem('simplecad.autosave.meta.v1') || '{}');
+    result.dumpSavedAt = dumped.savedAt;
+    result.storedSavedAt = stored.savedAt || '';
+    result.metaSavedAt = meta.savedAt || '';
+    result.saved = saved;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.toISOString = originalToISOString;
+  }
+  return result;
+});
+check('保存JSONと自動保存メタはDate.toISOString故障下でも有効な保存時刻を持つ',
+  !projectSavedAtBrokenDateSerialization.error &&
+  projectSavedAtBrokenDateSerialization.saved === true &&
+  Number.isFinite(Date.parse(projectSavedAtBrokenDateSerialization.dumpSavedAt)) &&
+  Number.isFinite(Date.parse(projectSavedAtBrokenDateSerialization.storedSavedAt)) &&
+  Number.isFinite(Date.parse(projectSavedAtBrokenDateSerialization.metaSavedAt)),
+  JSON.stringify(projectSavedAtBrokenDateSerialization));
+const autosaveFailureBrokenDateSerialization = await page.evaluate(() => {
+  const originalToISOString = Date.prototype.toISOString;
+  const originalSetItem = Storage.prototype.setItem;
+  const result = {};
+  try {
+    Date.prototype.toISOString = function () { throw new Error('support-private-autosave-date-iso-secret'); };
+    Storage.prototype.setItem = function () { throw new DOMException('quota exceeded', 'QuotaExceededError'); };
+    result.saved = window.SimpleCAD.saveNow();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    result.failureAt = diagnostics.autosaveFailureLastAt;
+    result.failurePending = diagnostics.autosaveFailurePending;
+    result.failureName = diagnostics.autosaveFailureLastName;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Storage.prototype.setItem = originalSetItem;
+    Date.prototype.toISOString = originalToISOString;
+  }
+  try {
+    result.recovered = window.SimpleCAD.saveNow();
+  } catch (e) {
+    result.recoverError = String(e && e.message || e);
+  }
+  return result;
+});
+check('自動保存失敗診断はDate.toISOString故障下でも有効な失敗時刻を持つ',
+  !autosaveFailureBrokenDateSerialization.error &&
+  autosaveFailureBrokenDateSerialization.saved === false &&
+  autosaveFailureBrokenDateSerialization.failurePending === true &&
+  autosaveFailureBrokenDateSerialization.failureName === 'QuotaExceededError' &&
+  Number.isFinite(Date.parse(autosaveFailureBrokenDateSerialization.failureAt)) &&
+  autosaveFailureBrokenDateSerialization.recovered === true &&
+  !autosaveFailureBrokenDateSerialization.recoverError,
+  JSON.stringify(autosaveFailureBrokenDateSerialization));
 
 // --- G: SVG生成 ---
 const svg = await page.evaluate(() => window.SimpleCAD.buildSVGString());
@@ -1308,6 +3183,14 @@ check('SVGに<line要素', svg.includes('<line'));
 check('SVGに<rect図形要素', (svg.match(/<rect/g) || []).length >= 2); // 背景+図形
 check('SVGに<circle要素', svg.includes('<circle'));
 check('SVG寸法がNaNでない', !svg.includes('NaN'), svg.slice(0, 120));
+check('SVG書き出しは出所メタデータを含む',
+  svg.includes('<metadata>') &&
+  svg.includes('simplecad:provenance') &&
+  svg.includes('appName="SimpleCAD"') &&
+  svg.includes('appVersion="1.0.0"') &&
+  svg.includes('appUrl="https://machaniconico.github.io/simple-cad/"') &&
+  /savedAt="[^"]+"/.test(svg),
+  svg.slice(0, 260));
 const svgBuildOptions = await page.evaluate(() => {
   const sized = window.SimpleCAD.buildSVGString({ pixelWidth: 320.4, pixelHeight: 180.2 });
   const brokenOptions = {};
@@ -1388,6 +3271,9 @@ const exportShapeIteratorRecovery = await page.evaluate(() => {
       dxfHasLine: dxf.includes('LINE'),
       dxfHasPolyline: dxf.includes('LWPOLYLINE'),
       dxfHasLayer: dxf.includes('ITER_EXPORT_LAYER'),
+      dxfHasProvenance: dxf.includes('999\r\nGenerated by SimpleCAD 1.0.0') &&
+        dxf.includes('999\r\nPublic URL: https://machaniconico.github.io/simple-cad/') &&
+        /999\r\nSaved at: \d{4}-\d{2}-\d{2}T/.test(dxf),
       drawRendered,
       viewChanged: afterView.scale !== beforeView.scale || afterView.offsetX !== beforeView.offsetX || afterView.offsetY !== beforeView.offsetY,
     };
@@ -1408,6 +3294,7 @@ check('SVG/DXF書き出しとfitViewは図形/レイヤー配列iterator破損�
   exportShapeIteratorRecovery.dxfHasLine === true &&
   exportShapeIteratorRecovery.dxfHasPolyline === true &&
   exportShapeIteratorRecovery.dxfHasLayer === true &&
+  exportShapeIteratorRecovery.dxfHasProvenance === true &&
   exportShapeIteratorRecovery.drawRendered === true &&
   exportShapeIteratorRecovery.viewChanged === true &&
   exportShapeIteratorRecoveryErrors.length === 0,
@@ -3529,13 +5416,68 @@ const pdfInfo = await page.evaluate(async () => {
   const head = new TextDecoder('latin1').decode(buf.slice(0, 8));
   const tail = new TextDecoder('latin1').decode(buf.slice(-8));
   const full = new TextDecoder('latin1').decode(buf);
-  return { size: buf.length, head, tail, hasEOF: full.includes('%%EOF'), hasXref: full.includes('xref'), hasImage: full.includes('/Image'), hasFlate: full.includes('/FlateDecode'), type: blob.type };
+  return {
+    size: buf.length,
+    head,
+    tail,
+    hasEOF: full.includes('%%EOF'),
+    hasXref: full.includes('xref'),
+    hasImage: full.includes('/Image'),
+    hasFlate: full.includes('/FlateDecode'),
+    hasInfo: full.includes('/Info 6 0 R'),
+    hasProducer: full.includes('/Producer (SimpleCAD 1.0.0)'),
+    hasCreator: full.includes('/Creator (SimpleCAD)'),
+    hasPublicUrl: full.includes('https://machaniconico.github.io/simple-cad/'),
+    hasCreationDate: /\/CreationDate \(D:\d{14}Z\)/.test(full),
+    type: blob.type,
+  };
 });
 check('PDF Blobが生成される', pdfInfo && pdfInfo.size > 1000, 'size=' + (pdfInfo && pdfInfo.size));
 check('PDFヘッダが%PDF', pdfInfo && pdfInfo.head.startsWith('%PDF-'), 'head=' + (pdfInfo && pdfInfo.head));
 check('PDFに%%EOFがある', pdfInfo && pdfInfo.hasEOF);
 check('PDFにxrefがある', pdfInfo && pdfInfo.hasXref);
 check('PDFに画像XObjectが埋め込まれる', pdfInfo && pdfInfo.hasImage);
+check('PDF書き出しはInfo辞書に出所メタデータを含む',
+  pdfInfo && pdfInfo.hasInfo && pdfInfo.hasProducer && pdfInfo.hasCreator &&
+  pdfInfo.hasPublicUrl && pdfInfo.hasCreationDate,
+  JSON.stringify(pdfInfo));
+const pdfInfoBrokenStringDate = await page.evaluate(async () => {
+  const RealDate = window.Date;
+  const result = {};
+  function BrokenStringDate(...args) {
+    if (new.target) {
+      if (typeof args[0] === 'string') throw new Error('support-private-date-string-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenStringDate, RealDate);
+  BrokenStringDate.prototype = RealDate.prototype;
+  BrokenStringDate.now = RealDate.now.bind(RealDate);
+  BrokenStringDate.parse = RealDate.parse;
+  BrokenStringDate.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenStringDate;
+    const blob = await window.SimpleCAD.buildPDFBlob();
+    const buf = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
+    const full = new TextDecoder('latin1').decode(buf);
+    result.hasCreationDate = /\/CreationDate \(D:\d{14}Z\)/.test(full);
+    result.hasModDate = /\/ModDate \(D:\d{14}Z\)/.test(full);
+    result.size = buf.length;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+  }
+  return result;
+});
+check('PDF書き出しは文字列Dateコンストラクタ故障下でもInfo日付を生成する',
+  !pdfInfoBrokenStringDate.error &&
+  pdfInfoBrokenStringDate.size > 1000 &&
+  pdfInfoBrokenStringDate.hasCreationDate &&
+  pdfInfoBrokenStringDate.hasModDate &&
+  !JSON.stringify(pdfInfoBrokenStringDate).includes('support-private-date-string-secret'),
+  JSON.stringify(pdfInfoBrokenStringDate));
 check('PDF MIMEがapplication/pdf', pdfInfo && pdfInfo.type === 'application/pdf');
 const pdfChunkIteratorRecoveryErrorsBefore = consoleErrors.length;
 const pdfChunkIteratorRecovery = await page.evaluate(async () => {
@@ -3594,8 +5536,9 @@ const mediaBox = await page.evaluate(async () => {
   return m ? { w: parseFloat(m[1]), h: parseFloat(m[2]) } : null;
 });
 const mm2pt = 72 / 25.4;
-check('PDFページ幅が実寸(110mm)', mediaBox && Math.abs(mediaBox.w - 110 * mm2pt) < 2, JSON.stringify(mediaBox));
-check('PDFページ高が実寸(60mm)', mediaBox && Math.abs(mediaBox.h - 60 * mm2pt) < 2, JSON.stringify(mediaBox));
+// 書き出し範囲は線幅2mmの半分×√2だけ外側へ広がる(角型線端・マイター角の張り出し対策)
+check('PDFページ幅が実寸(110mm+線幅分2√2)', mediaBox && Math.abs(mediaBox.w - (110 + 2 * Math.SQRT2) * mm2pt) < 2, JSON.stringify(mediaBox));
+check('PDFページ高が実寸(60mm+線幅分2√2)', mediaBox && Math.abs(mediaBox.h - (60 + 2 * Math.SQRT2) * mm2pt) < 2, JSON.stringify(mediaBox));
 const hugePdfRaster = await page.evaluate(async () => {
   window.SimpleCAD.clearAll();
   window.SimpleCAD.addShape({ id: 'hugePdf', type: 'rect', x: 0, y: 0, w: 1e9, h: 10, stroke: '#000', strokeWidth: 1, fill: null });
@@ -5201,7 +7144,7 @@ check('実行時に循環/未知プロパティが混入しても保存前に除
   runtimeSerializableSanitize.dumpedHasExtras === false &&
   runtimeSerializableSanitize.storedHasExtras === false &&
   JSON.stringify(runtimeSerializableSanitize.shapeKeys) === JSON.stringify(['dash', 'dashOffset', 'fill', 'h', 'id', 'layer', 'lineCap', 'lineJoin', 'miterLimit', 'rot', 'stroke', 'strokeWidth', 'type', 'w', 'x', 'y'].sort()) &&
-  JSON.stringify(runtimeSerializableSanitize.layerKeys) === JSON.stringify(['id', 'locked', 'name', 'visible']) &&
+  JSON.stringify(runtimeSerializableSanitize.layerKeys) === JSON.stringify(['dash', 'id', 'locked', 'name', 'stroke', 'strokeWidth', 'visible']) &&
   JSON.stringify(runtimeSerializableSanitize.gridKeys) === JSON.stringify(['iso', 'osnap', 'show', 'snap', 'step']) &&
   JSON.stringify(runtimeSerializableSanitize.uiKeys) === JSON.stringify(['light', 'precision']),
   JSON.stringify(runtimeSerializableSanitize));
@@ -5443,7 +7386,7 @@ const throwingLayerIdGetterSanitize = await page.evaluate(() => {
 check('レイヤーのid getterが壊れていても既定IDで復旧し図形所属を保持する',
   throwingLayerIdGetterSanitize.dumpOk === true &&
   throwingLayerIdGetterSanitize.layers.length === 2 &&
-  JSON.stringify(throwingLayerIdGetterSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Broken ID Layer', visible: true, locked: false }) &&
+  JSON.stringify(throwingLayerIdGetterSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Broken ID Layer', visible: true, locked: false, stroke: '#000000', strokeWidth: 2, dash: 'solid' }) &&
   throwingLayerIdGetterSanitize.activeLayer === 'L2' &&
   throwingLayerIdGetterSanitize.shapeLayer === 'L2' &&
   throwingLayerIdGetterSanitize.plainId === true,
@@ -6333,7 +8276,7 @@ check('レイヤーのname/visible/locked getterが壊れていても既定値�
   throwingLayerMetaSanitize.activeLayer === 'L2' &&
   throwingLayerMetaSanitize.shapeLayer === 'L2' &&
   throwingLayerMetaSanitize.layers.length === 2 &&
-  JSON.stringify(throwingLayerMetaSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'レイヤー2', visible: true, locked: false }),
+  JSON.stringify(throwingLayerMetaSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'レイヤー2', visible: true, locked: false, stroke: '#000000', strokeWidth: 2, dash: 'solid' }),
   JSON.stringify(throwingLayerMetaSanitize));
 const throwingLayerSetterSanitize = await page.evaluate(() => {
   window.SimpleCAD.loadJSON({
@@ -6379,7 +8322,7 @@ check('レイヤーのsetterが例外を投げてもプレーンなレイヤー�
   throwingLayerSetterSanitize.activeLayer === 'L2' &&
   throwingLayerSetterSanitize.shapeLayer === 'L2' &&
   throwingLayerSetterSanitize.layers.length === 2 &&
-  JSON.stringify(throwingLayerSetterSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'Setter Layer', visible: false, locked: true }),
+  JSON.stringify(throwingLayerSetterSanitize.layers[1]) === JSON.stringify({ id: 'L2', name: 'Setter Layer', visible: false, locked: true, stroke: '#000000', strokeWidth: 2, dash: 'solid' }),
   JSON.stringify(throwingLayerSetterSanitize));
 const throwingShapeLayerSetterSanitize = await page.evaluate(() => {
   window.SimpleCAD.loadJSON({
@@ -6530,7 +8473,7 @@ check('継承プロパティ由来のレイヤーもプレーンなレイヤー�
   inheritedLayerPropSanitize.activeLayer === 'L2' &&
   inheritedLayerPropSanitize.shapeLayer === 'L2' &&
   inheritedLayerPropSanitize.ownId === true &&
-  JSON.stringify(inheritedLayerPropSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Inherited Layer', visible: true, locked: false }),
+  JSON.stringify(inheritedLayerPropSanitize.layer) === JSON.stringify({ id: 'L2', name: 'Inherited Layer', visible: true, locked: false, stroke: '#000000', strokeWidth: 2, dash: 'solid' }),
   JSON.stringify(inheritedLayerPropSanitize));
 // 全図形が非表示レイヤーのときのエクスポートは安全に空
 await page.evaluate(() => {
@@ -7882,6 +9825,7 @@ const projectBoundaryInputReset = await page.evaluate(() => {
       localStorage.setItem('simplecad.autosave.v1', '{"shapes":');
       localStorage.removeItem('simplecad.autosave.backup.v1');
       localStorage.removeItem('simplecad.autosave.backup.meta.v1');
+      for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
       return window.SimpleCAD.reloadFromStore();
     }),
   };
@@ -7946,6 +9890,11 @@ const jsonLoadAtomicSafety = await page.evaluate(() => {
   const afterInvalid = window.SimpleCAD.dumpJSON();
   return { before, afterOptional, afterInvalid, optionalOk, optionalError, invalidThrew, invalidError };
 });
+const projectWithoutDynamicMeta = value => {
+  const copy = { ...(value || {}) };
+  delete copy.savedAt;
+  return copy;
+};
 check('JSON読込は壊れた任意プロパティを無視し必須不正時は既存プロジェクトを保つ',
   jsonLoadAtomicSafety.optionalOk === true &&
   jsonLoadAtomicSafety.afterOptional.shapes.length === 1 &&
@@ -7957,7 +9906,7 @@ check('JSON読込は壊れた任意プロパティを無視し必須不正時は
   JSON.stringify(jsonLoadAtomicSafety.afterOptional.style) === JSON.stringify(jsonLoadAtomicSafety.before.style) &&
   JSON.stringify(jsonLoadAtomicSafety.afterOptional.ui) === JSON.stringify(jsonLoadAtomicSafety.before.ui) &&
   jsonLoadAtomicSafety.invalidThrew === true &&
-  JSON.stringify(jsonLoadAtomicSafety.afterInvalid) === JSON.stringify(jsonLoadAtomicSafety.afterOptional),
+  JSON.stringify(projectWithoutDynamicMeta(jsonLoadAtomicSafety.afterInvalid)) === JSON.stringify(projectWithoutDynamicMeta(jsonLoadAtomicSafety.afterOptional)),
   JSON.stringify(jsonLoadAtomicSafety));
 
 // --- X: 設定(グリッド/スタイル)の永続化 ---
@@ -8315,10 +10264,13 @@ const autosaveFailure = await page.evaluate(() => {
     HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download, href: this.href }); };
     document.getElementById('autosaveDownload').click();
     const second = window.SimpleCAD.saveNow();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
     Storage.prototype.setItem = original;
     document.getElementById('autosaveRetry').click();
     const recoveredHidden = notice.hidden === true && notice.getAttribute('aria-hidden') === 'true';
-    return { first, second, recoveredHidden, failMsg, recoverMsg: toastEl.textContent, attempts, noticeState, downloads, revoked };
+    const recoveredDiagnostics = window.SimpleCAD.supportDiagnostics();
+    return { first, second, recoveredHidden, failMsg, recoverMsg: toastEl.textContent, attempts, noticeState, downloads, revoked, diagnostics, diagnosticsText, recoveredDiagnostics };
   } finally {
     Storage.prototype.setItem = original;
     HTMLAnchorElement.prototype.click = originalClick;
@@ -8335,16 +10287,33 @@ check('自動保存失敗時はfalseを返して退避通知を常駐表示す�
   autosaveFailure.noticeState.live === 'assertive' &&
   autosaveFailure.noticeState.text.includes('JSON保存') &&
   autosaveFailure.noticeState.downloadText === 'JSON保存' &&
-  autosaveFailure.noticeState.retryText === '再試行',
+  autosaveFailure.noticeState.retryText === '再試行' &&
+  autosaveFailure.diagnostics.localStorageWritable === false &&
+  autosaveFailure.diagnostics.localStorageProbeStatus === 'write_failed' &&
+  autosaveFailure.diagnostics.localStorageProbeName === 'QuotaExceededError' &&
+  autosaveFailure.diagnostics.localStorageProbeMessage.includes('quota exceeded') &&
+  autosaveFailure.diagnostics.autosaveFailurePending === true &&
+  Number.isFinite(Date.parse(autosaveFailure.diagnostics.autosaveFailureLastAt)) &&
+  autosaveFailure.diagnostics.autosaveFailureLastName === 'QuotaExceededError' &&
+  autosaveFailure.diagnostics.autosaveFailureLastMessage.includes('quota exceeded') &&
+  autosaveFailure.diagnosticsText.includes('Local storage probe status: write_failed') &&
+  autosaveFailure.diagnosticsText.includes('Local storage probe name: QuotaExceededError') &&
+  autosaveFailure.diagnosticsText.includes('Autosave failure last name: QuotaExceededError') &&
+  autosaveFailure.diagnosticsText.includes('Autosave failure last message: quota exceeded'),
   JSON.stringify(autosaveFailure));
 check('自動保存失敗通知からJSON退避を開始できる',
   autosaveFailure.downloads.length === 1 &&
-  autosaveFailure.downloads[0].name === 'drawing.json' &&
+  PROJECT_JSON_FILENAME_RE.test(autosaveFailure.downloads[0].name) &&
   autosaveFailure.downloads[0].href === 'blob:autosave-json' &&
   autosaveFailure.revoked.length === 0,
   JSON.stringify(autosaveFailure));
 check('自動保存が復旧すると再開を通知して退避通知を閉じる',
-  autosaveFailure.recoveredHidden === true && autosaveFailure.recoverMsg.includes('自動保存を再開'),
+  autosaveFailure.recoveredHidden === true &&
+  autosaveFailure.recoverMsg.includes('自動保存を再開') &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailurePending === false &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailureLastAt === '' &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailureLastName === '' &&
+  autosaveFailure.recoveredDiagnostics.autosaveFailureLastMessage === '',
   JSON.stringify(autosaveFailure));
 const saveNowCommitsOpenText = await page.evaluate(() => {
   const key = 'simplecad.autosave.v1';
@@ -8458,7 +10427,7 @@ const autosaveGetItemFailureSave = await page.evaluate(() => {
     window.SimpleCAD.addShape({ id: 'getFailSave', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000', strokeWidth: 1, fill: null });
     toastEl.textContent = '';
     Storage.prototype.getItem = function (itemKey) {
-      if (itemKey === key || itemKey === metaKey) {
+      if (itemKey === metaKey) {
         getAttempts++;
         throw new Error('getItem failed');
       }
@@ -8479,9 +10448,9 @@ const autosaveGetItemFailureSave = await page.evaluate(() => {
     Storage.prototype.getItem = originalGetItem;
   }
 });
-check('自動保存の既存データ取得が失敗しても新規保存は成功扱いで継続する',
+check('自動保存のメタ取得が失敗しても新規保存は成功扱いで継続する',
   autosaveGetItemFailureSave.ok === true &&
-  autosaveGetItemFailureSave.getAttempts >= 2 &&
+  autosaveGetItemFailureSave.getAttempts >= 1 &&
   autosaveGetItemFailureSave.storedId === 'getFailSave' &&
   !autosaveGetItemFailureSave.msg.includes('自動保存に失敗') &&
   autosaveGetItemFailureSave.noticeHidden === true,
@@ -8551,16 +10520,36 @@ const fileReadFailures = await page.evaluate(() => {
     const importMsg = toastEl.textContent;
     document.getElementById('imgInput').onchange({ target: fakeTarget(new File(['x'], 'bad.png', { type: 'image/png' })) });
     const imageMsg = toastEl.textContent;
+    const imageDiagnostics = window.SimpleCAD.supportDiagnostics();
+    const imageDiagnosticsText = window.SimpleCAD.supportDiagnosticsText(imageDiagnostics);
     window.FileReader = makeReader('abort');
     document.getElementById('fileInput').onchange({ target: fakeTarget(new File(['x'], 'abort.json', { type: 'application/json' })) });
     const abortMsg = toastEl.textContent;
-    return { jsonMsg, importMsg, imageMsg, abortMsg };
+    const abortDiagnostics = window.SimpleCAD.supportDiagnostics();
+    const abortDiagnosticsText = window.SimpleCAD.supportDiagnosticsText(abortDiagnostics);
+    return { jsonMsg, importMsg, imageMsg, abortMsg, imageDiagnostics, imageDiagnosticsText, abortDiagnostics, abortDiagnosticsText };
   } finally {
     window.FileReader = RealFileReader;
   }
 });
-check('ファイル読込失敗は用途別に通知される', fileReadFailures.jsonMsg.includes('読み込み失敗') && fileReadFailures.importMsg.includes('取り込み失敗') && fileReadFailures.imageMsg.includes('画像ファイルの読み取りに失敗'), JSON.stringify(fileReadFailures));
-check('ファイル読込中止も通知される', fileReadFailures.abortMsg.includes('読み込みを中止'), JSON.stringify(fileReadFailures));
+check('ファイル読込失敗は用途別に通知され診断へ直近失敗を残す',
+  fileReadFailures.jsonMsg.includes('読み込み失敗') &&
+  fileReadFailures.importMsg.includes('取り込み失敗') &&
+  fileReadFailures.imageMsg.includes('画像ファイルの読み取りに失敗') &&
+  Number.isFinite(Date.parse(fileReadFailures.imageDiagnostics.fileOperationFailureLastAt)) &&
+  fileReadFailures.imageDiagnostics.fileOperationFailureLastKind === 'image-import' &&
+  fileReadFailures.imageDiagnostics.fileOperationFailureLastName === 'FileReadError' &&
+  fileReadFailures.imageDiagnostics.fileOperationFailureLastMessage.includes('画像ファイルの読み取りに失敗') &&
+  fileReadFailures.imageDiagnosticsText.includes('File operation failure last kind: image-import'),
+  JSON.stringify(fileReadFailures));
+check('ファイル読込中止も通知され診断へ直近中止を残す',
+  fileReadFailures.abortMsg.includes('読み込みを中止') &&
+  Number.isFinite(Date.parse(fileReadFailures.abortDiagnostics.fileOperationFailureLastAt)) &&
+  fileReadFailures.abortDiagnostics.fileOperationFailureLastKind === 'json-load' &&
+  fileReadFailures.abortDiagnostics.fileOperationFailureLastName === 'FileReadAborted' &&
+  fileReadFailures.abortDiagnostics.fileOperationFailureLastMessage.includes('読み込みを中止') &&
+  fileReadFailures.abortDiagnosticsText.includes('File operation failure last kind: json-load'),
+  JSON.stringify(fileReadFailures));
 const fileReadBrokenErrorMessage = await page.evaluate(() => {
   const RealFileReader = window.FileReader;
   const toastEl = document.getElementById('toast');
@@ -9128,11 +11117,403 @@ check('JSON保存ボタンは未確定テキストを確定して保存内容へ
   jsonSaveButtonDataCapture.displayAfter === 'none' &&
   jsonSaveButtonDataCapture.text === 'JSON保存ボタン直前の未確定テキスト' &&
   jsonSaveButtonDataCapture.downloads.length === 1 &&
-  jsonSaveButtonDataCapture.downloads[0].name === 'drawing.json' &&
+  PROJECT_JSON_FILENAME_RE.test(jsonSaveButtonDataCapture.downloads[0].name) &&
   jsonSaveButtonDataCapture.downloads[0].href === 'blob:json-save-button-data-capture' &&
   jsonSaveButtonDataCapture.blobType === 'application/json' &&
   JSON.stringify(jsonSaveButtonDataCapture.revoked) === '["blob:json-save-button-data-capture"]',
   JSON.stringify(jsonSaveButtonDataCapture));
+const exportDownloadFilenames = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  window.SimpleCAD.addShape({ id: 'exportNameRect', type: 'rect', x: 0, y: 0, w: 32, h: 18, stroke: '#000', strokeWidth: 1, fill: null });
+  window.SimpleCAD.draw();
+  const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  let counter = 0;
+  try {
+    URL.createObjectURL = blob => {
+      counter++;
+      return `blob:export-download-name-${counter}-${blob && blob.type || 'unknown'}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    };
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    window.SimpleCAD.exportPNG();
+    document.querySelector('#exportMenu button[data-exp=dxf]').click();
+    document.querySelector('#exportMenu button[data-exp=pdf]').click();
+    for (let i = 0; i < 80 && (downloads.length < 4 || revoked.length < 4); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return { downloads, revoked };
+  } finally {
+    HTMLCanvasElement.prototype.toBlob = originalToBlob;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+const exportDownloadNames = exportDownloadFilenames.downloads.map(item => item.name);
+check('SVG/PNG/DXF/PDF書き出しは日時付きファイル名で保存する',
+  exportDownloadFilenames.downloads.length === 4 &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('svg').test(name)) &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('png').test(name)) &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('dxf').test(name)) &&
+  exportDownloadNames.some(name => EXPORT_FILENAME_RE('pdf').test(name)) &&
+  exportDownloadFilenames.revoked.length === 4,
+  JSON.stringify(exportDownloadFilenames));
+const sameSecondExportFilenames = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  window.SimpleCAD.addShape({ id: 'sameSecondRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+  const RealDate = window.Date;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  let tick = 0;
+  function FakeDate(...args) {
+    if (new.target) {
+      if (args.length) return new RealDate(...args);
+      return new RealDate(2026, 0, 2, 3, 4, 5, tick++);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(FakeDate, RealDate);
+  FakeDate.prototype = RealDate.prototype;
+  FakeDate.now = () => new RealDate(2026, 0, 2, 3, 4, 5, tick++).getTime();
+  FakeDate.parse = RealDate.parse;
+  FakeDate.UTC = RealDate.UTC;
+  try {
+    window.Date = FakeDate;
+    URL.createObjectURL = () => `blob:same-second-export-${downloads.length + 1}`;
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 2 || revoked.length < 2); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return { downloads, revoked };
+  } finally {
+    window.Date = RealDate;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('同じ秒内の連続書き出しでもミリ秒付きファイル名で衝突しない',
+  sameSecondExportFilenames.downloads.length === 2 &&
+  sameSecondExportFilenames.downloads.every(item => /^simplecad-20260102-030405-\d{3}\.svg$/.test(item.name)) &&
+  sameSecondExportFilenames.downloads[0].name !== sameSecondExportFilenames.downloads[1].name &&
+  sameSecondExportFilenames.revoked.length === 2,
+  JSON.stringify(sameSecondExportFilenames));
+const filenameDateConstructorFailure = await page.evaluate(async () => {
+  const RealDate = window.Date;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  function BrokenDefaultDate(...args) {
+    if (new.target) {
+      if (!args.length) throw new Error('support-private-date-constructor-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenDefaultDate, RealDate);
+  BrokenDefaultDate.prototype = RealDate.prototype;
+  BrokenDefaultDate.now = RealDate.now.bind(RealDate);
+  BrokenDefaultDate.parse = RealDate.parse;
+  BrokenDefaultDate.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenDefaultDate;
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:date-constructor-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'brokenDateFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    const supportTextOk = window.SimpleCAD.downloadSupportDiagnostics();
+    const supportJsonOk = window.SimpleCAD.downloadSupportDiagnosticsJson();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 4 || revoked.length < 4); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.supportTextOk = supportTextOk;
+    result.supportJsonOk = supportJsonOk;
+    result.savedAt = saveJson.savedAt;
+    result.blobTypes = blobs.map(blob => blob && blob.type);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+const filenameDateConstructorFailureNames = filenameDateConstructorFailure.downloads.map(item => item.name);
+check('保存/診断/書き出しファイル名はDateコンストラクタ故障下でも安全に決まる',
+  !filenameDateConstructorFailure.error &&
+  filenameDateConstructorFailure.supportTextOk === true &&
+  filenameDateConstructorFailure.supportJsonOk === true &&
+  filenameDateConstructorFailure.downloads.length === 4 &&
+  filenameDateConstructorFailureNames.some(name => PROJECT_JSON_FILENAME_RE.test(name)) &&
+  filenameDateConstructorFailureNames.some(name => SUPPORT_DIAGNOSTICS_FILENAME_RE.test(name)) &&
+  filenameDateConstructorFailureNames.some(name => SUPPORT_DIAGNOSTICS_JSON_FILENAME_RE.test(name)) &&
+  filenameDateConstructorFailureNames.some(name => EXPORT_FILENAME_RE('svg').test(name)) &&
+  Number.isFinite(Date.parse(filenameDateConstructorFailure.savedAt)) &&
+  filenameDateConstructorFailure.revoked.length === 4 &&
+  !JSON.stringify(filenameDateConstructorFailure).includes('support-private-date-constructor-secret'),
+  JSON.stringify(filenameDateConstructorFailure));
+const filenameFullDateConstructionFailure = await page.evaluate(async () => {
+  const RealDate = window.Date;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  function BrokenDateConstruction(...args) {
+    if (new.target) throw new Error('support-private-date-construction-filename-secret');
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenDateConstruction, RealDate);
+  BrokenDateConstruction.prototype = RealDate.prototype;
+  BrokenDateConstruction.now = () => 'support-private-date-construction-filename-now-secret';
+  BrokenDateConstruction.parse = RealDate.parse;
+  BrokenDateConstruction.UTC = RealDate.UTC;
+  try {
+    window.Date = BrokenDateConstruction;
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:full-date-construction-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'fullDateBrokenFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    const supportTextOk = window.SimpleCAD.downloadSupportDiagnostics();
+    const supportJsonOk = window.SimpleCAD.downloadSupportDiagnosticsJson();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 4 || revoked.length < 4); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.supportTextOk = supportTextOk;
+    result.supportJsonOk = supportJsonOk;
+    result.savedAt = saveJson.savedAt || '';
+    result.blobTypes = blobs.map(blob => blob && blob.type);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+const filenameFullDateConstructionFailureNames = filenameFullDateConstructionFailure.downloads.map(item => item.name);
+check('Dateコンストラクタが全て使えなくても保存/診断/書き出しファイル名は安定時刻へ落ちる',
+  !filenameFullDateConstructionFailure.error &&
+  filenameFullDateConstructionFailure.supportTextOk === true &&
+  filenameFullDateConstructionFailure.supportJsonOk === true &&
+  filenameFullDateConstructionFailure.downloads.length === 4 &&
+  filenameFullDateConstructionFailureNames.includes('simplecad-19700101-000000-000.json') &&
+  filenameFullDateConstructionFailureNames.includes('simplecad-19700101-000000-000.svg') &&
+  filenameFullDateConstructionFailureNames.some(name => /^simplecad-scd-19700101-000000-000-[a-z0-9]{7}-support\.txt$/.test(name)) &&
+  filenameFullDateConstructionFailureNames.some(name => /^simplecad-scd-19700101-000000-000-[a-z0-9]{7}-support\.json$/.test(name)) &&
+  filenameFullDateConstructionFailure.savedAt === '1970-01-01T00:00:00.000Z' &&
+  filenameFullDateConstructionFailure.revoked.length === 4 &&
+  !JSON.stringify(filenameFullDateConstructionFailure).includes('support-private-date-construction-filename-secret') &&
+  !JSON.stringify(filenameFullDateConstructionFailure).includes('support-private-date-construction-filename-now-secret'),
+  JSON.stringify(filenameFullDateConstructionFailure));
+const filenameLocalDateGetterFailure = await page.evaluate(async () => {
+  const originalGetFullYear = Date.prototype.getFullYear;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  try {
+    Date.prototype.getFullYear = function () { return 'support-private-local-date-getter-secret'; };
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:local-date-getter-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'brokenLocalGetterFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 2 || revoked.length < 2); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.savedAt = saveJson.savedAt || '';
+    result.blobTypes = blobs.map(blob => blob && blob.type);
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getFullYear = originalGetFullYear;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+check('ローカルDate getterが不正値を返しても保存/書き出しファイル名へ採用しない',
+  !filenameLocalDateGetterFailure.error &&
+  filenameLocalDateGetterFailure.downloads.length === 2 &&
+  filenameLocalDateGetterFailure.downloads.some(item => item.name === 'simplecad-project.json') &&
+  filenameLocalDateGetterFailure.downloads.some(item => item.name === 'simplecad-project.svg') &&
+  Number.isFinite(Date.parse(filenameLocalDateGetterFailure.savedAt)) &&
+  filenameLocalDateGetterFailure.revoked.length === 2 &&
+  !JSON.stringify(filenameLocalDateGetterFailure).includes('support-private-local-date-getter-secret'),
+  JSON.stringify(filenameLocalDateGetterFailure));
+const filenameGetTimeFailure = await page.evaluate(async () => {
+  const originalGetTime = Date.prototype.getTime;
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const revoked = [];
+  const blobs = [];
+  const result = {};
+  try {
+    Date.prototype.getTime = function () { return 'support-private-date-gettime-secret'; };
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return `blob:gettime-filename-${blobs.length}`;
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'brokenGetTimeFilenameRect', type: 'rect', x: 0, y: 0, w: 20, h: 12, stroke: '#000', strokeWidth: 1, fill: null });
+    document.getElementById('btnSave').click();
+    document.querySelector('#exportMenu button[data-exp=svg]').click();
+    for (let i = 0; i < 80 && (downloads.length < 2 || revoked.length < 2); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const saveRaw = blobs[0] && typeof blobs[0].text === 'function' ? await blobs[0].text() : '';
+    const saveJson = saveRaw ? JSON.parse(saveRaw) : {};
+    result.downloads = downloads;
+    result.revoked = revoked;
+    result.savedAt = saveJson.savedAt || '';
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getTime = originalGetTime;
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+  return result;
+});
+check('Date.getTimeが不正値を返しても保存/書き出しファイル名は日時付きにできる',
+  !filenameGetTimeFailure.error &&
+  filenameGetTimeFailure.downloads.length === 2 &&
+  filenameGetTimeFailure.downloads.some(item => PROJECT_JSON_FILENAME_RE.test(item.name)) &&
+  filenameGetTimeFailure.downloads.some(item => EXPORT_FILENAME_RE('svg').test(item.name)) &&
+  filenameGetTimeFailure.downloads.every(item => !/^simplecad-project\./.test(item.name)) &&
+  Number.isFinite(Date.parse(filenameGetTimeFailure.savedAt)) &&
+  filenameGetTimeFailure.revoked.length === 2 &&
+  !JSON.stringify(filenameGetTimeFailure).includes('support-private-date-gettime-secret'),
+  JSON.stringify(filenameGetTimeFailure));
+const pngExportProvenance = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  window.SimpleCAD.addShape({ id: 'pngProvenanceRect', type: 'rect', x: 0, y: 0, w: 28, h: 18, stroke: '#000', strokeWidth: 1, fill: null });
+  window.SimpleCAD.draw();
+  const originalClick = HTMLAnchorElement.prototype.click;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const downloads = [];
+  const blobs = [];
+  const revoked = [];
+  try {
+    URL.createObjectURL = blob => {
+      blobs.push(blob);
+      return 'blob:png-export-provenance';
+    };
+    URL.revokeObjectURL = url => { revoked.push(url); };
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push({ name: this.download, href: this.href });
+    };
+    window.SimpleCAD.exportPNG();
+    for (let i = 0; i < 80 && (downloads.length < 1 || revoked.length < 1); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const blob = blobs[0];
+    const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
+    const text = new TextDecoder('latin1').decode(bytes);
+    return {
+      downloads,
+      revoked,
+      type: blob && blob.type,
+      size: blob && blob.size,
+      hasPngSignature: bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71,
+      hasSoftware: text.includes('Software\0SimpleCAD 1.0.0'),
+      hasSource: text.includes('Source\0https://machaniconico.github.io/simple-cad/'),
+      hasCreationTime: /Creation Time\0\d{4}-\d{2}-\d{2}T/.test(text),
+    };
+  } finally {
+    HTMLAnchorElement.prototype.click = originalClick;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});
+check('PNG書き出しはtEXtチャンクに出所メタデータを含む',
+  pngExportProvenance.downloads.length === 1 &&
+  EXPORT_FILENAME_RE('png').test(pngExportProvenance.downloads[0].name) &&
+  pngExportProvenance.revoked.length === 1 &&
+  pngExportProvenance.type === 'image/png' &&
+  pngExportProvenance.size > 100 &&
+  pngExportProvenance.hasPngSignature === true &&
+  pngExportProvenance.hasSoftware === true &&
+  pngExportProvenance.hasSource === true &&
+  pngExportProvenance.hasCreationTime === true,
+  JSON.stringify(pngExportProvenance));
 const typedTextExportDataCapture = await page.evaluate(async () => {
   const cv = document.getElementById('cv');
   const r = cv.getBoundingClientRect();
@@ -9968,7 +12349,7 @@ const oversizedFileReject = await page.evaluate(() => {
       this.readAsText = () => { readCalls++; };
       this.readAsDataURL = () => { readCalls++; };
     };
-    const jsonTarget = fakeTarget({ name: 'huge.json', type: 'application/json', size: 6000001 });
+    const jsonTarget = fakeTarget({ name: 'huge.json', type: 'application/json', size: 16000001 });
     document.getElementById('fileInput').onchange({ target: jsonTarget });
     const jsonMsg = toastEl.textContent;
     const importTarget = fakeTarget({ name: 'huge.svg', type: 'image/svg+xml', size: 5000001 });
@@ -10054,6 +12435,7 @@ const corruptAutosave = await page.evaluate(() => {
   localStorage.removeItem(backupKey);
   localStorage.removeItem(backupMetaKey);
   localStorage.removeItem(corruptKey);
+  for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
   const restored = window.SimpleCAD.reloadFromStore();
   const backup = JSON.parse(localStorage.getItem(corruptKey) || '{}');
   const result = {
@@ -10096,6 +12478,7 @@ const unsupportedAutosaveMetadata = await page.evaluate(() => {
   localStorage.removeItem(backupKey);
   localStorage.removeItem(backupMetaKey);
   localStorage.removeItem(corruptKey);
+  for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
   const restored = window.SimpleCAD.reloadFromStore();
   const corrupt = JSON.parse(localStorage.getItem(corruptKey) || '{}');
   const result = {
@@ -10146,6 +12529,7 @@ const autosaveBrokenErrorMessage = await page.evaluate(() => {
       return originalGetItem.call(this, itemKey);
     };
     try {
+      for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
       restored = window.SimpleCAD.reloadFromStore();
     } catch (e) {
       threw = true;
@@ -10182,6 +12566,7 @@ const hugeCorruptAutosave = await page.evaluate(() => {
   localStorage.removeItem(backupKey);
   localStorage.removeItem(backupMetaKey);
   localStorage.removeItem(corruptKey);
+  for (const k of ['simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1', 'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1']) localStorage.removeItem(k);
   const restored = window.SimpleCAD.reloadFromStore();
   const backup = JSON.parse(localStorage.getItem(corruptKey) || '{}');
   const result = {
@@ -10271,6 +12656,385 @@ check('バックアップ復旧は保存時刻を通知し通常メタデータ�
   autosaveBackupRecovery.activeSavedAt === autosaveBackupRecovery.backupSavedAt &&
   /\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}/.test(autosaveBackupRecovery.msg),
   JSON.stringify(autosaveBackupRecovery));
+const autosaveBackupRecoveryBrokenDateParse = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalParse = Date.parse;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateParseBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  let restored = null;
+  const result = {};
+  try {
+    Date.parse = function () { throw new Error('support-private-date-parse-secret'); };
+    restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.restored = restored;
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.parse = originalParse;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はDate.parse故障下でも保存時刻メタデータを使える',
+  !autosaveBackupRecoveryBrokenDateParse.error &&
+  autosaveBackupRecoveryBrokenDateParse.restored === true &&
+  autosaveBackupRecoveryBrokenDateParse.activeId === 'dateParseBackup' &&
+  autosaveBackupRecoveryBrokenDateParse.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenDateParse.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenDateParse.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenDateParse).includes('support-private-date-parse-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenDateParse));
+const autosaveBackupRecoveryBrokenStringDate = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const RealDate = window.Date;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateStringBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  function BrokenStringDate(...args) {
+    if (new.target) {
+      if (typeof args[0] === 'string') throw new Error('support-private-date-string-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenStringDate, RealDate);
+  BrokenStringDate.prototype = RealDate.prototype;
+  BrokenStringDate.now = RealDate.now.bind(RealDate);
+  BrokenStringDate.parse = RealDate.parse;
+  BrokenStringDate.UTC = RealDate.UTC;
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    window.Date = BrokenStringDate;
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧は文字列Dateコンストラクタ故障下でも保存時刻メタデータを使える',
+  !autosaveBackupRecoveryBrokenStringDate.error &&
+  autosaveBackupRecoveryBrokenStringDate.restored === true &&
+  autosaveBackupRecoveryBrokenStringDate.activeId === 'dateStringBackup' &&
+  autosaveBackupRecoveryBrokenStringDate.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenStringDate.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenStringDate.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenStringDate).includes('support-private-date-string-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenStringDate));
+const autosaveBackupRecoveryBrokenDateUtc = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalUtc = Date.UTC;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateUtcBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    Date.UTC = function () { return 0; };
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.UTC = originalUtc;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はDate.UTC故障下でも保存時刻表示を誤らない',
+  !autosaveBackupRecoveryBrokenDateUtc.error &&
+  autosaveBackupRecoveryBrokenDateUtc.restored === true &&
+  autosaveBackupRecoveryBrokenDateUtc.activeId === 'dateUtcBackup' &&
+  autosaveBackupRecoveryBrokenDateUtc.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenDateUtc.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenDateUtc.msg.includes('自動保存バックアップから復元') &&
+  !autosaveBackupRecoveryBrokenDateUtc.msg.includes('1970') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenDateUtc).includes('support-private-date-utc-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenDateUtc));
+const autosaveBackupRecoveryBrokenGetTime = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalGetTime = Date.prototype.getTime;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'dateGetTimeBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    Date.prototype.getTime = function () { return 'support-private-date-gettime-secret'; };
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getTime = originalGetTime;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はDate.getTime故障下でも保存時刻表示を誤らない',
+  !autosaveBackupRecoveryBrokenGetTime.error &&
+  autosaveBackupRecoveryBrokenGetTime.restored === true &&
+  autosaveBackupRecoveryBrokenGetTime.activeId === 'dateGetTimeBackup' &&
+  autosaveBackupRecoveryBrokenGetTime.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenGetTime.msg.includes('2024/02/03') &&
+  /\d{2}:\d{2}/.test(autosaveBackupRecoveryBrokenGetTime.msg) &&
+  autosaveBackupRecoveryBrokenGetTime.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenGetTime).includes('support-private-date-gettime-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenGetTime));
+const autosaveBackupRecoveryBrokenLocalDateGetter = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const originalGetFullYear = Date.prototype.getFullYear;
+  const savedAt = '2024-02-03T04:05:06.000Z';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'localGetterBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    Date.prototype.getFullYear = function () { return 'support-private-local-date-getter-secret'; };
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    const activeMeta = JSON.parse(localStorage.getItem(metaKey) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeSavedAt = activeMeta.savedAt;
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    Date.prototype.getFullYear = originalGetFullYear;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('バックアップ復旧はローカルDate getter故障下でも保存時刻表示を誤らない',
+  !autosaveBackupRecoveryBrokenLocalDateGetter.error &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.restored === true &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.activeId === 'localGetterBackup' &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.activeSavedAt === '2024-02-03T04:05:06.000Z' &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.msg.includes('2024/02/03') &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.msg.includes('04:05') &&
+  autosaveBackupRecoveryBrokenLocalDateGetter.msg.includes('自動保存バックアップから復元') &&
+  !JSON.stringify(autosaveBackupRecoveryBrokenLocalDateGetter).includes('support-private-local-date-getter-secret'),
+  JSON.stringify(autosaveBackupRecoveryBrokenLocalDateGetter));
+const autosaveBackupRejectsInvalidSavedAtBrokenStringDate = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const RealDate = window.Date;
+  const invalidSavedAt = 'support-private-invalid-date-string';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'invalidSavedAtBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  function BrokenStringDate(...args) {
+    if (new.target) {
+      if (typeof args[0] === 'string') throw new Error('support-private-date-string-secret');
+      return new RealDate(...args);
+    }
+    return RealDate(...args);
+  }
+  Object.setPrototypeOf(BrokenStringDate, RealDate);
+  BrokenStringDate.prototype = RealDate.prototype;
+  BrokenStringDate.now = RealDate.now.bind(RealDate);
+  BrokenStringDate.parse = RealDate.parse;
+  BrokenStringDate.UTC = RealDate.UTC;
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({ savedAt: invalidSavedAt, bytes: backupRaw.length }));
+  localStorage.removeItem(corruptKey);
+  const result = {};
+  try {
+    window.Date = BrokenStringDate;
+    result.restored = window.SimpleCAD.reloadFromStore();
+    const active = JSON.parse(localStorage.getItem(key) || '{}');
+    result.activeId = active.shapes && active.shapes[0] && active.shapes[0].id;
+    result.activeMetaRaw = localStorage.getItem(metaKey);
+    result.msg = document.getElementById('toast').textContent;
+  } catch (e) {
+    result.error = String(e && e.message || e);
+  } finally {
+    window.Date = RealDate;
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    localStorage.removeItem(backupKey);
+    localStorage.removeItem(backupMetaKey);
+    localStorage.removeItem(corruptKey);
+  }
+  return result;
+});
+check('不正なバックアップ保存時刻はDate故障下でも現在時刻扱いで採用しない',
+  !autosaveBackupRejectsInvalidSavedAtBrokenStringDate.error &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.restored === true &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.activeId === 'invalidSavedAtBackup' &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.activeMetaRaw === null &&
+  autosaveBackupRejectsInvalidSavedAtBrokenStringDate.msg.includes('直前の自動保存バックアップ') &&
+  !JSON.stringify(autosaveBackupRejectsInvalidSavedAtBrokenStringDate).includes('support-private-invalid-date-string') &&
+  !JSON.stringify(autosaveBackupRejectsInvalidSavedAtBrokenStringDate).includes('support-private-date-string-secret'),
+  JSON.stringify(autosaveBackupRejectsInvalidSavedAtBrokenStringDate));
+const autosaveBackupRejectsImpossibleSavedAt = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKey = 'simplecad.autosave.backup.v1';
+  const backupMetaKey = 'simplecad.autosave.backup.meta.v1';
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const backupRaw = JSON.stringify({
+    format: 'simplecad.project',
+    units: 'mm',
+    version: 1,
+    shapes: [{ id: 'impossibleSavedAtBackup', type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+    layers: [{ id: 'L1', name: 'レイヤー1' }],
+    activeLayer: 'L1',
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.removeItem(metaKey);
+  localStorage.setItem(backupKey, backupRaw);
+  localStorage.setItem(backupMetaKey, JSON.stringify({
+    savedAt: '2024-02-30T04:05:06.000Z',
+    bytes: backupRaw.length,
+  }));
+  localStorage.removeItem(corruptKey);
+  const restored = window.SimpleCAD.reloadFromStore();
+  const active = JSON.parse(localStorage.getItem(key) || '{}');
+  const result = {
+    restored,
+    activeId: active.shapes && active.shapes[0] && active.shapes[0].id,
+    activeMetaRaw: localStorage.getItem(metaKey),
+    msg: document.getElementById('toast').textContent,
+  };
+  localStorage.removeItem(key);
+  localStorage.removeItem(metaKey);
+  localStorage.removeItem(backupKey);
+  localStorage.removeItem(backupMetaKey);
+  localStorage.removeItem(corruptKey);
+  return result;
+});
+check('不可能なバックアップ保存時刻はブラウザ日付丸めで採用しない',
+  autosaveBackupRejectsImpossibleSavedAt.restored === true &&
+  autosaveBackupRejectsImpossibleSavedAt.activeId === 'impossibleSavedAtBackup' &&
+  autosaveBackupRejectsImpossibleSavedAt.activeMetaRaw === null &&
+  autosaveBackupRejectsImpossibleSavedAt.msg.includes('直前の自動保存バックアップ') &&
+  !autosaveBackupRejectsImpossibleSavedAt.msg.includes('2024/03') &&
+  !JSON.stringify(autosaveBackupRejectsImpossibleSavedAt).includes('2024-02-30'),
+  JSON.stringify(autosaveBackupRejectsImpossibleSavedAt));
 check('バックアップ復旧後の正常保存は古い隔離記録を消す',
   autosaveBackupRecovery.savedAfterRestore === true &&
   autosaveBackupRecovery.corruptAfterSave === null,
@@ -10321,6 +13085,76 @@ check('本文長が一致しないバックアップメタデータは復旧時�
   autosaveBackupRejectsStaleMetaBytes.msg.includes('直前の自動保存バックアップ') &&
   !autosaveBackupRejectsStaleMetaBytes.msg.includes('1999'),
   JSON.stringify(autosaveBackupRejectsStaleMetaBytes));
+
+const autosaveBackupGenerationRecovery = await page.evaluate(() => {
+  const key = 'simplecad.autosave.v1';
+  const metaKey = 'simplecad.autosave.meta.v1';
+  const backupKeys = [
+    'simplecad.autosave.backup.v1',
+    'simplecad.autosave.backup.2.v1',
+    'simplecad.autosave.backup.3.v1',
+  ];
+  const backupMetaKeys = [
+    'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.meta.v1',
+  ];
+  const corruptKey = 'simplecad.autosave.corrupt.v1';
+  const clean = () => {
+    localStorage.removeItem(key);
+    localStorage.removeItem(metaKey);
+    backupKeys.forEach(k => localStorage.removeItem(k));
+    backupMetaKeys.forEach(k => localStorage.removeItem(k));
+    localStorage.removeItem(corruptKey);
+  };
+  const loadOne = id => {
+    window.SimpleCAD.loadJSON({
+      shapes: [{ id, type: 'rect', x: 1, y: 2, w: 3, h: 4, stroke: '#000000', strokeWidth: 1, fill: null }],
+      layers: [{ id: 'L1', name: 'レイヤー1' }],
+      activeLayer: 'L1',
+    });
+    return window.SimpleCAD.saveNow();
+  };
+  clean();
+  const saves = [loadOne('gen1'), loadOne('gen2'), loadOne('gen3'), loadOne('gen4')];
+  const before = backupKeys.map(k => {
+    const raw = localStorage.getItem(k);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed.shapes && parsed.shapes[0] && parsed.shapes[0].id;
+  });
+  localStorage.setItem(key, '{"shapes":');
+  localStorage.setItem(backupKeys[0], '{"shapes":');
+  localStorage.removeItem(backupMetaKeys[1]);
+  const restored = window.SimpleCAD.reloadFromStore();
+  const active = JSON.parse(localStorage.getItem(key) || '{}');
+  const corrupt = JSON.parse(localStorage.getItem(corruptKey) || '{}');
+  const result = {
+    saves,
+    before,
+    restored,
+    activeId: active.shapes && active.shapes[0] && active.shapes[0].id,
+    count: window.SimpleCAD.shapeCount(),
+    backup1Active: localStorage.getItem(backupKeys[0]),
+    backup2StillStored: !!localStorage.getItem(backupKeys[1]),
+    corruptPrimaryRaw: corrupt.raw,
+    corruptBackupRaw: corrupt.backupRaw,
+    msg: document.getElementById('toast').textContent,
+  };
+  clean();
+  return result;
+});
+check('自動保存バックアップは最大3世代を保持し直前世代が壊れても古い正常世代から復旧する',
+  autosaveBackupGenerationRecovery.saves.every(Boolean) &&
+  JSON.stringify(autosaveBackupGenerationRecovery.before) === JSON.stringify(['gen3', 'gen2', 'gen1']) &&
+  autosaveBackupGenerationRecovery.restored === true &&
+  autosaveBackupGenerationRecovery.activeId === 'gen2' &&
+  autosaveBackupGenerationRecovery.count === 1 &&
+  autosaveBackupGenerationRecovery.backup1Active === null &&
+  autosaveBackupGenerationRecovery.backup2StillStored === true &&
+  autosaveBackupGenerationRecovery.corruptPrimaryRaw === '{"shapes":' &&
+  autosaveBackupGenerationRecovery.corruptBackupRaw === '{"shapes":' &&
+  autosaveBackupGenerationRecovery.msg.includes('2世代前の自動保存バックアップ'),
+  JSON.stringify(autosaveBackupGenerationRecovery));
 
 const autosaveBackupPromotionFailure = await page.evaluate(() => {
   const key = 'simplecad.autosave.v1';
@@ -10566,6 +13400,7 @@ const autosaveSkipsCorruptPrimaryBackup = await page.evaluate(() => {
   });
   window.SimpleCAD.saveNow();
   localStorage.setItem(key, '{"shapes":');
+  window.SimpleCAD.storageAPI.syncBase();
   window.SimpleCAD.loadJSON({
     shapes: [{ id: 'good3', type: 'rect', x: 21, y: 22, w: 23, h: 24, stroke: '#000000', strokeWidth: 1, fill: null }],
     layers: [{ id: 'L1', name: 'レイヤー1' }],
@@ -10627,6 +13462,7 @@ const autosaveSkipsUnsupportedPrimaryBackup = await page.evaluate(() => {
     activeLayer: 'L1',
   });
   localStorage.setItem(key, unsupportedRaw);
+  window.SimpleCAD.storageAPI.syncBase();
   window.SimpleCAD.loadJSON({
     shapes: [{ id: 'good3', type: 'rect', x: 21, y: 22, w: 23, h: 24, stroke: '#000000', strokeWidth: 1, fill: null }],
     layers: [{ id: 'L1', name: 'レイヤー1' }],
@@ -13427,10 +16263,10 @@ const oversizedSingleHistory = await page.evaluate(() => {
   window.SimpleCAD.clearAll();
   return { before, after, count };
 });
-check('単一で履歴文字量上限を超えるスナップショットは保持しない',
+check('単一で履歴文字量上限を超えるスナップショットは最新の1件だけ保持する',
   oversizedSingleHistory.count === 3 &&
   oversizedSingleHistory.before.undoChars <= oversizedSingleHistory.before.maxChars &&
-  oversizedSingleHistory.after.undoChars <= oversizedSingleHistory.after.maxChars,
+  oversizedSingleHistory.after.undo === 1 && oversizedSingleHistory.after.undoChars > oversizedSingleHistory.after.maxChars,
   JSON.stringify(oversizedSingleHistory));
 const historyPrototypeMethodRecoveryErrorsBefore = consoleErrors.length;
 const historyPrototypeMethodRecovery = await page.evaluate(() => {
@@ -14520,6 +17356,7 @@ const exportArrayMethodRecovery = await page.evaluate(() => {
     const dxf = window.SimpleCAD.buildDXF();
     result.ok = true;
     result.svgPolylineCount = countNeedle(svg, '<polyline');
+    result.svgArcPathCount = countNeedle(svg, ' A ');
     result.svgHasPolygon = svg.indexOf('<polygon') !== -1;
     result.svgHasTspan = svg.indexOf('<tspan') !== -1 && svg.indexOf('A\tB') !== -1 && svg.indexOf('C') !== -1;
     result.svgHasBadNumber = /(?:NaN|Infinity)/.test(svg);
@@ -14541,7 +17378,7 @@ const exportArrayMethodRecovery = await page.evaluate(() => {
 const exportArrayMethodRecoveryErrors = consoleErrors.slice(exportArrayMethodRecoveryErrorsBefore);
 check('配列map/some/every全面破損下でもSVG/DXF書き出しを継続する',
   exportArrayMethodRecovery.ok === true &&
-  exportArrayMethodRecovery.svgPolylineCount >= 2 &&
+  exportArrayMethodRecovery.svgPolylineCount >= 1 && exportArrayMethodRecovery.svgArcPathCount >= 1 && // 円弧はpathのAコマンド
   exportArrayMethodRecovery.svgHasPolygon === true &&
   exportArrayMethodRecovery.svgHasTspan === true &&
   exportArrayMethodRecovery.svgHasBadNumber === false &&
@@ -16125,10 +18962,14 @@ const pngTimeoutFailureMsg = await page.evaluate(() => new Promise(resolve => {
     URL.revokeObjectURL = url => { revoked.push(url); };
     HTMLAnchorElement.prototype.click = function () { throw new Error('click failed'); };
     document.querySelector('#exportMenu button[data-exp=svg]').click();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
     return {
       msg: document.getElementById('toast').textContent,
       revoked,
       anchors: document.querySelectorAll('a[download]').length,
+      diagnostics,
+      diagnosticsText,
     };
   } finally {
     HTMLAnchorElement.prototype.click = originalClick;
@@ -16139,7 +18980,13 @@ const pngTimeoutFailureMsg = await page.evaluate(() => new Promise(resolve => {
 check('ダウンロード開始失敗時は通知し生成済みURLとアンカーを後始末する',
   downloadClickFailure.msg.includes('書き出しに失敗') &&
   JSON.stringify(downloadClickFailure.revoked) === '["blob:test-download-failure"]' &&
-  downloadClickFailure.anchors === 0,
+  downloadClickFailure.anchors === 0 &&
+  Number.isFinite(Date.parse(downloadClickFailure.diagnostics.downloadFailureLastAt)) &&
+  downloadClickFailure.diagnostics.downloadFailureLastKind === 'svg' &&
+  downloadClickFailure.diagnostics.downloadFailureLastName === 'Error' &&
+  downloadClickFailure.diagnostics.downloadFailureLastMessage.includes('click failed') &&
+  downloadClickFailure.diagnosticsText.includes('Download failure last kind: svg') &&
+  downloadClickFailure.diagnosticsText.includes('Download failure last message: click failed'),
   JSON.stringify(downloadClickFailure));
 const saveDownloadClickFailure = await page.evaluate(() => {
   window.SimpleCAD.clearAll();
@@ -16153,10 +19000,14 @@ const saveDownloadClickFailure = await page.evaluate(() => {
     URL.revokeObjectURL = url => { revoked.push(url); };
     HTMLAnchorElement.prototype.click = function () { throw new Error('click failed'); };
     document.getElementById('btnSave').click();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
     return {
       msg: document.getElementById('toast').textContent,
       revoked,
       anchors: document.querySelectorAll('a[download]').length,
+      diagnostics,
+      diagnosticsText,
     };
   } finally {
     HTMLAnchorElement.prototype.click = originalClick;
@@ -16167,7 +19018,13 @@ const saveDownloadClickFailure = await page.evaluate(() => {
 check('JSON保存のダウンロード開始失敗は保存用メッセージで通知する',
   saveDownloadClickFailure.msg.includes('保存に失敗') &&
   JSON.stringify(saveDownloadClickFailure.revoked) === '["blob:test-save-download-failure"]' &&
-  saveDownloadClickFailure.anchors === 0,
+  saveDownloadClickFailure.anchors === 0 &&
+  Number.isFinite(Date.parse(saveDownloadClickFailure.diagnostics.downloadFailureLastAt)) &&
+  saveDownloadClickFailure.diagnostics.downloadFailureLastKind === 'project-json' &&
+  saveDownloadClickFailure.diagnostics.downloadFailureLastName === 'Error' &&
+  saveDownloadClickFailure.diagnostics.downloadFailureLastMessage.includes('click failed') &&
+  saveDownloadClickFailure.diagnosticsText.includes('Download failure last kind: project-json') &&
+  saveDownloadClickFailure.diagnosticsText.includes('Download failure last message: click failed'),
   JSON.stringify(saveDownloadClickFailure));
 const downloadUrlCreationFailure = await page.evaluate(() => {
   const originalClick = HTMLAnchorElement.prototype.click;
@@ -16968,9 +19825,9 @@ const hitOn = await page.evaluate(() => !!window.SimpleCAD.hitTest(160, 100));
 const hitOff = await page.evaluate(() => !!window.SimpleCAD.hitTest(40, 100));
 check('円弧は弧上でヒットする', hitOn === true);
 check('円弧は範囲外ではヒットしない', hitOff === false);
-// SVG/DXFに点列で出力
+// SVGはpathのAコマンド、DXFはARCで出力
 const svgArc = await page.evaluate(() => window.SimpleCAD.buildSVGString());
-check('円弧がSVGにpolylineで出力', svgArc.includes('<polyline'), '');
+check('円弧がSVGにpathの円弧コマンド(A)で出力', /<path d="M [^"]* A /.test(svgArc), '');
 const dxfArc = await page.evaluate(() => window.SimpleCAD.buildDXF());
 check('円弧がDXFにARCで出力されNaN無し', dxfArc.includes('ARC') && !dxfArc.includes('NaN'), '');
 // 保存読込で復元
@@ -16990,14 +19847,14 @@ await page.evaluate(() => {
 const arcInfo = await page.evaluate(() => document.getElementById('npInfo')?.textContent || '');
 // 300°の弧長 = 10 * (300*π/180) ≈ 52.4
 check('a1<a0の弧長が長い側(≈52)で計算', /5[0-9]\./.test(arcInfo) || arcInfo.includes('52'), arcInfo);
-// SVGのpolyline点数が多い(>30点 ≈ 300°/(π/32))
+// SVGの円弧は長い側(300°)を90°以下のA区間4つで出力
 const svgAx = await page.evaluate(() => window.SimpleCAD.buildSVGString());
 const ptsCount = await page.evaluate(() => {
   const svg = window.SimpleCAD.buildSVGString();
-  const m = svg.match(/points="([^"]*)"/);
-  return m ? m[1].trim().split(/\s+/).length : 0;
+  const m = svg.match(/<path d="([^"]*)"/);
+  return m ? (m[1].match(/ A /g) || []).length : 0;
 });
-check('a1<a0でSVGサンプル点が長い側相当(>30)', ptsCount > 30, 'pts=' + ptsCount);
+check('a1<a0でSVG円弧が長い側(300°=90°以下のA区間4つ)で出力', ptsCount === 4, 'arcs=' + ptsCount);
 // 回転arc: SVGに二重回転(g transform)が付かない
 await page.evaluate(() => { window.SimpleCAD.state.shapes[0].rot = Math.PI / 6; window.SimpleCAD.draw(); });
 const svgRot = await page.evaluate(() => window.SimpleCAD.buildSVGString());
@@ -17172,8 +20029,10 @@ const fullscreenFailureNotifications = await page.evaluate(async () => {
     btn.click();
     await new Promise(resolve => setTimeout(resolve, 20));
     const rejectedExit = toastEl.textContent;
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
 
-    return { syncRequest, unsupportedRequest, rejectedExit };
+    return { syncRequest, unsupportedRequest, rejectedExit, diagnostics, diagnosticsText };
   } finally {
     while (restore.length) restore.pop()();
   }
@@ -17184,6 +20043,11 @@ check('全画面API失敗/非対応時は落とさず用途別に通知する',
   fullscreenFailureNotifications.syncRequest.includes('全画面表示に失敗') &&
   fullscreenFailureNotifications.unsupportedRequest.includes('全画面表示に対応') &&
   fullscreenFailureNotifications.rejectedExit.includes('全画面解除に失敗') &&
+  Number.isFinite(Date.parse(fullscreenFailureNotifications.diagnostics.fullscreenFailureLastAt)) &&
+  fullscreenFailureNotifications.diagnostics.fullscreenFailureLastKind === 'exit' &&
+  fullscreenFailureNotifications.diagnostics.fullscreenFailureLastName === 'Error' &&
+  fullscreenFailureNotifications.diagnostics.fullscreenFailureLastMessage.includes('exit failed') &&
+  fullscreenFailureNotifications.diagnosticsText.includes('Fullscreen failure last kind: exit') &&
   fullscreenFailureErrors.length === 0,
   JSON.stringify({ fullscreenFailureNotifications, fullscreenFailureErrors }));
 const asyncSchedulerCallbackFailureErrorsBefore = consoleErrors.length;
@@ -17855,6 +20719,7 @@ const svgRotateParsed = await page.evaluate(() => {
     text: out[4]
   };
 });
+  const svgRotTextAnchor = await rotatedTextAnchor(svgRotateParsed.text, 0);
   check('SVG rotateを座標へ反映し表現不能な図形はポリライン化する',
     Math.abs(svgRotateParsed.lineOrigin.x1) < 1e-9 &&
     Math.abs(svgRotateParsed.lineOrigin.y1 - 10) < 1e-9 &&
@@ -17876,8 +20741,8 @@ const svgRotateParsed = await page.evaluate(() => {
       Math.abs(svgRotateParsed.circle.points[0].x) < 1e-9 &&
       Math.abs(svgRotateParsed.circle.points[0].y - 15) < 1e-9 &&
     svgRotateParsed.text.type === 'text' &&
-    Math.abs(svgRotateParsed.text.x - 16) < 1e-9 &&
-    Math.abs(svgRotateParsed.text.y - 10) < 1e-9 &&
+    Math.abs(svgRotTextAnchor.x - 16) < 1e-9 &&
+    Math.abs(svgRotTextAnchor.y - 10) < 1e-9 &&
     Math.abs(svgRotateParsed.text.rot - Math.PI / 2) < 1e-9,
       JSON.stringify(svgRotateParsed));
   const svgTextRotateRoundTrip = await page.evaluate(() => {
@@ -17891,7 +20756,7 @@ const svgRotateParsed = await page.evaluate(() => {
   });
   check('SVG取り込みの回転テキストは再書き出しでも回転を保持する',
     Math.abs(svgTextRotateRoundTrip.text.rot - Math.PI / 2) < 1e-9 &&
-    /<text\b[^>]*transform="rotate\(90\.00\b/.test(svgTextRotateRoundTrip.exported),
+    /<g transform="rotate\(90\.00\d* [^"]*">\s*<text\b/.test(svgTextRotateRoundTrip.exported),
     JSON.stringify(svgTextRotateRoundTrip));
   const svgSkewParsed = await page.evaluate(() => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg">' +
@@ -21086,7 +23951,7 @@ const dxfLineTypeDash = await page.evaluate(() => {
   return { line: out[0]?.dash, circle: out[1]?.dash, arc: out[2]?.dash, lwpoly: out[3]?.dash, poly: out[4]?.dash };
 });
 check('DXF線種をentity/LAYER/LTYPEからSimpleCAD線種へ取り込む',
-  dxfLineTypeDash.line === 'dashed' &&
+  dxfLineTypeDash.line === 'dashdot' &&
   dxfLineTypeDash.circle === 'dotted' &&
   dxfLineTypeDash.arc === 'solid' &&
   dxfLineTypeDash.lwpoly === 'dashed' &&
@@ -21227,6 +24092,7 @@ const dxfBlockAttributes = await page.evaluate(() => {
     def: texts.find(s => s.text === 'DEFAULT') || null,
   };
 });
+const attrAnchor = dxfBlockAttributes.override ? await rotatedTextAnchor(dxfBlockAttributes.override, dxfBlockAttributes.override.fontSize) : { x: NaN, y: NaN };
 check('DXF INSERT付随ATTRIBを文字として取り込みATTDEF既定値の二重表示を避ける',
   dxfBlockAttributes.count === 4 &&
   dxfBlockAttributes.lineLayers.includes('DOOR') &&
@@ -21235,8 +24101,8 @@ check('DXF INSERT付随ATTRIBを文字として取り込みATTDEF既定値の二
   dxfBlockAttributes.override?.text === 'Room 101' &&
   dxfBlockAttributes.override?._layerName === 'DOOR' &&
   dxfBlockAttributes.override?.stroke === '#ff0000' &&
-  Math.abs(dxfBlockAttributes.override?.x - 105) < 1e-9 &&
-  Math.abs(dxfBlockAttributes.override?.y + 58) < 1e-9 &&
+  Math.abs(attrAnchor.x - 105) < 1e-9 &&
+  Math.abs(attrAnchor.y + 55) < 1e-9 &&
   Math.abs(dxfBlockAttributes.override?.rot + Math.PI / 2) < 1e-9 &&
   dxfBlockAttributes.def?.text === 'DEFAULT' &&
   dxfBlockAttributes.def?._layerName === 'LABELS' &&
@@ -22814,6 +25680,43 @@ check('印刷: printDrawingはiframeを生成し印刷後に後始末する(図�
   printResult.emptyRet === false &&
   printErrors.length === 0,
   JSON.stringify({ printResult, printErrors }));
+const printPreparationFailure = await page.evaluate(() => {
+  const originalCreateElement = document.createElement;
+  const toastEl = document.getElementById('toast');
+  try {
+    window.SimpleCAD.clearAll();
+    window.SimpleCAD.addShape({ id: 'printFailRect', type: 'rect', x: 0, y: 0, w: 20, h: 10, stroke: '#000', strokeWidth: 1, fill: null });
+    toastEl.textContent = '';
+    document.createElement = function (tagName, options) {
+      if (String(tagName).toLowerCase() === 'iframe') throw new Error('iframe creation blocked');
+      return originalCreateElement.call(this, tagName, options);
+    };
+    const ret = window.SimpleCAD.printDrawing();
+    const diagnostics = window.SimpleCAD.supportDiagnostics();
+    const diagnosticsText = window.SimpleCAD.supportDiagnosticsText(diagnostics);
+    return {
+      ret,
+      msg: toastEl.textContent,
+      printFailureLastAt: diagnostics.printFailureLastAt,
+      printFailureLastName: diagnostics.printFailureLastName,
+      printFailureLastMessage: diagnostics.printFailureLastMessage,
+      diagnosticsText,
+      frameCount: document.querySelectorAll('iframe').length,
+    };
+  } finally {
+    document.createElement = originalCreateElement;
+    document.querySelectorAll('iframe').forEach(frame => frame.remove());
+  }
+});
+check('印刷準備失敗は通知され診断へ直近失敗を残す',
+  printPreparationFailure.ret === false &&
+  printPreparationFailure.msg.includes('印刷の準備に失敗') &&
+  Number.isFinite(Date.parse(printPreparationFailure.printFailureLastAt)) &&
+  printPreparationFailure.printFailureLastName === 'Error' &&
+  printPreparationFailure.printFailureLastMessage.includes('PRINT_FRAME_CREATE_FAILED') &&
+  printPreparationFailure.diagnosticsText.includes('Print failure last name: Error') &&
+  printPreparationFailure.frameCount === 0,
+  JSON.stringify(printPreparationFailure));
 
 // --- 等角(アイソメ)スナップ: resolvePointが等角格子点を返す ---
 const isoSnap = await page.evaluate(() => {
@@ -22858,8 +25761,8 @@ check('展開図: 円柱は側面矩形(上下=折り線)と上下2円・寸法�
   (netCyl.types.line || 0) >= 4 && (netCyl.types.circle || 0) === 2 && netCyl.dashed >= 2 && (netCyl.types.dim || 0) >= 1,
   JSON.stringify(netCyl));
 const netCone = await genNet('cone', true);
-check('展開図: 円錐は扇形(母線2本+弧)と底面円を生成する',
-  (netCone.types.line || 0) >= 2 && (netCone.types.polyline || 0) >= 1 && (netCone.types.circle || 0) === 1,
+check('展開図: 円錐は扇形(母線2本+ネイティブ円弧)と底面円を生成する',
+  (netCone.types.line || 0) >= 2 && (netCone.types.arc || 0) === 1 && !netCone.types.polyline && (netCone.types.circle || 0) === 1,
   JSON.stringify(netCone));
 const netNoDim = await genNet('cylinder', false);
 check('展開図: 寸法OFFでは寸法線を生成しない',
@@ -22867,7 +25770,3761 @@ check('展開図: 寸法OFFでは寸法線を生成しない',
   JSON.stringify(netNoDim));
 await page.evaluate(() => window.SimpleCAD.clearAll());
 
+// --- 展開図: のりしろ・円弧・寸法・検証・Undo ---
+async function netDump(type, { tab = true, dim = true, a, b, c, tabW } = {}) {
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  await page.click('#btnNet');
+  await page.waitForFunction(() => document.getElementById('netDlg').style.display === 'flex');
+  await page.selectOption('#netType', type);
+  await page.evaluate(({ tab, dim, a, b, c, tabW }) => {
+    document.getElementById('netTabChk').checked = tab;
+    document.getElementById('netDimChk').checked = dim;
+    if (a !== undefined) document.getElementById('netA').value = a;
+    if (b !== undefined) document.getElementById('netB').value = b;
+    if (c !== undefined) document.getElementById('netC').value = c;
+    if (tabW !== undefined) document.getElementById('netTab').value = tabW;
+  }, { tab, dim, a, b, c, tabW });
+  await page.click('#netOk');
+  await page.waitForTimeout(100);
+  return await page.evaluate(() => {
+    const shapes = window.SimpleCAD.dumpJSON().shapes || [];
+    return { shapes, fold: shapes.filter(s => s.type === 'line' && s.dash === 'dashed').length, cut: shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').length,
+      open: document.getElementById('netDlg').style.display === 'flex', err: document.getElementById('netErr').textContent };
+  });
+}
+const nbTab = await netDump('box', { tab: true, dim: false });
+const nbNo = await netDump('box', { tab: false, dim: false });
+check('展開図: のりしろOFFの直方体は折り線5・切り線14', nbNo.fold === 5 && nbNo.cut === 14, JSON.stringify({ f: nbNo.fold, c: nbNo.cut }));
+check('展開図: のりしろONの直方体は7組の継ぎ目に台形1つずつ(折り線12・切り線28)', nbTab.fold === 12 && nbTab.cut === 28, JSON.stringify({ f: nbTab.fold, c: nbTab.cut }));
+const ncTab = await netDump('cylinder', { tab: true, dim: true });
+const ncNo = await netDump('cylinder', { tab: false, dim: true });
+check('展開図: 円柱はのりしろで右辺が折り線になり切り線3本が増える', ncTab.fold === ncNo.fold + 1 && ncTab.cut === ncNo.cut + 2, JSON.stringify({ t: [ncTab.fold, ncTab.cut], n: [ncNo.fold, ncNo.cut] }));
+check('展開図: 円柱は直径Dの寸法を追加する(長さ=直径)', ncTab.shapes.filter(s => s.type === 'dim').some(d => Math.abs(Math.hypot(d.x2 - d.x1, d.y2 - d.y1) - 60) < 1e-6),
+  JSON.stringify(ncTab.shapes.filter(s => s.type === 'dim')));
+const ncone = await netDump('cone', { tab: true, dim: true, a: 40, c: 50 });
+const arcS = ncone.shapes.find(s => s.type === 'arc');
+const thWant = 360 * 40 / Math.hypot(40, 50);
+const thGot = arcS ? (arcS.a1 - arcS.a0) * 180 / Math.PI : NaN;
+const thTxt = ncone.shapes.find(s => s.type === 'text');
+check('展開図: 円錐の中心角θ=360*R/hypot(R,H)(誤差0.01度以内)', Math.abs(thGot - thWant) < 0.01 && !!thTxt && thTxt.text === 'θ=' + thWant.toFixed(1) + '°', JSON.stringify({ thGot, thWant, t: thTxt && thTxt.text }));
+check('展開図: 円錐は斜辺長lの寸法を追加しのりしろで折り線1+切り線が増える',
+  ncone.shapes.filter(s => s.type === 'dim').some(d => Math.abs(Math.hypot(d.x2 - d.x1, d.y2 - d.y1) - Math.hypot(40, 50)) < 1e-6) && ncone.fold === 1 && ncone.cut === 4,
+  JSON.stringify({ f: ncone.fold, c: ncone.cut }));
+const coneSvg = await page.evaluate(() => window.SimpleCAD.buildSVGString());
+const coneDxf = await page.evaluate(() => window.SimpleCAD.buildDXF());
+check('展開図: 円錐の円弧がSVG/DXFへ出力される', /<path d="M [^"]* A /.test(coneSvg) && /\nARC\r?\n/.test(coneDxf), coneSvg.slice(0, 200));
+const nbBad = await netDump('box', { a: 0 });
+check('展開図: 幅W=0はエラー表示のみで図形を作らずダイアログも閉じない', nbBad.shapes.length === 0 && nbBad.open && nbBad.err.includes('幅 W'), JSON.stringify({ n: nbBad.shapes.length, o: nbBad.open, e: nbBad.err }));
+const nbEmpty = await netDump('box', { a: '' });
+check('展開図: 空入力もエラーで図形を作らない', nbEmpty.shapes.length === 0 && nbEmpty.open && nbEmpty.err.length > 0, JSON.stringify({ n: nbEmpty.shapes.length, e: nbEmpty.err }));
+await page.fill('#netA', '1001');
+await page.click('#netOk');
+const nbBig = await page.evaluate(() => ({ n: window.SimpleCAD.shapeCount(), e: document.getElementById('netErr').textContent, live: document.getElementById('netErr').getAttribute('aria-live') }));
+check('展開図: 上限超過(>1000)はエラー(aria-live)で生成しない', nbBig.n === 0 && nbBig.e.length > 0 && nbBig.live === 'polite', JSON.stringify(nbBig));
+await page.fill('#netA', '60');
+await page.press('#netA', 'Enter');
+await page.waitForFunction(() => document.getElementById('netDlg').style.display === 'none');
+check('展開図: ダイアログ内のEnterで作成される', await page.evaluate(() => window.SimpleCAD.shapeCount()) > 0);
+const undoNet = await page.evaluate(() => {
+  const n0 = window.SimpleCAD.shapeCount();
+  window.SimpleCAD.undo(); const n1 = window.SimpleCAD.shapeCount();
+  window.SimpleCAD.redo(); const n2 = window.SimpleCAD.shapeCount();
+  return { n0, n1, n2 };
+});
+check('展開図: 生成は1回のUndoで全消去されRedoで復元される', undoNet.n0 > 0 && undoNet.n1 === 0 && undoNet.n2 === undoNet.n0, JSON.stringify(undoNet));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 展開図レビュー指摘: 円錐のりしろ・最小寸法・DXF円弧・モーダル中のCtrl+S/O・IME ---
+const thinCone = await netDump('cone', { tab: true, dim: false, a: 1000, c: 1 });
+const thinToast = await page.evaluate(() => document.getElementById('toast').textContent);
+check('展開図: 円錐R=1000,H=1は隙間に収まらないのりしろを付けず(折り線0・切り線2)通知する',
+  thinCone.fold === 0 && thinCone.cut === 2 && !thinCone.open && thinToast.includes('のりしろなしで作成しました'), JSON.stringify({ f: thinCone.fold, c: thinCone.cut, thinToast }));
+const wideCone = await netDump('cone', { tab: true, dim: false, a: 40, c: 30 });
+const wcLines = wideCone.shapes.filter(s => s.type === 'line');
+const wcRadial = wcLines.filter(l => Math.hypot(l.x1 - wcLines[0].x1, l.y1 - wcLines[0].y1) < 1e-6 || Math.hypot(l.x2 - wcLines[0].x1, l.y2 - wcLines[0].y1) < 1e-6);
+const wcApex = Math.hypot(wcLines[0].x1 - wcLines[1].x1, wcLines[0].y1 - wcLines[1].y1) < 1e-6 ? { x: wcLines[0].x1, y: wcLines[0].y1 } : { x: wcLines[0].x1, y: wcLines[0].y1 };
+const wcTh = 2 * Math.PI * 40 / 50;
+const wcInGap = wideCone.shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').slice(1).every(l => [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) => {
+  if (Math.hypot(x - wcApex.x, y - wcApex.y) < 1e-6) return true;
+  return Math.abs(Math.atan2(x - wcApex.x, y - wcApex.y)) > wcTh / 2 - 1e-6;
+}));
+check('展開図: 円錐(θ=288°)ののりしろは扇形の外側の隙間に収まる(折り線1・切り線4)', wideCone.fold === 1 && wideCone.cut === 4 && wcInGap, JSON.stringify({ f: wideCone.fold, c: wideCone.cut, wcInGap }));
+const tinyBox = await netDump('box', { a: 0.5 });
+check('展開図: 最小寸法未満(W=0.5)はエラーで図形を作らない', tinyBox.shapes.length === 0 && tinyBox.open && tinyBox.err.includes('幅 W'), JSON.stringify({ n: tinyBox.shapes.length, e: tinyBox.err }));
+const tinyBox2 = await netDump('box', { a: 0.0001 });
+check('展開図: W=0.0001もエラーで図形を作らない', tinyBox2.shapes.length === 0 && tinyBox2.open, JSON.stringify({ n: tinyBox2.shapes.length }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+await page.evaluate(() => { const th = 2 * Math.PI * 1000 / Math.hypot(1000, 0.5); window.SimpleCAD.addShape({ id: 'nearfull', type: 'arc', cx: 0, cy: 0, r: 1000, a0: Math.PI / 2 - th / 2, a1: Math.PI / 2 + th / 2, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' }); });
+const thinDxf = await page.evaluate(() => window.SimpleCAD.buildDXF());
+const dxfLines = thinDxf.split(/\r?\n/).map(x => x.trim());
+const arcAt = dxfLines.indexOf('ARC');
+let dxfA0 = NaN, dxfA1 = NaN;
+for (let i = arcAt + 1; i < dxfLines.length - 1 && arcAt >= 0; i += 2) { if (dxfLines[i] === '50') dxfA0 = parseFloat(dxfLines[i + 1]); if (dxfLines[i] === '51') { dxfA1 = parseFloat(dxfLines[i + 1]); break; } }
+const dxfSweep = ((dxfA1 - dxfA0) % 360 + 360) % 360, dxfWant = 360 * 1000 / Math.hypot(1000, 0.5);
+check('展開図: ほぼ360°の円錐扇形でもDXFのARC始終角が潰れず掃引角がθに一致する', arcAt >= 0 && dxfA0 !== dxfA1 && Math.abs(dxfSweep - dxfWant) < 0.01, JSON.stringify({ dxfA0, dxfA1, dxfSweep, dxfWant }));
+const modalSO = async (openSel) => {
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  await page.evaluate((sel) => document.querySelector(sel).click(), openSel);
+  const waits = Promise.all([
+    page.waitForEvent('download', { timeout: 600 }).then(() => true).catch(() => false),
+    page.waitForEvent('filechooser', { timeout: 600 }).then(() => true).catch(() => false),
+  ]);
+  await page.evaluate(() => { for (const k of ['s', 'o']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, ctrlKey: true, bubbles: true, cancelable: true })); });
+  const r = await waits;
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  return r;
+};
+check('モーダル(展開図)表示中のCtrl+S/Ctrl+Oは保存も読込も起動しない', JSON.stringify(await modalSO('#btnNet')) === '[false,false]');
+check('モーダル(ヘルプ)表示中のCtrl+S/Ctrl+Oは保存も読込も起動しない', JSON.stringify(await modalSO('#btnHelp')) === '[false,false]');
+const imeRes = await page.evaluate(async () => {
+  window.SimpleCAD.clearAll();
+  document.getElementById('btnNet').click();
+  const inp = document.getElementById('netA'); inp.value = '60'; document.getElementById('netC').value = '50'; inp.focus();
+  const send = (init) => inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }));
+  send({ isComposing: true }); send({ keyCode: 229 });
+  const afterIme = { n: window.SimpleCAD.shapeCount(), open: document.getElementById('netDlg').style.display === 'flex' };
+  send({});
+  return { afterIme, n: window.SimpleCAD.shapeCount() };
+});
+check('展開図: IME変換中のEnter(isComposing/keyCode229)では作成されない', imeRes.afterIme.n === 0 && imeRes.afterIme.open && imeRes.n > 0, JSON.stringify(imeRes));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(4件)の回帰テスト ---
+// 1) 始角0.00002°・終角359.99998°のARCでも掃引角が失われない
+await page.evaluate(() => {
+  const d = Math.PI / 180, a0 = 0.00002 * d;
+  window.SimpleCAD.addShape({ id: 'arc4dp', type: 'arc', cx: 0, cy: 0, r: 100, a0: a0, a1: a0 + (360 - 0.00004) * d, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+});
+const nfLines = (await page.evaluate(() => window.SimpleCAD.buildDXF())).split(/\r?\n/).map(x => x.trim());
+const nfAt = nfLines.indexOf('ARC');
+let nfS = '', nfE = '';
+for (let i = nfAt + 1; nfAt >= 0 && i < nfLines.length - 1; i += 2) { if (nfLines[i] === '50') nfS = nfLines[i + 1]; if (nfLines[i] === '51') { nfE = nfLines[i + 1]; break; } }
+const nfA0 = parseFloat(nfS), nfA1 = parseFloat(nfE), nfSweep = ((nfA1 - nfA0) % 360 + 360) % 360;
+check('DXF: 始角0.00002°・終角359.99998°のARCは丸めで同方向に潰れず掃引角359.99996°を保つ(始終角は[0,360))',
+  nfAt >= 0 && Math.abs(nfSweep - 359.99996) < 1e-6 && nfA0 >= 0 && nfA0 < 360 && nfA1 >= 0 && nfA1 < 360, JSON.stringify({ nfS, nfE, nfSweep }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 2) 端数のある寸法でも共有辺のキーが一致し、折り線/切り線の本数が変わらない
+for (const [W, D, H] of [['1.0001', '1.0023', '2'], ['33.3333', '66.6667', '12.3456'], ['999.9999', '1', '1'], ['1.0007', '3.3333', '7.7777']]) {
+  const bT = await netDump('box', { tab: true, dim: false, a: W, b: D, c: H });
+  const bN = await netDump('box', { tab: false, dim: false, a: W, b: D, c: H });
+  check(`展開図: 直方体W=${W},D=${D},H=${H}でも折り線/切り線がのりしろON 12/28・OFF 5/14`,
+    bT.fold === 12 && bT.cut === 28 && bN.fold === 5 && bN.cut === 14, JSON.stringify({ on: [bT.fold, bT.cut], off: [bN.fold, bN.cut] }));
+}
+// 3) 要求幅(3mm)が収まらなくても1mm以上で収まる最大幅ののりしろを付ける
+const fitCone = await netDump('cone', { tab: true, dim: false, a: '20', c: '6.5', tabW: '5' });
+const fcLines = fitCone.shapes.filter(s => s.type === 'line');
+const fcApex = fcLines.length ? { x: fcLines[0].x1, y: fcLines[0].y1 } : { x: 0, y: 0 };
+const fcTh = 2 * Math.PI * 20 / Math.hypot(20, 6.5);
+const fcInGap = fitCone.shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').slice(1).every(l => [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) => {
+  if (Math.hypot(x - fcApex.x, y - fcApex.y) < 1e-6) return true;
+  return Math.abs(Math.atan2(x - fcApex.x, y - fcApex.y)) > fcTh / 2 - 1e-6;
+}));
+check('展開図: 円錐R=20,H=6.5でのりしろ5mmが収まらなくても1mm以上の最大幅で隙間内に付ける(折り線1・外辺が潰れるので三角形=切り線3)',
+  fitCone.fold === 1 && fitCone.cut === 3 && fcInGap, JSON.stringify({ f: fitCone.fold, c: fitCone.cut, fcInGap }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 4) ダイアログ内の入力欄/ボタンにフォーカスがあってもCtrl/Cmd+S・Ctrl/Cmd+Oはブラウザ標準動作を抑止し、保存/読込も起動しない
+const dlgFocusSO = async (openFn, focusSel) => {
+  await page.evaluate(openFn);
+  const waits = Promise.all([
+    page.waitForEvent('download', { timeout: 600 }).then(() => true).catch(() => false),
+    page.waitForEvent('filechooser', { timeout: 600 }).then(() => true).catch(() => false),
+  ]);
+  const prevented = await page.evaluate((sel) => {
+    const el = document.querySelector(sel); el.focus();
+    const r = [];
+    for (const [k, m] of [['s', 'ctrlKey'], ['o', 'ctrlKey'], ['S', 'metaKey'], ['O', 'metaKey']]) {
+      const ev = new KeyboardEvent('keydown', { key: k, [m]: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev); r.push(ev.defaultPrevented);
+    }
+    return { r, focused: document.activeElement === el };
+  }, focusSel);
+  const [dl, fc] = await waits;
+  await page.evaluate((sel) => document.querySelector(sel).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), focusSel);
+  return { ...prevented, dl, fc };
+};
+const soNet = await dlgFocusSO(() => document.getElementById('btnNet').click(), '#netA');
+check('展開図ダイアログの#netAにフォーカス中のCtrl/Cmd+S・Oはpreventされ保存/読込しない', soNet.focused && soNet.r.every(Boolean) && !soNet.dl && !soNet.fc, JSON.stringify(soNet));
+const soArr = await dlgFocusSO(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'soa', type: 'rect', x: 0, y: 0, w: 10, h: 10, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.select('soa'); document.querySelector('#selActions button[data-act="array"]').click();
+}, '#arRows');
+check('配列ダイアログの#arRowsにフォーカス中のCtrl/Cmd+S・Oはpreventされ保存/読込しない', soArr.focused && soArr.r.every(Boolean) && !soArr.dl && !soArr.fc, JSON.stringify(soArr));
+const soHelp = await dlgFocusSO(() => document.getElementById('btnHelp').click(), '#helpClose');
+check('ヘルプの閉じるボタンにフォーカス中のCtrl/Cmd+S・Oはpreventされ保存/読込しない', soHelp.focused && soHelp.r.every(Boolean) && !soHelp.dl && !soHelp.fc, JSON.stringify(soHelp));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(第3ラウンド)の回帰テスト ---
+const dxfEntities = (dxf) => {
+  const ls = dxf.split(/\r?\n/).map(x => x.trim()), ents = [];
+  let cur = null;
+  for (let i = 0; i + 1 < ls.length; i += 2) {
+    if (ls[i] === '0') { cur = { type: ls[i + 1], g: {} }; ents.push(cur); } else if (cur && !(ls[i] in cur.g)) cur.g[ls[i]] = ls[i + 1];
+  }
+  return ents;
+};
+// 1) 10桁でも始終角が区別できないほぼ360°の円弧はCIRCLEで書き出す
+await page.evaluate(() => {
+  const d = Math.PI / 180, a0 = 2e-11 * d;
+  window.SimpleCAD.addShape({ id: 'arc10dp', type: 'arc', cx: 0, cy: 0, r: 100, a0: a0, a1: a0 + (360 - 4e-11) * d, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+});
+const nf10 = dxfEntities(await page.evaluate(() => window.SimpleCAD.buildDXF())).filter(x => x.type === 'ARC' || x.type === 'CIRCLE');
+check('DXF: 始角2e-11°・終角360°-2e-11°のARC(r=100)は退化ARCでなくCIRCLE(r=100)で書き出す',
+  nf10.length === 1 && nf10[0].type === 'CIRCLE' && nf10[0].g['40'] === '100.0000', JSON.stringify(nf10));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 2) l/2が1mm未満でも1mmののりしろが収まるなら付ける
+const smallCone = await netDump('cone', { tab: true, dim: false, a: '1', c: '1.5', tabW: '1' });
+check('展開図: 円錐R=1,H=1.5(l/2<1mm)でも1mmののりしろが収まれば付ける(折り線1)', smallCone.fold === 1 && smallCone.cut >= 3, JSON.stringify({ f: smallCone.fold, c: smallCone.cut }));
+// 3) 展開図は長さ0.01mm未満の線を作らず、DXFにも始終点が同じLINEを出さない
+const netSweep = [['cone', '20', undefined, '6.5', '3'], ['cone', '1', undefined, '1.5', '1'], ['cone', '40', undefined, '50', '5'], ['cone', '1000', undefined, '1', '5'],
+  ['cone', '5', undefined, '100', '10'], ['cone', '3', undefined, '1', '1'], ['box', '1.0001', '1.0023', '2', '5'], ['box', '1', '1', '1', '1'], ['cylinder', '1', undefined, '1', '5'], ['cylinder', '60', undefined, '50', '5']];
+const shortLines = [];
+for (const [ty, a, b, c, tw] of netSweep) {
+  const r = await netDump(ty, { tab: true, dim: true, a, b, c, tabW: tw });
+  const tiny = r.shapes.filter(s => s.type === 'line' && Math.hypot(s.x2 - s.x1, s.y2 - s.y1) < 0.01);
+  const zeroDxf = dxfEntities(await page.evaluate(() => window.SimpleCAD.buildDXF())).filter(x => x.type === 'LINE' && x.g['10'] === x.g['11'] && x.g['20'] === x.g['21']);
+  if (tiny.length || zeroDxf.length || !r.shapes.length) shortLines.push({ ty, a, b, c, tw, n: r.shapes.length, tiny: tiny.length, zeroDxf: zeroDxf.length });
+}
+check('展開図: 円錐/直方体/円柱の各寸法で長さ0.01mm未満の線を作らずDXFに始終点が同じLINEも出さない', shortLines.length === 0, JSON.stringify(shortLines));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(第4ラウンド): 円弧のSVG出力精度と外接矩形 ---
+await netDump('cone', { tab: false, dim: false, a: '31', c: '1000' });
+const longSvg = await page.evaluate(() => window.SimpleCAD.buildSVGString());
+const lsL = Math.hypot(31, 1000), lsTh = 2 * Math.PI * 31 / lsL;
+const lsLine = /<line x1="([-\d.]+)" y1="([-\d.]+)"/.exec(longSvg);
+const lsPath = /<path d="([^"]+)"/.exec(longSvg);
+const lsRes = (() => {
+  if (!lsLine || !lsPath) return { ok: false, why: 'no line/path' };
+  const cx = +lsLine[1], cy = +lsLine[2], tk = lsPath[1].trim().split(/[\s,]+/);
+  if (tk[0] !== 'M') return { ok: false, tk: tk.slice(0, 12) };
+  let px = +tk[1], py = +tk[2], i = 3, sweep = 0, bad = [];
+  const onC = (x, y) => Math.abs(Math.hypot(x - cx, y - cy) - lsL) < 0.02;
+  if (!onC(px, py)) bad.push('start');
+  while (i < tk.length) {
+    if (tk[i] !== 'A') { bad.push('cmd ' + tk[i]); break; }
+    const r = +tk[i + 1], x = +tk[i + 6], y = +tk[i + 7];
+    if (Math.abs(r - lsL) > 0.02 || +tk[i + 2] !== r) bad.push('r ' + r);
+    if (!onC(x, y)) bad.push('end');
+    let d = Math.atan2(y - cy, x - cx) - Math.atan2(py - cy, px - cx); d = ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    sweep += d; px = x; py = y; i += 8;
+  }
+  return { ok: bad.length === 0 && Math.abs(sweep - lsTh) < 1e-3, bad, sweep, lsTh };
+})();
+check('SVG: 円錐R=31,H=1000の扇形の弧は折れ線近似でなくA(半径l・端点が円上・掃引角θ)で書き出す', lsRes.ok, JSON.stringify(lsRes));
+const lsSize = /<svg[^>]*width="([\d.]+)mm" height="([\d.]+)mm"/.exec(longSvg);
+const lsW = lsSize ? +lsSize[1] : NaN, lsH = lsSize ? +lsSize[2] : NaN, lsWant = { w: 2 * lsL * Math.sin(lsTh / 2) + 20 + 1.5 * Math.SQRT2, h: lsL + 62 + 20 + 1.5 * Math.SQRT2 }; // 線幅1.5の半分×√2を両側に
+check('SVG: 円錐R=31,H=1000の用紙サイズは弧の実範囲(≈214×1082mm)で、円全体(≈2021mm)に広がらない',
+  Math.abs(lsW - lsWant.w) < 2 && Math.abs(lsH - lsWant.h) < 2, JSON.stringify({ lsW, lsH, lsWant, head: longSvg.slice(0, 200) }));
+// 書き出し範囲(SVGのviewBox)だけは円弧の実範囲。編集用の外接矩形(shapeExtent/ハンドル)は従来どおり円全体
+const arcBox = await page.evaluate(() => {
+  const d = Math.PI / 180, S = window.SimpleCAD, T = S.transformAPI;
+  const vb = (o) => { S.clearAll(); S.addShape({ stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid', ...o }); const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(S.buildSVGString()); return m ? { w: +m[1], h: +m[2] } : null; };
+  const s = { id: 'ab', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * d, a1: 80 * d };
+  const s2 = { id: 'ab2', type: 'arc', cx: 0, cy: 0, r: 100, a0: 80 * d, a1: 100 * d };
+  const s3 = { id: 'ab3', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * d, a1: 80 * d, rot: 90 * d };
+  return { v: vb(s), v2: vb(s2), v3: vb(s3), e: T.shapeExtent(s), e3: T.shapeExtent(s3), c3: T.shapeCenter(s3) };
+});
+const c10 = 100 * Math.cos(Math.PI / 18), s10 = 100 * Math.sin(Math.PI / 18);
+const nearWH = (b, w, h) => b && Math.abs(b.w - w) < 0.011 && Math.abs(b.h - h) < 0.011;
+const nearBox = (b, x, y, w, h) => b && Math.abs(b.x - x) < 1e-6 && Math.abs(b.y - y) < 1e-6 && Math.abs(b.w - w) < 1e-6 && Math.abs(b.h - h) < 1e-6;
+const vbPad = 20 + Math.SQRT2; // 余白10mm×2 + 線幅1の半分×√2×2
+check('円弧の書き出し範囲: 10°〜80°は端点のみ・80°〜100°は90°の極点を含む・回転は円弧中心まわり(+余白10mm×2+線幅分)',
+  nearWH(arcBox.v, c10 - s10 + vbPad, c10 - s10 + vbPad) && nearWH(arcBox.v2, 2 * s10 + vbPad, 100 - c10 + vbPad) && nearWH(arcBox.v3, c10 - s10 + vbPad, c10 - s10 + vbPad), JSON.stringify(arcBox));
+check('円弧の編集用外接矩形(shapeExtent/回転中心)は従来どおり円全体・円の中心',
+  nearBox(arcBox.e, -100, -100, 200, 200) && nearBox(arcBox.e3, -100, -100, 200, 200) && Math.abs(arcBox.c3.x) < 1e-9 && Math.abs(arcBox.c3.y) < 1e-9, JSON.stringify(arcBox));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- 独立レビュー指摘(第5ラウンド): 円弧の編集は従来(円全体の外接矩形)どおり・SVGのA精度・PDFの実寸 ---
+const arcEditSetup = async (shape) => page.evaluate((shape) => {
+  const S = window.SimpleCAD; S.clearAll(); S.setTool('select');
+  S.state.grid.snap = true; S.state.grid.step = 10; S.state.grid.iso = false;
+  S.state.view.scale = 1.5; S.state.view.offsetX = 400; S.state.view.offsetY = 300;
+  S.addShape({ stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid', ...shape }); S.select(shape.id); S.draw();
+  const hg = S.transformAPI.handleGeom(S.state.shapes[0]), v = S.state.view, sp = p => ({ x: p.x * v.scale + v.offsetX, y: p.y * v.scale + v.offsetY });
+  return { corners: hg.corners.map(c => ({ x: c.x, y: c.y })), scr: hg.corners.map(sp), scale: v.scale, toScr: null };
+}, shape);
+const D2R = Math.PI / 180;
+// (1) 80°〜100° R100: 右側2つのハンドルは円全体の角(±100)にあり、3px以内に重ならない
+const ae1 = await arcEditSetup({ id: 'ae1', type: 'arc', cx: 0, cy: 0, r: 100, a0: 80 * D2R, a1: 100 * D2R });
+check('円弧80°〜100°のハンドルは円全体の外接矩形の角(右上と右下が200mm離れる)',
+  JSON.stringify(ae1.corners.map(c => [Math.round(c.x), Math.round(c.y)])) === JSON.stringify([[-100, -100], [100, -100], [100, 100], [-100, 100]]), JSON.stringify(ae1.corners));
+// (2) 10°〜80° R100: 右下ハンドルを横に+200mm(2倍)ドラッグ → 従来どおり左上角(-100,-100)基準でcx=100,cy=0,r=150
+const ae2 = await arcEditSetup({ id: 'ae2', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * D2R, a1: 80 * D2R });
+await page.mouse.move(box.x + ae2.scr[2].x, box.y + ae2.scr[2].y);
+await page.mouse.down();
+await page.mouse.move(box.x + ae2.scr[2].x + 100 * ae2.scale, box.y + ae2.scr[2].y);
+await page.mouse.move(box.x + ae2.scr[2].x + 200 * ae2.scale, box.y + ae2.scr[2].y);
+await page.mouse.up();
+const ae2r = await page.evaluate(() => { const s = window.SimpleCAD.state.shapes[0]; return { cx: s.cx, cy: s.cy, r: s.r, n: window.SimpleCAD.shapeCount() }; });
+check('円弧10°〜80°の右下ハンドル横2倍ドラッグは従来どおり円全体の左上角を基準に拡大(cx=100,cy=0,r=150)',
+  ae2r.n === 1 && Math.abs(ae2r.cx - 100) < 0.5 && Math.abs(ae2r.cy) < 0.5 && Math.abs(ae2r.r - 150) < 0.5, JSON.stringify(ae2r));
+// (3) 90°回転した円弧を10mmグリッドで(20,20)ドラッグ → 従来どおり円全体の外接矩形の左上を格子へ吸着(cx=20,cy=20)
+await arcEditSetup({ id: 'ae3', type: 'arc', cx: 3, cy: 4, r: 100, a0: 10 * D2R, a1: 80 * D2R, rot: 90 * D2R });
+const ae3p = await page.evaluate(() => { const v = window.SimpleCAD.state.view, a = 135 * Math.PI / 180; return { x: (3 + 100 * Math.cos(a)) * v.scale + v.offsetX, y: (4 + 100 * Math.sin(a)) * v.scale + v.offsetY, s: v.scale }; });
+await page.mouse.move(box.x + ae3p.x, box.y + ae3p.y);
+await page.mouse.down();
+await page.mouse.move(box.x + ae3p.x + 10 * ae3p.s, box.y + ae3p.y + 10 * ae3p.s);
+await page.mouse.move(box.x + ae3p.x + 20 * ae3p.s, box.y + ae3p.y + 20 * ae3p.s);
+await page.mouse.up();
+const ae3r = await page.evaluate(() => { const s = window.SimpleCAD.state.shapes[0]; return { cx: s.cx, cy: s.cy, r: s.r, rot: s.rot }; });
+check('回転円弧の(20,20)ドラッグは従来どおり円全体の外接矩形を10mm格子へ吸着(cx=20,cy=20)',
+  Math.abs(ae3r.cx - 20) < 1e-6 && Math.abs(ae3r.cy - 20) < 1e-6 && Math.abs(ae3r.r - 100) < 1e-9, JSON.stringify(ae3r));
+await page.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.state.view.scale = 1; S.state.view.offsetX = 0; S.state.view.offsetY = 0; });
+// (C) SVGの半円A: 中点誤差≦0.01mm(Chromiumのパス計測で検証)
+const semi = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'semi', type: 'arc', cx: 0, cy: 0, r: Math.hypot(30, 30), a0: Math.PI / 4, a1: 5 * Math.PI / 4, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  const doc = new DOMParser().parseFromString(S.buildSVGString(), 'image/svg+xml');
+  const host = document.createElement('div'); host.style.cssText = 'position:absolute;left:-9999px'; document.body.appendChild(host);
+  const svg = document.importNode(doc.documentElement, true); host.appendChild(svg);
+  const path = svg.querySelector('path');
+  if (!path) { host.remove(); return { err: 'no path' }; }
+  const d = path.getAttribute('d'), m = /^M ([-\d.]+) ([-\d.]+)/.exec(d);
+  const ox = +m[1] - 30, oy = +m[2] - 30, L = path.getTotalLength(), mid = path.getPointAtLength(L / 2);
+  host.remove();
+  return { d, err: Math.hypot(mid.x - (-30 + ox), mid.y - (30 + oy)) };
+});
+check('SVG: 半円(30,30)→(-30,-30)の円弧Aは中点誤差0.01mm以下', semi.err !== undefined && typeof semi.err === 'number' && semi.err <= 0.01, JSON.stringify(semi));
+// (D) PDFは実寸: 10°〜80° R100の円弧はラスタ上でも幅≈(c10-s10)+線幅のまま(縮小されない)
+const pdfArc = await page.evaluate(async () => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'pa', type: 'arc', cx: 0, cy: 0, r: 100, a0: 10 * Math.PI / 180, a1: 80 * Math.PI / 180, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer());
+  const txt = new TextDecoder('latin1').decode(bytes);
+  const mb = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(txt), im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt);
+  if (!mb || !im) return { err: 'parse' };
+  const iw = +im[1], ih = +im[2], start = im.index + im[0].length, len = +im[4];
+  let raw = bytes.slice(start, start + len);
+  if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  let minX = Infinity, maxX = -Infinity;
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) { const k = (y * iw + x) * 3; if (raw[k] < 128) { if (x < minX) minX = x; if (x > maxX) maxX = x; } }
+  const pageWmm = +mb[1] * 25.4 / 72, pxPerMM = iw / pageWmm;
+  return { pageWmm, widthMM: (maxX - minX + 1) / pxPerMM, filter: im[3] };
+});
+const pdfWant = c10 - s10 + 1;
+check('PDF: 10°〜80° R100の円弧は実寸(描画幅≈81.12+線幅1mm、ラスタ0.125mm/px)で縮小されない', !pdfArc.err && Math.abs(pdfArc.widthMM - pdfWant) < 0.3, JSON.stringify({ pdfArc, pdfWant }));
+
+// --- 独立レビュー指摘(第6ラウンド): 寸法ラベル/文字の書き出し範囲・円錐のりしろの幾何判定・DXF全周ARC ---
+const pdfBorderDark = async (shape) => page.evaluate(async (shape) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid', ...shape });
+  const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer());
+  const txt = new TextDecoder('latin1').decode(bytes);
+  const mb = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(txt), im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt);
+  if (!mb || !im) return { err: 'parse' };
+  const iw = +im[1], ih = +im[2], start = im.index + im[0].length;
+  let raw = bytes.slice(start, start + +im[4]);
+  if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  const bx = Math.ceil(iw / (+mb[1] * 25.4 / 72)), by = Math.ceil(ih / (+mb[2] * 25.4 / 72)); // 1mm相当のpx
+  let dark = 0, total = 0;
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+    const k = (y * iw + x) * 3, d = Math.min(raw[k], raw[k + 1], raw[k + 2]) < 128;
+    if (d) total++;
+    if (d && (x < bx || x >= iw - bx || y < by || y >= ih - by)) dark++;
+  }
+  return { dark, total, iw, ih };
+}, shape);
+const pdfDim = await pdfBorderDark({ id: 'pdim', type: 'dim', x1: 0, y1: 0, x2: 100, y2: 0 });
+check('PDF: 水平100mm寸法の寸法ラベルが用紙外にはみ出さない(外周1mmに描画なし)', !pdfDim.err && pdfDim.total > 0 && pdfDim.dark === 0, JSON.stringify(pdfDim));
+const pdfDimV = await pdfBorderDark({ id: 'pdimv', type: 'dim', x1: 0, y1: 0, x2: 0, y2: 100 });
+check('PDF: 垂直100mm寸法の回転ラベルも用紙外にはみ出さない', !pdfDimV.err && pdfDimV.total > 0 && pdfDimV.dark === 0, JSON.stringify(pdfDimV));
+const pdfTxt = await pdfBorderDark({ id: 'ptxt', type: 'text', x: 0, y: 0, text: 'WWWW 寸法 gjpq', fontSize: 12 });
+check('PDF: 文字図形も用紙外にはみ出さない(外周1mmに描画なし)', !pdfTxt.err && pdfTxt.total > 0 && pdfTxt.dark === 0, JSON.stringify(pdfTxt));
+const pdfCap = await pdfBorderDark({ id: 'pcap', type: 'arc', cx: 0, cy: 0, r: 100, a0: Math.PI / 4, a1: Math.PI / 3, strokeWidth: 10, lineCap: 'square' });
+check('PDF: 線幅10mm・角型線端の円弧(R100,45°→60°)も線端が用紙外にはみ出さない(外周1mmに描画なし)', !pdfCap.err && pdfCap.total > 0 && pdfCap.dark === 0, JSON.stringify(pdfCap));
+const miterShape = { id: 'pmit', type: 'polyline', points: [{ x: 0, y: 28 }, { x: 100, y: 0 }, { x: 0, y: -28 }], closed: false, strokeWidth: 16, lineJoin: 'miter', miterLimit: 4 };
+const pdfMiter = await pdfBorderDark(miterShape);
+const svgMiter = await page.evaluate(() => {
+  const svg = window.SimpleCAD.buildSVGString(), vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg), pts = /<polyline points="([^"]+)"/.exec(svg);
+  return { vbW: vb ? +vb[1] : NaN, vx: pts ? +pts[1].split(' ')[1].split(',')[0] : NaN };
+});
+const miterTip = 8 / Math.sin(Math.atan2(28, 100)); // 頂点から先端まで29.67mm
+check('SVG/PDF: 線幅16・マイター結合(limit4)の折れ線は先端(頂点+29.67mm)まで書き出し範囲に入りPDF外周1mmも空く',
+  svgMiter.vbW >= svgMiter.vx + miterTip && !pdfMiter.err && pdfMiter.total > 0 && pdfMiter.dark === 0, JSON.stringify({ svgMiter, miterTip, pdfMiter }));
+const rectMiter = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'rmit', type: 'rect', x: 0, y: 0, w: 20, h: 20, stroke: '#000', strokeWidth: 10, fill: null, dash: 'solid', lineJoin: 'miter', miterLimit: 1000 });
+  const vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(S.buildSVGString());
+  return { w: vb ? +vb[1] : NaN, h: vb ? +vb[2] : NaN, ml: S.state.shapes[0].miterLimit };
+});
+const rectWant = 20 + 2 * 5 * Math.SQRT2 + 20;
+check('SVG: 線幅10・マイター結合(miterLimit大)の20×20矩形は角90°なので書き出し幅≈20+線幅分+余白(数千mmにならない)',
+  Math.abs(rectMiter.w - rectWant) < 0.02 && Math.abs(rectMiter.h - rectWant) < 0.02, JSON.stringify({ rectMiter, rectWant }));
+const closedMiter = { id: 'cmit', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 10 }, { x: 100, y: -10 }], closed: true, strokeWidth: 4, lineJoin: 'miter', miterLimit: 20 };
+const pdfClosed = await pdfBorderDark(closedMiter);
+const svgClosed = await page.evaluate(() => {
+  const svg = window.SimpleCAD.buildSVGString(), vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg), pts = /<polygon points="([^"]+)"/.exec(svg);
+  return { vbW: vb ? +vb[1] : NaN, x0: pts ? +pts[1].split(' ')[0].split(',')[0] : NaN };
+});
+const closeTip = 2 / Math.sin(Math.atan2(10, 100)); // 閉じ側の鋭角(頂点0,0)の先端は左へ20.1mm
+check('SVG/PDF: 閉じた折れ線の鋭い閉じ結合(マイター)の先端まで書き出し範囲に入り、幅も過大にならない',
+  svgClosed.x0 >= closeTip && svgClosed.vbW < 100 + closeTip + 2 * 2 * Math.SQRT2 + 20 + 0.1 && !pdfClosed.err && pdfClosed.total > 0 && pdfClosed.dark === 0, JSON.stringify({ svgClosed, closeTip, pdfClosed }));
+const limMiter = { id: 'lmit', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 99.97, y: 10 }, { x: 99.97, y: -10 }], closed: true, strokeWidth: 4, lineJoin: 'miter', miterLimit: 10.046 };
+const pdfLim = await pdfBorderDark(limMiter);
+const svgLim = await page.evaluate(() => {
+  const svg = window.SimpleCAD.buildSVGString(), pts = /<polygon points="([^"]+)"/.exec(svg), ml = /stroke-miterlimit="([\d.]+)"/.exec(svg);
+  return { x0: pts ? +pts[1].split(' ')[0].split(',')[0] : NaN, ml: ml ? ml[1] : null };
+});
+const limRatio = 1 / Math.sin(Math.atan2(10, 99.97)), limTip = 2 * limRatio; // 比10.04689 < 書き出すlimit 10.05 → 先端が描かれる
+check('SVG/PDF: miterLimit 10.046(書き出しは10.05)で比10.0469の閉じ結合は先端が描かれるので書き出し範囲に含める',
+  svgLim.ml === '10.05' && svgLim.x0 >= limTip && !pdfLim.err && pdfLim.total > 0 && pdfLim.dark === 0, JSON.stringify({ svgLim, limTip, limRatio, pdfLim }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// 円錐R=20,H=5・のりしろ1mm: 隙間10.75°に幾何的に収まるので付ける
+const gapCone = await netDump('cone', { tab: true, dim: false, a: '20', c: '5', tabW: '1' });
+const gcLines = gapCone.shapes.filter(s => s.type === 'line');
+const gcApex = gcLines.length ? { x: gcLines[0].x1, y: gcLines[0].y1 } : { x: 0, y: 0 };
+const gcTh = 2 * Math.PI * 20 / Math.hypot(20, 5);
+const gcInGap = gapCone.shapes.filter(s => s.type === 'line' && s.dash !== 'dashed').slice(1).every(l => [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) => {
+  if (Math.hypot(x - gcApex.x, y - gcApex.y) < 1e-6) return true;
+  return Math.abs(Math.atan2(x - gcApex.x, y - gcApex.y)) > gcTh / 2 - 1e-6;
+}));
+check('展開図: 円錐R=20,H=5(隙間10.75°)はのりしろ1mmを隙間内に付ける(折り線1)', gapCone.fold === 1 && gapCone.cut >= 3 && gcInGap, JSON.stringify({ f: gapCone.fold, c: gapCone.cut, gcInGap }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// DXF: 0°→360°のARC(r=50)を取り込み→書き出しで全周を保つ(CIRCLE)
+const fullArc = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  const imp = S.parseDXF('0\nSECTION\n2\nENTITIES\n0\nARC\n8\n0\n10\n0\n20\n0\n40\n50\n50\n0\n51\n360\n0\nENDSEC\n0\nEOF\n');
+  const a = imp[0] || {};
+  S.addShape({ id: 'fa1', ...a });
+  return { type: a.type, span: a.a1 - a.a0, dxf: S.buildDXF() };
+});
+const faEnts = dxfEntities(fullArc.dxf).filter(x => x.type === 'ARC' || x.type === 'CIRCLE');
+check('DXF: 0°→360°のARC(r=50)は取り込みで全周(2π)のまま、書き出しはCIRCLE(r=50)になる',
+  fullArc.type === 'arc' && Math.abs(fullArc.span - 2 * Math.PI) < 1e-9 && faEnts.length === 1 && faEnts[0].type === 'CIRCLE' && faEnts[0].g['40'] === '50.0000',
+  JSON.stringify({ type: fullArc.type, span: fullArc.span, faEnts }));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- Ctrl+S / Ctrl+O ---
+const kbSave = await Promise.all([
+  page.waitForEvent('download', { timeout: 5000 }).then(d => d.suggestedFilename()).catch(() => null),
+  page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return ev.defaultPrevented; }),
+]);
+check('Ctrl+Sで保存ボタンと同じJSONがダウンロードされpreventDefaultされる', PROJECT_JSON_FILENAME_RE.test(kbSave[0] || '') && kbSave[1] === true, JSON.stringify(kbSave));
+const kbMeta = await page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 'S', metaKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return ev.defaultPrevented; });
+check('Cmd+Sもpreventされる', kbMeta === true);
+const kbOpen = await Promise.all([
+  page.waitForEvent('filechooser', { timeout: 5000 }).then(() => true).catch(() => false),
+  page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, bubbles: true, cancelable: true }); document.body.dispatchEvent(ev); return ev.defaultPrevented; }),
+]);
+check('Ctrl+Oでファイル選択が開きpreventDefaultされる', kbOpen[0] === true && kbOpen[1] === true, JSON.stringify(kbOpen));
+const kbEdit = await page.evaluate(() => {
+  const inp = document.getElementById('netA'); // 編集欄にフォーカス時は無効
+  const ev = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true });
+  inp.dispatchEvent(ev); return ev.defaultPrevented;
+});
+check('入力欄でのCtrl+Sはアプリが奪わない', kbEdit === false);
+check('ヘルプにCtrl+S/Ctrl+Oの記載がある', await page.evaluate(() => /Ctrl\/⌘\+S/.test(document.getElementById('help').textContent) && /Ctrl\/⌘\+O/.test(document.getElementById('help').textContent)));
+
+// --- モーダル表示中は図面を変更するキーを無効化 ---
+const modalKeys = await page.evaluate(async () => {
+  const S = window.SimpleCAD, out = {};
+  const key = (k, o = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
+  S.clearAll();
+  S.addShape({ id: 'mk1', type: 'rect', x: 10, y: 10, w: 20, h: 20, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.addShape({ id: 'mk2', type: 'rect', x: 50, y: 50, w: 20, h: 20, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.select('mk1');
+  document.getElementById('btnNet').click();
+  const x0 = S.dumpJSON().shapes.find(s => s.id === 'mk1').x;
+  key('Delete'); key('Backspace'); key('ArrowRight'); key('z', { ctrlKey: true }); key('y', { ctrlKey: true });
+  key('x', { ctrlKey: true }); key('v', { ctrlKey: true }); key('d', { ctrlKey: true }); key('a', { ctrlKey: true }); key('g', { ctrlKey: true }); key('c', { ctrlKey: true });
+  const sh = S.dumpJSON().shapes;
+  out.count = sh.length; out.x = sh.find(s => s.id === 'mk1').x - x0; out.sel = S.state.selection.size;
+  key('Escape');
+  out.closed = document.getElementById('netDlg').style.display === 'none';
+  key('Delete');
+  out.after = S.shapeCount();
+  return out;
+});
+check('モーダル(展開図)表示中のDelete/矢印/Ctrl系は図面を変更せず、Escで閉じた後は削除できる',
+  modalKeys.count === 2 && modalKeys.x === 0 && modalKeys.sel === 1 && modalKeys.closed && modalKeys.after === 1, JSON.stringify(modalKeys));
+const modalHelp = await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mh1', type: 'rect', x: 10, y: 10, w: 20, h: 20, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' });
+  S.select('mh1');
+  document.getElementById('btnHelp').click();
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }));
+  const n = S.shapeCount();
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  return { n, closed: document.getElementById('help').style.display === 'none' };
+});
+check('モーダル(ヘルプ)表示中もDeleteは無効でEscで閉じる', modalHelp.n === 1 && modalHelp.closed, JSON.stringify(modalHelp));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- ミラー / オフセット ---
+const ST = { stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' };
+const mir1 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'ml1', type: 'line', x1: 10, y1: 20, x2: 30, y2: 40, ...ST });
+  S.select('ml1');
+  const ok = S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const s = S.dumpJSON().shapes;
+  return { ok, n: s.length, l: s[0] };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 線をx=0で反転(元を残すOFF)で座標が反転し置換される',
+  mir1.ok && mir1.n === 1 && Math.abs(mir1.l.x1 + 10) < 1e-9 && Math.abs(mir1.l.y1 - 20) < 1e-9 && Math.abs(mir1.l.x2 + 30) < 1e-9 && Math.abs(mir1.l.y2 - 40) < 1e-9, JSON.stringify(mir1));
+const mirArc = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const d = Math.PI / 180;
+  S.addShape({ id: 'ma1', type: 'arc', cx: 30, cy: 15, r: 50, a0: 10 * d, a1: 80 * d, ...ST });
+  S.select('ma1');
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 1 }, true);
+  const sh = S.dumpJSON().shapes;
+  const o = sh.find(s => s.id === 'ma1'), m = sh.find(s => s.id !== 'ma1');
+  const samp = (s) => { const sw = ((s.a1 - s.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI), a = s.a0 + (s.rot || 0), out = []; for (let k = 0; k <= 16; k++) { const g = a + sw * k / 16; out.push([s.cx + s.r * Math.cos(g), s.cy + s.r * Math.sin(g)]); } return out; };
+  const so = samp(o).map(([x, y]) => [-x, y]).reverse(), sm = samp(m);
+  let err = 0; for (let i = 0; i < so.length; i++) err = Math.max(err, Math.abs(so[i][0] - sm[i][0]), Math.abs(so[i][1] - sm[i][1]));
+  return { n: sh.length, err };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 円弧10°〜80° r=50 をy軸で反転すると描画点列が反転点列と1e-6以内で一致',
+  mirArc.n === 2 && mirArc.err < 1e-6, JSON.stringify(mirArc));
+const mirRot = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const corners = (s) => { const c = { x: s.x + s.w / 2, y: s.y + s.h / 2 }, r = s.rot || 0; return [[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]].map(([x, y]) => [c.x + (x - c.x) * Math.cos(r) - (y - c.y) * Math.sin(r), c.y + (x - c.x) * Math.sin(r) + (y - c.y) * Math.cos(r)]); };
+  S.addShape({ id: 'mr1', type: 'rect', x: 20, y: 10, w: 40, h: 20, rot: Math.PI / 6, ...ST });
+  S.addShape({ id: 'me1', type: 'ellipse', cx: 40, cy: 30, rx: 30, ry: 10, rot: 0.4, ...ST });
+  S.selectMany(['mr1', 'me1']);
+  const axA = { x: 5, y: -3 }, axB = { x: 25, y: 17 }; // 45°軸
+  const ref = ([x, y]) => { const ux = Math.SQRT1_2, uy = Math.SQRT1_2, dx = x - axA.x, dy = y - axA.y, d = dx * ux + dy * uy; return [axA.x + 2 * d * ux - dx, axA.y + 2 * d * uy - dy]; };
+  const before = corners(S.dumpJSON().shapes.find(s => s.id === 'mr1')).map(ref);
+  S.mirrorAPI.apply(axA, axB, false);
+  const sh = S.dumpJSON().shapes, r = sh.find(s => s.id === 'mr1'), e = sh.find(s => s.id === 'me1');
+  const after = corners(r);
+  let err = 0; for (const p of before) err = Math.max(err, Math.min(...after.map(q => Math.hypot(p[0] - q[0], p[1] - q[1]))));
+  // 楕円: 長軸端点が反転先に一致
+  const ep = ref([40 + 30 * Math.cos(0.4), 30 + 30 * Math.sin(0.4)]);
+  const eq = [e.cx + e.rx * Math.cos(e.rot || 0), e.cy + e.rx * Math.sin(e.rot || 0)], eq2 = [2 * e.cx - eq[0], 2 * e.cy - eq[1]];
+  const eerr = Math.min(Math.hypot(ep[0] - eq[0], ep[1] - eq[1]), Math.hypot(ep[0] - eq2[0], ep[1] - eq2[1]));
+  return { err, eerr, w: r.w, h: r.h };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 回転矩形・回転楕円が45°軸で正しく反転(角が反転点と一致)',
+  mirRot.err < 1e-6 && mirRot.eerr < 1e-6 && mirRot.w === 40 && mirRot.h === 20, JSON.stringify(mirRot));
+const mirText = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mt1', type: 'text', x: 20, y: 10, text: 'ABC', fontSize: 10, ...ST });
+  S.addShape({ id: 'md1', type: 'dim', x1: 10, y1: 50, x2: 40, y2: 90, ...ST });
+  S.addShape({ id: 'mp1', type: 'polyline', points: [{ x: 10, y: 0 }, { x: 20, y: 5 }, { x: 15, y: 30 }], closed: true, ...ST });
+  const c0 = S.transformAPI.shapeCenter(S.dumpJSON().shapes[0]);
+  S.selectMany(['mt1', 'md1', 'mp1']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const sh = S.dumpJSON().shapes, t = sh.find(s => s.id === 'mt1'), d = sh.find(s => s.id === 'md1'), p = sh.find(s => s.id === 'mp1');
+  const c1 = S.transformAPI.shapeCenter(t);
+  return { text: t.text, fs: t.fontSize, rot: t.rot || 0, cx: c1.x + c0.x, cy: c1.y - c0.y, dlen: Math.hypot(d.x2 - d.x1, d.y2 - d.y1), dx1: d.x1, px: p.points.map(q => q.x), closed: p.closed };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 文字は位置のみ反転し読める向き(回転・負スケールなし)、寸法は端点反転で値不変、連線は点反転',
+  mirText.text === 'ABC' && mirText.fs === 10 && mirText.rot === 0 && Math.abs(mirText.cx) < 1e-9 && Math.abs(mirText.cy) < 1e-9 &&
+  Math.abs(mirText.dlen - 50) < 1e-9 && mirText.dx1 === -10 && JSON.stringify(mirText.px) === '[-10,-20,-15]' && mirText.closed === true, JSON.stringify(mirText));
+const mirKeep = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mk1', type: 'circle', cx: 20, cy: 20, r: 5, group: 'g1', ...ST });
+  S.addShape({ id: 'mk2', type: 'line', x1: 30, y1: 0, x2: 40, y2: 10, group: 'g1', ...ST });
+  S.addShape({ id: 'mk3', type: 'rect', x: 50, y: 0, w: 10, h: 10, locked: true, ...ST });
+  S.selectMany(['mk1', 'mk2', 'mk3']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, true);
+  const a = S.dumpJSON().shapes;
+  const newGroups = [...new Set(a.filter(s => !s.id.startsWith('mk')).map(s => s.group))];
+  const locked = a.find(s => s.id === 'mk3');
+  S.selectMany(['mk1', 'mk2', 'mk3']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const b = S.dumpJSON().shapes;
+  return { keepN: a.length, offN: b.length, newGroups, lockedX: locked.x, lockedX2: b.find(s => s.id === 'mk3').x, mk1: b.find(s => s.id === 'mk1').cx };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 元を残すONで複製追加(グループは新ID)、OFFで置換、ロック図形は変更しない',
+  mirKeep.keepN === 5 && mirKeep.offN === 5 && mirKeep.newGroups.length === 1 && mirKeep.newGroups[0] && mirKeep.newGroups[0] !== 'g1' &&
+  mirKeep.lockedX === 50 && mirKeep.lockedX2 === 50 && mirKeep.mk1 === -20, JSON.stringify(mirKeep));
+const mirUndo = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'mu1', type: 'line', x1: 10, y1: 0, x2: 20, y2: 0, ...ST });
+  S.addShape({ id: 'mu2', type: 'circle', cx: 30, cy: 0, r: 5, ...ST });
+  S.selectMany(['mu1', 'mu2']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const m = S.dumpJSON().shapes.map(s => s.x1 ?? s.cx);
+  S.undo();
+  const u = S.dumpJSON().shapes.map(s => s.x1 ?? s.cx);
+  S.redo();
+  const r = S.dumpJSON().shapes.map(s => s.x1 ?? s.cx);
+  return { m, u, r };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 1回の取消で全体が戻り、やり直しで再適用',
+  JSON.stringify(mirUndo.m) === '[-10,-30]' && JSON.stringify(mirUndo.u) === '[10,30]' && JSON.stringify(mirUndo.r) === '[-10,-30]', JSON.stringify(mirUndo));
+// UI: ボタン→2点クリック、Escで取消
+const mbox = await (await page.$('#cv')).boundingBox();
+const w2c = async (wx, wy) => page.evaluate(([wx, wy]) => { const v = window.SimpleCAD.state.view; return [wx * v.scale + v.offsetX, wy * v.scale + v.offsetY]; }, [wx, wy]);
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mui', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mui'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+const mirBtn = await page.$('#selActions button[data-act="mirror"]');
+let mirUi = { btn: !!mirBtn };
+if (mirBtn) {
+  await mirBtn.click();
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.move(mbox.x + cx, mbox.y + cy);
+  await page.keyboard.press('Escape');
+  mirUi.afterEsc = await page.evaluate(() => { const s = window.SimpleCAD.dumpJSON().shapes; return { n: s.length, x1: s[0].x1, sel: window.SimpleCAD.state.selection.size }; });
+  await page.keyboard.press('i');
+  [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  mirUi.after = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+}
+check('ミラー: 選択ボタン/Iキー→キャンバス2点で軸指定、Escは変更なしで取消',
+  mirUi.btn && mirUi.afterEsc && mirUi.afterEsc.n === 1 && mirUi.afterEsc.x1 === 20 && mirUi.afterEsc.sel === 1 &&
+  JSON.stringify(mirUi.after) === '[[20,40],[-20,-40]]', JSON.stringify(mirUi));
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mrange', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mrange'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+await page.uncheck('#mirrorKeep');
+await page.click('#selActions button[data-act="mirror"]');
+{
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  await page.click('#pWidth');
+  const focus = await page.evaluate(() => document.activeElement.id);
+  await page.keyboard.press('Escape');
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  const xs = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+  check('ミラー: 線幅スライダーにフォーカスがあってもEscで軸指定を取り消す', focus === 'pWidth' && JSON.stringify(xs) === '[[20,40]]', JSON.stringify({ focus, xs }));
+}
+await page.locator('#mirrorKeep').evaluate(el => { el.checked = true; });
+const ofs1 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'ol1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1', ...ST, stroke: '#ff0000', dash: 'dashed' });
+  const e = S.offsetAPI.apply('ol1', 10, { x: 50, y: 30 });
+  const sh = S.dumpJSON().shapes, n = sh.find(s => s.id !== 'ol1');
+  S.undo();
+  return { e, n, after: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 線(0,0)-(100,0)を+y側へ10で(0,10)-(100,10)、スタイル/レイヤー継承、1回の取消で消える',
+  ofs1.e === '' && ofs1.n && ofs1.n.x1 === 0 && ofs1.n.y1 === 10 && ofs1.n.x2 === 100 && ofs1.n.y2 === 10 && ofs1.n.stroke === '#ff0000' && ofs1.n.dash === 'dashed' && ofs1.n.layer === 'L1' && ofs1.after === 1, JSON.stringify(ofs1));
+const ofs2 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'oc1', type: 'circle', cx: 0, cy: 0, r: 20, ...ST });
+  S.addShape({ id: 'oa1', type: 'arc', cx: 0, cy: 0, r: 20, a0: 0, a1: 1, ...ST });
+  S.addShape({ id: 'or1', type: 'rect', x: 0, y: 0, w: 40, h: 20, ...ST });
+  const out = S.offsetAPI.apply('oc1', 5, { x: 50, y: 0 });
+  const r = S.dumpJSON().shapes.at(-1).r;
+  const n0 = S.shapeCount();
+  const inn = S.offsetAPI.apply('oc1', 25, { x: 1, y: 0 });
+  const n1 = S.shapeCount();
+  const toastText = (document.getElementById('toast') || {}).textContent || '';
+  const arcE = S.offsetAPI.apply('oa1', 5, { x: 1, y: 1 });
+  const arc = S.dumpJSON().shapes.at(-1);
+  const rg = S.offsetAPI.apply('or1', 3, { x: 100, y: 100 });
+  const rect = S.dumpJSON().shapes.at(-1);
+  const rc = S.offsetAPI.apply('or1', 10, { x: 20, y: 10 });
+  return { out, r, inn, grew: n1 - n0, toastText, arcE, ar: arc.r, a0: arc.a0, a1: arc.a1, rg, rect: [rect.x, rect.y, rect.w, rect.h], rc, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 円r=20外側5でr=25、内側25はエラーで図形なし、円弧は同心r±d、矩形は全周拡大/潰れはエラー',
+  ofs2.out === '' && ofs2.r === 25 && ofs2.inn && ofs2.grew === 0 && ofs2.toastText.includes(ofs2.inn) &&
+  ofs2.arcE === '' && ofs2.ar === 15 && ofs2.a0 === 0 && ofs2.a1 === 1 && ofs2.rg === '' && JSON.stringify(ofs2.rect) === '[-3,-3,46,26]' && ofs2.rc && ofs2.n === 6, JSON.stringify(ofs2));
+const ofs3 = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'op1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true, ...ST });
+  S.addShape({ id: 'op2', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], closed: false, ...ST });
+  S.addShape({ id: 'op3', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 5 }], closed: false, ...ST });
+  S.offsetAPI.apply('op1', 10, { x: 200, y: 50 });
+  const sq = S.dumpJSON().shapes.at(-1);
+  S.offsetAPI.apply('op2', 10, { x: 50, y: 50 });
+  const l = S.dumpJSON().shapes.at(-1);
+  S.offsetAPI.apply('op3', 2, { x: 20, y: -10 });
+  const sharp = S.dumpJSON().shapes.at(-1);
+  const r = a => a.map(p => [Math.round(p.x * 1e6) / 1e6, Math.round(p.y * 1e6) / 1e6]);
+  const maxD = Math.max(...sharp.points.map(p => Math.min(...[[0, 0], [50, 0], [100, 0], [0, 5]].map(([x, y]) => Math.hypot(p.x - x, p.y - y)))));
+  return { sq: r(sq.points), closed: sq.closed, l: r(l.points), lclosed: l.closed, sharpN: sharp.points.length, maxD };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 閉じた正方形0..100を外側10で(-10,-10)..(110,110)、開いたL字の角点、平行連続辺と鋭角(マイター上限で面取り)',
+  JSON.stringify(ofs3.sq) === '[[-10,-10],[110,-10],[110,110],[-10,110]]' && ofs3.closed === true &&
+  JSON.stringify(ofs3.l) === '[[0,10],[90,10],[90,100]]' && ofs3.lclosed === false && ofs3.sharpN === 5 && ofs3.maxD <= 8 + 1e-9, JSON.stringify(ofs3));
+const ofsCross = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const points = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }, { x: 0, y: 5 }];
+  S.addShape({ id: 'ocross', type: 'polyline', points, closed: false, ...ST });
+  const e = S.offsetAPI.apply('ocross', 10, { x: 50, y: 20 });
+  return { e, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 開いた連線の先頭辺と末尾辺が交差する場合は図形を追加しない',
+  ofsCross.e === '距離が大きすぎて形状がつぶれます' && ofsCross.n === 1, JSON.stringify(ofsCross));
+// UI: 距離ダイアログの検証と側クリック
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'oui', type: 'line', x1: 0, y1: 0, x2: 60, y2: 0, ...ST }); S.select('oui'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+const ofBtn = await page.$('#selActions button[data-act="offset"]');
+let ofUi = { btn: !!ofBtn };
+if (ofBtn) {
+  await ofBtn.click();
+  await page.fill('#ofDist', '-5'); await page.click('#offsetOk');
+  ofUi.err = await page.evaluate(() => ({ open: document.getElementById('offsetDlg').style.display !== 'none', msg: document.getElementById('ofErr').textContent }));
+  await page.fill('#ofDist', '10'); await page.click('#offsetOk');
+  ofUi.closed = await page.evaluate(() => document.getElementById('offsetDlg').style.display === 'none');
+  const [cx, cy] = await w2c(30, 20);
+  await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  ofUi.shapes = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.y1, s.x2, s.y2]));
+  await page.keyboard.press('Control+z');
+  ofUi.undoN = await page.evaluate(() => window.SimpleCAD.shapeCount());
+}
+check('オフセット: ボタン→距離ダイアログ(0以下は表示エラーで継続)→側クリックで平行線、取消1回',
+  ofUi.btn && ofUi.err && ofUi.err.open && ofUi.err.msg.length > 0 && ofUi.closed && JSON.stringify(ofUi.shapes) === '[[0,0,60,0],[0,10,60,10]]' && ofUi.undoN === 1, JSON.stringify(ofUi));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// レビュー指摘(2a)の回帰テスト
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mesc', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mesc'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+let escFocus = {};
+{
+  await page.keyboard.press('i');
+  await page.focus('#mirrorKeep'); await page.keyboard.press('Escape');
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  escFocus = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+}
+check('ミラー: 「元を残す」にフォーカスがあってもEscで軸指定を取消し、その後のクリックで図形は変わらない',
+  JSON.stringify(escFocus) === '[[20,40]]', JSON.stringify(escFocus));
+const hid = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'hl1', type: 'line', x1: 10, y1: 0, x2: 20, y2: 0, ...ST });
+  S.select('hl1');
+  const L = S.state.layers.find(l => l.id === S.dumpJSON().shapes[0].layer); L.visible = false;
+  const mr = S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, false);
+  const of = S.offsetAPI.apply('hl1', 5, { x: 15, y: 10 });
+  const sh = S.dumpJSON().shapes;
+  L.visible = true;
+  return { mr, of, n: sh.length, x1: sh[0].x1 };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー/オフセット: 非表示レイヤーの図形は変更・オフセットしない(理由を返す)',
+  hid.mr === false && typeof hid.of === 'string' && hid.of.length > 0 && hid.n === 1 && hid.x1 === 10, JSON.stringify(hid));
+const capM = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const d = S.dumpJSON(); const shapes = [];
+  for (let i = 0; i < 4997; i++) shapes.push({ id: 'c' + i, type: 'line', x1: 0, y1: i, x2: 1, y2: i, layer: 'L1', ...ST });
+  shapes.push({ id: 'cg1', type: 'line', x1: 5, y1: 0, x2: 6, y2: 0, group: 'gc', layer: 'L1', ...ST });
+  shapes.push({ id: 'cg2', type: 'line', x1: 7, y1: 0, x2: 8, y2: 0, group: 'gc', layer: 'L1', ...ST });
+  d.shapes = shapes; S.loadJSON(d);
+  S.selectMany(['cg1', 'cg2']);
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 0, y: 10 }, true);
+  const n = S.shapeCount(), t = document.getElementById('toast').textContent;
+  S.clearAll();
+  return { n, t };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 上限を超える複製は一部だけ追加せず、上限警告を出す',
+  capM.n === 4999 && /上限/.test(capM.t), JSON.stringify(capM));
+const ofsBad = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'oq', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }], closed: true, ...ST });
+  S.addShape({ id: 'orr', type: 'rect', x: 0, y: 0, w: 10, h: 10, ...ST });
+  S.addShape({ id: 'oac', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 10 }], closed: false, ...ST });
+  const q = S.offsetAPI.apply('oq', 6, { x: 5, y: 5 });
+  const r = S.offsetAPI.apply('orr', 6, { x: 5, y: 5 });
+  const n0 = S.shapeCount();
+  const a = S.offsetAPI.apply('oac', 2, { x: 20, y: 1 });
+  const p = S.dumpJSON().shapes.at(-1).points;
+  const X = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
+  let cross = false; for (let i = 0; i < p.length - 1; i++) for (let j = i + 2; j < p.length - 1; j++) if (X(p[i], p[i + 1], p[j], p[j + 1])) cross = true;
+  const bad = S.offsetAPI.apply('oac', 8, { x: 20, y: 1 });
+  return { q, r, n0, a, pts: p.length, cx: p[1] && p[1].x, cross, bad, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 閉じた連線/矩形の内側つぶれ(向き反転)は拒否、鋭角の内側は交点でトリムし自己交差なし、トリム不能は拒否',
+  ofsBad.q && ofsBad.r && ofsBad.n0 === 3 && ofsBad.a === '' && ofsBad.pts === 3 && Math.abs(ofsBad.cx - 59.9) < 0.1 && !ofsBad.cross && ofsBad.bad && ofsBad.n === 4, JSON.stringify(ofsBad));
+const mirImg = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  const src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  S.addShape({ id: 'mim', type: 'image', x: 10, y: 0, w: 20, h: 10, rot: 0.3, src, opacity: 1, ...ST });
+  S.select('mim');
+  S.mirrorAPI.apply({ x: 0, y: 0 }, { x: 10, y: 10 }, false);
+  const s = S.dumpJSON().shapes[0];
+  return { rot: s.rot, cx: s.x + s.w / 2, cy: s.y + s.h / 2 };
+}, ST).catch(e => ({ err: String(e) }));
+check('ミラー: 画像はy=x軸でも位置(中心)のみ反転し回転は変えない',
+  Math.abs(mirImg.rot - 0.3) < 1e-12 && Math.abs(mirImg.cx - 5) < 1e-9 && Math.abs(mirImg.cy - 20) < 1e-9, JSON.stringify(mirImg));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+
+// --- トリム / 延長 / フィレット / 面取り ---
+const trimL = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'tl', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+  S.addShape({ id: 'tv1', type: 'line', x1: 30, y1: -10, x2: 30, y2: 10, ...ST });
+  S.addShape({ id: 'tv2', type: 'line', x1: 60, y1: -10, x2: 60, y2: 10, ...ST });
+  const L = () => S.dumpJSON().shapes.filter(s => s.y1 === 0 && s.y2 === 0).map(s => [s.x1, s.x2].sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]);
+  const e1 = S.trimAPI.trim({ x: 45, y: 0 }), a = L();
+  S.undo(); const u = L();
+  const e2 = S.trimAPI.trim({ x: 10, y: 0 }), b = L();
+  S.clearAll(); S.addShape({ id: 'tn', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+  const e3 = S.trimAPI.trim({ x: 50, y: 0 });
+  return { e1, a, u, e2, b, e3, n: S.shapeCount() };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: 2本の交差線の間をクリックで線が2本に分割、端側クリックで短縮、取消1回で戻る、交点なしはメッセージで変更なし',
+  trimL.e1 === '' && JSON.stringify(trimL.a) === '[[0,30],[60,100]]' && JSON.stringify(trimL.u) === '[[0,100]]' &&
+  trimL.e2 === '' && JSON.stringify(trimL.b) === '[[30,100]]' && typeof trimL.e3 === 'string' && trimL.e3.length > 0 && trimL.n === 1, JSON.stringify(trimL));
+const trimC = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'tc', type: 'circle', cx: 0, cy: 0, r: 50, ...ST });
+  S.addShape({ id: 'tcl', type: 'line', x1: -80, y1: 0, x2: 80, y2: 0, ...ST });
+  const e = S.trimAPI.trim({ x: 0, y: 50 });
+  const c = S.dumpJSON().shapes.find(s => s.id === 'tc');
+  let maxY = -Infinity, ends = [];
+  if (c && c.type === 'arc') { const sw = ((c.a1 - c.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); for (let k = 0; k <= 32; k++) maxY = Math.max(maxY, c.cy + c.r * Math.sin(c.a0 + sw * k / 32)); ends = [Math.cos(c.a0), Math.cos(c.a0 + sw)].map(v => Math.round(v)); }
+  S.undo(); const u = S.dumpJSON().shapes.find(s => s.id === 'tc');
+  return { e, type: c && c.type, maxY, ends, ut: u && u.type };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: 円を直径線で切り上側をクリックすると下半分の円弧が残り(y≦0)、取消で円に戻る',
+  trimC.e === '' && trimC.type === 'arc' && trimC.maxY < 1e-6 && JSON.stringify(trimC.ends.sort()) === '[-1,1]' && trimC.ut === 'circle', JSON.stringify(trimC));
+const trimP = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'tp', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], closed: false, ...ST });
+  S.addShape({ id: 'tpc', type: 'line', x1: 50, y1: -10, x2: 50, y2: 10, ...ST });
+  S.addShape({ id: 'tpd', type: 'line', x1: 90, y1: 50, x2: 110, y2: 50, ...ST });
+  const e = S.trimAPI.trim({ x: 80, y: 0 });
+  const p = S.dumpJSON().shapes.filter(s => s.type === 'polyline').map(s => s.points.map(q => [q.x, q.y]));
+  return { e, p };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: 連線は交点で分割され、クリックした区間(角をまたぐ)が削除される',
+  trimP.e === '' && JSON.stringify(trimP.p) === '[[[0,0],[50,0]],[[100,50],[100,100]]]', JSON.stringify(trimP));
+const extL = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'el', type: 'line', x1: 0, y1: 0, x2: 50, y2: 0, ...ST });
+  S.addShape({ id: 'ev', type: 'line', x1: 100, y1: -10, x2: 100, y2: 10, ...ST });
+  const e = S.trimAPI.extend({ x: 45, y: 0 }), l = S.dumpJSON().shapes.find(s => s.id === 'el');
+  S.undo(); const u = S.dumpJSON().shapes.find(s => s.id === 'el');
+  const none = S.trimAPI.extend({ x: 5, y: 0 }), l2 = S.dumpJSON().shapes.find(s => s.id === 'el');
+  return { e, l: [l.x1, l.y1, l.x2, l.y2], u: u.x2, none, l2: [l2.x1, l2.x2] };
+}, ST).catch(e => ({ err: String(e) }));
+check('延長: 線の端付近クリックで次の図形まで延長、取消1回、延長先なしはメッセージで変更なし',
+  extL.e === '' && JSON.stringify(extL.l) === '[0,0,100,0]' && extL.u === 50 && typeof extL.none === 'string' && extL.none.length > 0 && JSON.stringify(extL.l2) === '[0,50]', JSON.stringify(extL));
+const extArc = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'ea', type: 'arc', cx: 0, cy: 0, r: 50, a0: 0, a1: Math.PI / 4, ...ST });
+  S.addShape({ id: 'eb', type: 'line', x1: -10, y1: 30, x2: 10, y2: 70, ...ST });
+  const e = S.trimAPI.extend({ x: 50 * Math.cos(0.7), y: 50 * Math.sin(0.7) }), a = S.dumpJSON().shapes.find(s => s.id === 'ea');
+  return { e, a0: a.a0, end: [a.cx + 50 * Math.cos(a.a1), a.cy + 50 * Math.sin(a.a1)] };
+}, ST).catch(e => ({ err: String(e) }));
+check('延長: 円弧の端を円周に沿って交点(線上)まで延長',
+  extArc.e === '' && Math.abs(extArc.a0) < 1e-9 && Math.abs(extArc.end[0] - 0) < 1e-6 && Math.abs(extArc.end[1] - 50) < 1e-6, JSON.stringify(extArc));
+const cornerT = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, d = Math.PI / 180, out = {};
+  const setup = () => { S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 }; S.addShape({ id: 'f1', type: 'line', x1: 10, y1: 0, x2: 100, y2: 0, ...ST }); S.addShape({ id: 'f2', type: 'line', x1: 0, y1: 10, x2: 0, y2: 100, ...ST }); };
+  const ln = id => { const s = S.dumpJSON().shapes.find(s => s.id === id); return [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6); };
+  setup(); out.fe = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 20, false);
+  out.f = [ln('f1'), ln('f2')];
+  const arc = S.dumpJSON().shapes.find(s => s.type === 'arc');
+  if (arc) { const sw = ((arc.a1 - arc.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); out.arc = [arc.cx, arc.cy, arc.r].map(v => Math.round(v * 1e6) / 1e6).concat([ Math.round(sw / d), [arc.a0, arc.a0 + sw].map(a => [Math.round(arc.cx + arc.r * Math.cos(a)), Math.round(arc.cy + arc.r * Math.sin(a))])]); }
+  out.n = S.shapeCount(); S.undo(); out.undo = [S.shapeCount(), ln('f1')];
+  setup(); out.ce = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 10, true);
+  out.c = [ln('f1'), ln('f2'), S.dumpJSON().shapes.filter(s => s.type === 'line' && !['f1', 'f2'].includes(s.id)).map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6))];
+  setup(); out.ze = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 0, false); out.z = [ln('f1'), ln('f2'), S.shapeCount()];
+  S.addShape({ id: 'f3', type: 'line', x1: 0, y1: 20, x2: 100, y2: 20, ...ST });
+  const n0 = S.shapeCount(); out.pe = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f3', { x: 60, y: 20 }, 5, false); out.pn = S.shapeCount() - n0;
+  setup(); out.be = S.trimAPI.corner('f1', { x: 60, y: 0 }, 'f2', { x: 0, y: 60 }, 200, false); out.b = [ln('f1'), S.shapeCount()];
+  return out;
+}, ST).catch(e => ({ err: String(e) }));
+check('フィレット: 直交2線をr=20で丸めると線が接点まで縮み、中心(20,20)の90°円弧が接点を結ぶ、取消1回',
+  cornerT.fe === '' && JSON.stringify(cornerT.f) === '[[20,0,100,0],[0,20,0,100]]' && cornerT.arc && cornerT.arc[0] === 20 && cornerT.arc[1] === 20 && cornerT.arc[2] === 20 && cornerT.arc[3] === 90 &&
+  JSON.stringify(cornerT.arc[4].sort()) === '[[0,20],[20,0]]' && cornerT.n === 3 && cornerT.undo[0] === 2 && JSON.stringify(cornerT.undo[1]) === '[10,0,100,0]', JSON.stringify(cornerT));
+check('面取り: d=10で(10,0)と(0,10)を結ぶ線を追加、r=0は角(0,0)まで延長、平行線と大きすぎる半径はメッセージで変更なし',
+  cornerT.ce === '' && JSON.stringify(cornerT.c) === '[[10,0,100,0],[0,10,0,100],[[10,0,0,10]]]' &&
+  cornerT.ze === '' && JSON.stringify(cornerT.z) === '[[0,0,100,0],[0,0,0,100],2]' &&
+  typeof cornerT.pe === 'string' && cornerT.pe.length > 0 && cornerT.pn === 0 && typeof cornerT.be === 'string' && cornerT.be.length > 0 && JSON.stringify(cornerT.b) === '[[10,0,100,0],2]', JSON.stringify(cornerT));
+const slant = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 's1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+  S.addShape({ id: 's2', type: 'line', x1: 0, y1: 0, x2: 100, y2: 100, ...ST });
+  const e = S.trimAPI.corner('s1', { x: 80, y: 0 }, 's2', { x: 80, y: 80 }, 10, false);
+  const sh = S.dumpJSON().shapes, a = sh.find(s => s.type === 'arc'), l1 = sh.find(s => s.id === 's1'), l2 = sh.find(s => s.id === 's2');
+  const sw = ((a.a1 - a.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI), P = t => [a.cx + a.r * Math.cos(t), a.cy + a.r * Math.sin(t)];
+  const ends = [P(a.a0), P(a.a0 + sw)], T = [[l1.x1, l1.y1], [l2.x1, l2.y1]];
+  const err = Math.min(Math.hypot(ends[0][0] - T[0][0], ends[0][1] - T[0][1]) + Math.hypot(ends[1][0] - T[1][0], ends[1][1] - T[1][1]), Math.hypot(ends[0][0] - T[1][0], ends[0][1] - T[1][1]) + Math.hypot(ends[1][0] - T[0][0], ends[1][1] - T[0][1]));
+  return { e, err, sw: sw * 180 / Math.PI, r: a.r };
+}, ST).catch(e => ({ err: String(e) }));
+check('フィレット: 45°で交わる線でも円弧の両端が線の新しい端点に一致(掃引135°)',
+  slant.e === '' && slant.err < 1e-6 && Math.abs(slant.sw - 135) < 1e-6 && slant.r === 10, JSON.stringify(slant));
+const polyEd = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'pe', type: 'polyline', points: [{ x: 0, y: 50 }, { x: 0, y: 0 }, { x: 40, y: 0 }], closed: false, ...ST });
+  S.addShape({ id: 'pw', type: 'line', x1: 70, y1: -10, x2: 70, y2: 10, ...ST });
+  const e = S.trimAPI.extend({ x: 38, y: 0 }), a = S.dumpJSON().shapes[0].points.map(q => [q.x, q.y]);
+  S.clearAll();
+  S.addShape({ id: 'pq', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true, ...ST });
+  S.addShape({ id: 'pc', type: 'line', x1: 50, y1: -10, x2: 50, y2: 110, ...ST });
+  const t = S.trimAPI.trim({ x: 100, y: 50 }), q = S.dumpJSON().shapes[0];
+  return { e, a, t, closed: q.closed, b: q.points.map(p => [p.x, p.y]) };
+}, ST).catch(e => ({ err: String(e) }));
+check('延長/トリム: 開いた連線の終端を延長、閉じた連線は2交点間の区間を削除して開いた連線になる',
+  polyEd.e === '' && JSON.stringify(polyEd.a) === '[[0,50],[0,0],[70,0]]' && polyEd.t === '' && polyEd.closed === false &&
+  JSON.stringify(polyEd.b) === '[[50,100],[0,100],[0,0],[50,0]]', JSON.stringify(polyEd));
+// レビュー指摘(2b)の回帰テスト
+const rv2b = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, out = {}, sh = id => S.dumpJSON().shapes.find(s => s.id === id);
+  S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'r1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 100, y: 1 }], closed: false, ...ST });
+  S.addShape({ id: 'r1a', type: 'line', x1: -50, y1: -10, x2: 150, y2: -10, ...ST });
+  S.addShape({ id: 'r1b', type: 'line', x1: 120, y1: -50, x2: 120, y2: 50, ...ST });
+  out.e1 = S.trimAPI.extend({ x: 1, y: 1 }); out.p1 = sh('r1').points.map(q => [q.x, q.y]);
+  S.clearAll();
+  S.addShape({ id: 'r2', type: 'arc', cx: 0, cy: 0, r: 50, a0: 0, a1: 2 * Math.PI, ...ST });
+  S.addShape({ id: 'r2l', type: 'line', x1: 0, y1: -60, x2: 0, y2: 60, ...ST });
+  out.e2 = S.trimAPI.trim({ x: 50, y: 0 }); const a = sh('r2'), T = 2 * Math.PI;
+  out.a2 = [((a.a0 % T) + T) % T, ((a.a1 - a.a0) % T + T) % T].map(v => Math.round(v * 180 / Math.PI * 1e6) / 1e6);
+  S.clearAll();
+  S.addShape({ id: 'r3', type: 'line', x1: -1, y1: 0, x2: 1, y2: 0, ...ST });
+  S.addShape({ id: 'r3c', type: 'circle', cx: 0, cy: 1.3, r: 1.3, ...ST });
+  out.e3 = S.trimAPI.trim({ x: -0.8, y: 0 }); out.l3 = [sh('r3').x1, sh('r3').x2];
+  S.clearAll();
+  S.addShape({ id: 'r4', type: 'line', x1: 0, y1: 25, x2: 20, y2: 25, ...ST });
+  S.addShape({ id: 'r4e', type: 'ellipse', cx: 0, cy: 0, rx: 1000, ry: 40, ...ST });
+  out.e4 = S.trimAPI.extend({ x: 19, y: 25 }); out.d4 = sh('r4').x2 - 1000 * Math.sqrt(1 - (25 / 40) ** 2);
+  S.clearAll();
+  S.addShape({ id: 'r5', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, ...ST });
+  S.addShape({ id: 'r5b', type: 'line', x1: 20, y1: 0, x2: 30, y2: 0, ...ST });
+  out.e5 = S.trimAPI.extend({ x: 9, y: 0 }); out.l5 = [sh('r5').x1, sh('r5').x2];
+  out.c5 = S.trimAPI.corner('r5', { x: 5, y: 0 }, 'r5b', { x: 25, y: 0 }, 5, false); out.n5 = S.shapeCount();
+  return out;
+}, ST).catch(e => ({ err: String(e) }));
+check('延長: 連線はクリックに近い端(始点)を延長する', rv2b.e1 === '' && JSON.stringify(rv2b.p1) === '[[0,-10],[0,1],[100,1]]', JSON.stringify(rv2b));
+check('トリム: 0〜360°の円弧は円と同様に2交点で切り90〜270°が残る', rv2b.e2 === '' && JSON.stringify(rv2b.a2) === '[90,180]', JSON.stringify(rv2b));
+check('トリム: 接する円も交点として扱う(判別式の丸め誤差)', rv2b.e3 === '' && Math.abs(rv2b.l3[0]) < 1e-6 && rv2b.l3[1] === 1, JSON.stringify(rv2b));
+check('延長: 楕円への延長は厳密な交点(近似誤差なし)', rv2b.e4 === '' && Math.abs(rv2b.d4) < 1e-6, JSON.stringify(rv2b));
+check('延長: 同一直線上の線分の手前の端点まで延長、同一直線の2線のフィレットは拒否', rv2b.e5 === '' && JSON.stringify(rv2b.l5) === '[0,20]' && typeof rv2b.c5 === 'string' && rv2b.c5.length > 0 && rv2b.n5 === 2, JSON.stringify(rv2b));
+const touchTrim = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+  const setup = () => {
+    S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+    S.addShape({ id: 'touch-line', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST });
+    S.addShape({ type: 'line', x1: 50, y1: -20, x2: 50, y2: 20, locked: true, ...ST });
+    S.trimAPI.start('trim');
+  };
+  const x1 = () => S.dumpJSON().shapes.find(s => s.id === 'touch-line').x1;
+  const touch = (type, id, x) => cv.dispatchEvent(new PointerEvent(type, {
+    pointerId: id, pointerType: 'touch', clientX: r.left + x, clientY: r.top + 300,
+    bubbles: true, cancelable: true, isPrimary: id === 1,
+  }));
+  setup();
+  touch('pointerdown', 1, 540); const first = x1();
+  touch('pointerdown', 2, 640); touch('pointermove', 2, 680);
+  touch('pointerup', 2, 680); touch('pointerup', 1, 540);
+  const pinch = x1(), scale = S.state.view.scale;
+  setup();
+  touch('pointerdown', 1, 540); touch('pointermove', 1, 570); touch('pointermove', 1, 540); touch('pointerup', 1, 540);
+  const drag = x1();
+  touch('pointerdown', 1, 540); const down = x1();
+  touch('pointerup', 1, 541); const tap = x1();
+  return { first, pinch, scale, drag, down, tap };
+}, ST);
+check('トリム: タッチはタップ完了時のみ実行しピンチとドラッグでは無変更',
+  touchTrim.first === 0 && touchTrim.pinch === 0 && touchTrim.scale > 2 &&
+  touchTrim.drag === 0 && touchTrim.down === 0 && touchTrim.tap === 50, JSON.stringify(touchTrim));
+await page.evaluate(() => {
+  const S = window.SimpleCAD; S.clearAll(); S.setTool('polyline');
+  Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+  Object.assign(S.state.grid, { snap: false, osnap: false }); S.draw();
+});
+await page.mouse.click(mbox.x + 500, mbox.y + 300);
+await page.mouse.click(mbox.x + 500, mbox.y + 380);
+await page.mouse.dblclick(mbox.x + 620, mbox.y + 380);
+const duplicateEnd = await page.evaluate((ST) => {
+  const S = window.SimpleCAD, points = () => S.dumpJSON().shapes[0]?.points.map(q => [q.x, q.y]);
+  const cutter = x => S.addShape({ type: 'line', x1: x, y1: 20, x2: x, y2: 60, locked: true, ...ST });
+  const drawn = points();
+  cutter(100);
+  const extend = S.trimAPI.extend({ x: 59, y: 40 }), extended = points();
+  const old = () => {
+    S.clearAll();
+    S.addShape({ type: 'polyline', closed: false, points: [[0, 0], [0, 0], [0, 40], [0, 40], [60, 40], [60, 40]].map(([x, y]) => ({ x, y })), ...ST });
+  };
+  old(); cutter(100);
+  const oldExtend = S.trimAPI.extend({ x: 59, y: 40 }), oldExtended = points();
+  old(); cutter(50);
+  const trim = S.trimAPI.trim({ x: 59, y: 40 });
+  return { drawn, extend, extended, oldExtend, oldExtended, trim, trimmed: points() };
+}, ST);
+check('延長/トリム: ダブルクリックで確定した連線と重複点のある連線を編集できる',
+  JSON.stringify(duplicateEnd.drawn) === '[[0,0],[0,40],[60,40]]' &&
+  duplicateEnd.extend === '' && JSON.stringify(duplicateEnd.extended) === '[[0,0],[0,40],[100,40]]' &&
+  duplicateEnd.oldExtend === '' && JSON.stringify(duplicateEnd.oldExtended) === '[[0,0],[0,40],[100,40]]' &&
+  duplicateEnd.trim === '' && duplicateEnd.trimmed?.length === 3 &&
+  JSON.stringify(duplicateEnd.trimmed.slice(0, 2)) === '[[0,0],[0,40]]' &&
+  Math.abs(duplicateEnd.trimmed[2][0] - 50) < 1e-7 && duplicateEnd.trimmed[2][1] === 40, JSON.stringify(duplicateEnd));
+const ellipseCircleTrim = await page.evaluate((ST) => {
+  const S = window.SimpleCAD;
+  const trim = (type, r) => {
+    S.clearAll(); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+    S.addShape({ type, cx: 0, cy: 0, r, a0: 0, a1: Math.PI, ...ST });
+    S.addShape({ type: 'ellipse', cx: 0, cy: 0, rx: 1000, ry: 900, locked: true, ...ST });
+    const message = S.trimAPI.trim({ x: 0, y: r });
+    return { message, shapes: S.dumpJSON().shapes.map(s => [s.type, s.a0, s.a1]) };
+  };
+  return { inner: trim('circle', 899.5), closeArc: trim('arc', 899.999), crossing: trim('arc', 901) };
+}, ST);
+const ellipseCut = Math.acos(Math.sqrt((901 ** 2 - 900 ** 2) / (1000 ** 2 - 900 ** 2)) * 1000 / 901);
+check('トリム: 楕円と円・円弧のすき間を保ち実際の交点で切る',
+  ellipseCircleTrim.inner.message.length > 0 && JSON.stringify(ellipseCircleTrim.inner.shapes) === '[["circle",null,null],["ellipse",null,null]]' &&
+  ellipseCircleTrim.closeArc.message.length > 0 && JSON.stringify(ellipseCircleTrim.closeArc.shapes) === `[["arc",0,${Math.PI}],["ellipse",null,null]]` &&
+  ellipseCircleTrim.crossing.message === '' && ellipseCircleTrim.crossing.shapes.length === 3 &&
+  Math.abs(ellipseCircleTrim.crossing.shapes[0][2] - ellipseCut) < 1e-7 &&
+  Math.abs(ellipseCircleTrim.crossing.shapes[2][1] - (Math.PI - ellipseCut)) < 1e-7, JSON.stringify(ellipseCircleTrim));
+const trimAtCut = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ type: 'circle', cx: 0, cy: 0, r: 50, ...ST });
+  S.addShape({ type: 'line', x1: -60, y1: 0, x2: 60, y2: 0, locked: true, ...ST });
+  S.addShape({ type: 'line', x1: 0, y1: -60, x2: 0, y2: 60, locked: true, ...ST });
+  const message = S.trimAPI.trim({ x: 50, y: 0 });
+  const { type, a0, a1 } = S.dumpJSON().shapes[0];
+  return { message, type, sweep: a1 - a0, count: S.shapeCount() };
+}, ST);
+check('トリム: 円の交点上をクリックしても隣接する2区間を削除しない',
+  trimAtCut.count === 3 && (trimAtCut.type === 'circle' && trimAtCut.message.length > 0 ||
+    trimAtCut.type === 'arc' && trimAtCut.message === '' && Math.abs(trimAtCut.sweep - 1.5 * Math.PI) < 1e-7), JSON.stringify(trimAtCut));
+// UI: ボタン/キー→キャンバスクリック、Escで終了
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 });
+  S.addShape({ id: 'ul', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }); S.addShape({ id: 'uv', type: 'line', x1: 30, y1: -10, x2: 30, y2: 10, ...ST }); S.addShape({ id: 'uw', type: 'line', x1: 60, y1: -10, x2: 60, y2: 10, ...ST }); S.addShape({ id: 'ux', type: 'line', x1: 80, y1: -10, x2: 80, y2: 10, ...ST }); S.addShape({ id: 'uy', type: 'line', x1: 20, y1: -10, x2: 20, y2: 10, ...ST }); S.draw(); }, ST);
+let trimUi = { btn: !!(await page.$('#props button[data-edit="trim"]')) };
+if (trimUi.btn) {
+  const hz = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.filter(s => s.y1 === 0 && s.y2 === 0).map(s => [s.x1, s.x2]).sort((a, b) => a[0] - b[0]));
+  await page.click('#props button[data-edit="trim"]');
+  let [cx, cy] = await w2c(45, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(70, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.a = await hz();
+  await page.keyboard.press('Escape');
+  [cx, cy] = await w2c(10, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.b = await hz();
+  await page.keyboard.press('x');
+  [cx, cy] = await w2c(10, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.c = await hz();
+  await page.keyboard.press('Escape');
+  await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.addShape({ id: 'g1', type: 'line', x1: 10, y1: 0, x2: 100, y2: 0, ...ST }); S.addShape({ id: 'g2', type: 'line', x1: 0, y1: 10, x2: 0, y2: 100, ...ST }); S.draw(); }, ST);
+  await page.keyboard.press('k');
+  trimUi.dlg = await page.evaluate(() => [document.getElementById('offsetDlg').style.display, document.getElementById('offsetTitle').textContent]);
+  await page.fill('#ofDist', '10'); await page.keyboard.press('Enter');
+  [cx, cy] = await w2c(60, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 60); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  trimUi.ch = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6)));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('k');
+  trimUi.kept = await page.evaluate(() => document.getElementById('ofDist').value);
+  await page.keyboard.press('Escape');
+}
+check('トリム/面取り UI: ボタンで連続トリム、Escで終了後のクリックは無変更、Xキーで再開、Kキー→距離ダイアログ→2線クリックで面取り、値を記憶',
+  trimUi.btn && JSON.stringify(trimUi.a) === '[[0,30],[80,100]]' && JSON.stringify(trimUi.b) === '[[0,30],[80,100]]' && JSON.stringify(trimUi.c) === '[[20,30],[80,100]]' &&
+  trimUi.dlg && trimUi.dlg[0] === 'flex' && /面取り/.test(trimUi.dlg[1]) &&
+  JSON.stringify(trimUi.ch) === '[[10,0,100,0],[0,10,0,100],[10,0,0,10]]' && trimUi.kept === '10', JSON.stringify(trimUi));
+const lockTrim = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+  S.addShape({ id: 'kl', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, locked: true, ...ST });
+  S.addShape({ id: 'kv', type: 'line', x1: 30, y1: -10, x2: 30, y2: 10, locked: true, ...ST });
+  S.addShape({ id: 'km', type: 'line', x1: 0, y1: 5, x2: 100, y2: 5, ...ST });
+  const a = S.trimAPI.trim({ x: 50, y: 0 }), b = S.trimAPI.trim({ x: 10, y: 5 });
+  return { a, b, s: S.dumpJSON().shapes.map(s => [s.id, s.x1, s.x2]) };
+}, ST).catch(e => ({ err: String(e) }));
+check('トリム: ロック図形は対象外だが切断エッジにはなる',
+  typeof lockTrim.a === 'string' && lockTrim.a.length > 0 && lockTrim.b === '' && JSON.stringify(lockTrim.s) === '[["kl",0,100],["kv",30,30],["km",30,100]]', JSON.stringify(lockTrim));
+// レビュー指摘(2a)の残り
+const ofsN = await page.evaluate((ST) => {
+  const S = window.SimpleCAD; S.clearAll();
+  S.addShape({ id: 'bt', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 10, y: 0 }, { x: 0, y: 10 }], closed: false, ...ST });
+  S.addShape({ id: 'sq', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }], closed: false, ...ST });
+  const bt = S.offsetAPI.apply('bt', 1, { x: 20, y: 5 });
+  const sq = S.offsetAPI.apply('sq', 2, { x: 5, y: 5 });
+  const o = S.dumpJSON().shapes.at(-1);
+  return { bt, sq, closed: o.closed, pts: o.points.map(q => [q.x, q.y]) };
+}, ST).catch(e => ({ err: String(e) }));
+check('オフセット: 自己交差する連線は専用メッセージで拒否、始点=終点の開いた連線は閉じた形として内側にオフセット',
+  ofsN.bt === '自己交差する連線はオフセットできません' && ofsN.sq === '' && ofsN.closed === true && JSON.stringify(ofsN.pts) === '[[2,2],[8,2],[8,8],[2,8]]', JSON.stringify(ofsN));
+await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'mx', type: 'line', x1: 20, y1: 20, x2: 40, y2: 30, ...ST }); S.select('mx'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, ST);
+let escMenu = {};
+{
+  await page.keyboard.press('i');
+  await page.click('#btnExport');
+  escMenu.open = await page.evaluate(() => document.getElementById('exportMenu').style.display);
+  await page.keyboard.press('Escape');
+  escMenu.menu = await page.evaluate(() => document.getElementById('exportMenu').style.display);
+  let [cx, cy] = await w2c(0, 0); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  [cx, cy] = await w2c(0, 50); await page.mouse.click(mbox.x + cx, mbox.y + cy);
+  escMenu.xs = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.x1, s.x2]));
+}
+check('ミラー: 軸指定中に書出メニューを開いてもEsc1回でメニューと軸指定の両方を閉じる',
+  escMenu.open === 'block' && escMenu.menu === 'none' && JSON.stringify(escMenu.xs) === '[[20,40]]', JSON.stringify(escMenu));
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// --- 作図中の数値入力(D) / 直交モード F8(O) / 測定(M) ---
+{
+  const shp = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => { const r = v => Math.round(v * 1e6) / 1e6; return s.type === 'line' ? ['line', r(s.x1), r(s.y1), r(s.x2), r(s.y2)] : s.type === 'rect' ? ['rect', r(s.x), r(s.y), r(s.w), r(s.h)] : s.type === 'circle' ? ['circle', r(s.cx), r(s.cy), r(s.r)] : s.type === 'polyline' ? ['poly', s.points.map(q => [r(q.x), r(q.y)])] : [s.type]; }));
+  const setup = async (tool) => {
+    await page.evaluate((t) => { const S = window.SimpleCAD; S.clearAll(); S.setTool(t); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); S.draw(); }, tool);
+    const [cx, cy] = await w2c(-20, 20); await page.mouse.move(mbox.x + cx, mbox.y + cy); await page.focus('#cv');
+  };
+  const typeNum = async (t) => { await page.keyboard.type(t); await page.keyboard.press('Enter'); };
+  const boxShown = () => page.evaluate(() => { const b = document.getElementById('numBox'); return !!b && getComputedStyle(b).display !== 'none'; });
+  const clickW = async (x, y) => { const [cx, cy] = await w2c(x, y); await page.mouse.click(mbox.x + cx, mbox.y + cy); };
+  const ne = {};
+  await setup('line'); await typeNum('0,0'); await typeNum('100<0');
+  ne.polar0 = await shp(); ne.closed = !(await boxShown());
+  await page.keyboard.press('Control+z'); ne.undo = await shp();
+  await setup('line'); await typeNum('0,0'); await typeNum('@30,40'); ne.rel = await shp();
+  await setup('line'); await typeNum('0,0'); await typeNum('50<90'); ne.up = await shp();
+  ne.upScreen = await page.evaluate(() => { const S = window.SimpleCAD, s = S.dumpJSON().shapes[0], v = S.state.view; return s ? s.y2 * v.scale + v.offsetY < s.y1 * v.scale + v.offsetY : null; });
+  await setup('line'); await typeNum('10,10'); { const [cx, cy] = await w2c(10, 60); await page.mouse.move(mbox.x + cx, mbox.y + cy); } await typeNum('20'); ne.dir = await shp();
+  check('数値入力: 線 0,0 → 100<0 で(0,0)-(100,0)、入力欄は閉じ1回の取消で消える / @30,40 は相対(長さ50) / 50<90 は画面上向き / 長さのみはカーソル方向',
+    JSON.stringify(ne.polar0) === '[["line",0,0,100,0]]' && ne.closed && JSON.stringify(ne.undo) === '[]' &&
+    JSON.stringify(ne.rel) === '[["line",0,0,30,40]]' && JSON.stringify(ne.up) === '[["line",0,0,0,-50]]' && ne.upScreen === true &&
+    JSON.stringify(ne.dir) === '[["line",10,10,10,30]]', JSON.stringify(ne));
+  const np = {};
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await typeNum('@0,30'); np.mid = await shp(); await page.keyboard.press('Enter'); np.poly = await shp();
+  await page.keyboard.press('Control+z'); np.undo = await shp();
+  await setup('rect'); await typeNum('0,0'); await typeNum('40,-20'); np.rect = await shp();
+  await setup('circle'); await typeNum('10,10'); await typeNum('5'); np.circle = await shp();
+  check('数値入力: 連線は3点を入力しEnterで確定(1回の取消)、矩形は角+w,h(符号付き)、円は中心+半径',
+    JSON.stringify(np.mid) === '[]' && JSON.stringify(np.poly) === '[["poly",[[0,0],[50,0],[50,30]]]]' && JSON.stringify(np.undo) === '[]' &&
+    JSON.stringify(np.rect) === '[["rect",0,-20,40,20]]' && JSON.stringify(np.circle) === '[["circle",10,10,5]]', JSON.stringify(np));
+  const nv = {};
+  await setup('line'); await typeNum('0,0'); await page.keyboard.type('1'); await page.fill('#numIn', 'abc', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter');
+  nv.err = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); nv.open = await boxShown(); nv.shapes = await shp();
+  await page.keyboard.press('Escape'); nv.esc1 = await boxShown();
+  await page.keyboard.press('Escape'); await typeNum('30');
+  nv.err2 = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); await page.keyboard.press('Escape');
+  await clickW(70, 0); nv.after = await shp();
+  check('数値入力: 不正値 abc はインラインエラーで図形なし、Esc1回目で入力取消・2回目で作図取消(始点のない状態に戻る)',
+    nv.err.length > 0 && nv.open && JSON.stringify(nv.shapes) === '[]' && nv.esc1 === false && nv.err2.length > 0 && JSON.stringify(nv.after) === '[]', JSON.stringify(nv));
+  const ns = {};
+  await setup('select'); await page.evaluate((ST) => { const S = window.SimpleCAD; S.addShape({ id: 'nk', type: 'line', x1: 0, y1: 0, x2: 50, y2: 0, ...ST }); S.select('nk'); S.draw(); }, ST);
+  await page.keyboard.press('5'); ns.sel = await boxShown();
+  await page.keyboard.press('k'); ns.dlg = await page.evaluate(() => document.getElementById('offsetDlg').style.display); await page.keyboard.press('Escape');
+  await page.focus('#cv'); await page.keyboard.press('l'); ns.tool = await page.evaluate(() => window.SimpleCAD.state.tool);
+  await page.keyboard.press('?'); await page.keyboard.press('1'); ns.modal = await boxShown(); await page.keyboard.press('Escape');
+  await page.click('#pWidth'); await page.keyboard.press('2'); ns.otherInput = await boxShown(); await page.focus('#cv');
+  check('数値入力: 選択ツールでは数字で開かずK等の既存ショートカットが効く、モーダル表示中・他の入力欄では開かない',
+    ns.sel === false && ns.dlg === 'flex' && ns.tool === 'line' && ns.modal === false && ns.otherInput === false, JSON.stringify(ns));
+  const ni = {};
+  await setup('line'); await typeNum('0,0'); await page.keyboard.type('1'); await page.fill('#numIn', '１００＜９０', { timeout: 2000 }).catch(() => {});
+  await page.evaluate(() => document.getElementById('numIn')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true })));
+  ni.composing = await shp(); await page.keyboard.press('Enter'); ni.done = await shp();
+  check('数値入力: IME変換中のEnterでは確定せず、全角の「１００＜９０」も受け付ける',
+    JSON.stringify(ni.composing) === '[]' && JSON.stringify(ni.done) === '[["line",0,0,0,-100]]', JSON.stringify(ni));
+  // 直交モード
+  const no = {};
+  await setup('line'); await page.keyboard.press('F8');
+  no.on = await page.evaluate(() => [(document.getElementById('sortho') || {}).textContent, !!(document.getElementById('cOrtho') || {}).checked, localStorage.getItem('simplecad.ortho.v1')]);
+  { const [ax, ay] = await w2c(0, 0), [bx, by] = await w2c(100, 30); await drawDrag(page, mbox, ax, ay, bx, by); }
+  no.line = await shp();
+  await page.evaluate(() => { const S = window.SimpleCAD; S.setTool('polyline'); });
+  await clickW(0, 0); await clickW(50, 20); await page.keyboard.press('Enter'); no.poly = (await shp())[1];
+  await page.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); S.addShape({ id: 'om', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, stroke: '#000', strokeWidth: 1, fill: null, dash: 'solid' }); S.draw(); });
+  { const [ax, ay] = await w2c(50, 0), [bx, by] = await w2c(80, 12); await drawDrag(page, mbox, ax, ay, bx, by); }
+  no.move = await shp();
+  await page.keyboard.press('F8');
+  no.off = await page.evaluate(() => [(document.getElementById('sortho') || {}).textContent, localStorage.getItem('simplecad.ortho.v1')]);
+  check('直交モード: F8でON(ステータス・チェック・保存)、線は(0,0)→(100,30)が(100,0)に、連線の次点と移動ドラッグも水平/垂直に拘束、F8でOFF',
+    JSON.stringify(no.on) === '["ON",true,"1"]' && JSON.stringify(no.line) === '[["line",0,0,100,0]]' && JSON.stringify(no.poly) === '["poly",[[0,0],[50,0]]]' &&
+    JSON.stringify(no.move) === '[["line",30,0,130,0]]' && JSON.stringify(no.off) === '["OFF","0"]', JSON.stringify(no));
+  await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  // 測定
+  const nm = { btn: !!(await page.$('#editBox button[data-edit="measure"]')) };
+  await setup('select'); await page.keyboard.press('Shift+M');
+  nm.tool = await page.evaluate(() => window.SimpleCAD.state.tool);
+  await clickW(0, 0); await clickW(30, -40);
+  nm.text = await page.evaluate(() => (document.getElementById('smeas') || {}).textContent || '');
+  nm.toast = await page.evaluate(() => document.getElementById('toast').textContent);
+  nm.shapes = await shp();
+  await page.keyboard.press('Escape'); await clickW(0, 0); await clickW(10, 0);
+  nm.after = await page.evaluate(() => (document.getElementById('smeas') || {}).textContent || '');
+  nm.shapes2 = await shp();
+  check('測定: Shift+M→2点クリックで距離50・ΔX/ΔY・角度53.13°(画面上で反時計回り)を表示し図形は作らない、Escで終了',
+    nm.btn && nm.tool === 'select' && /距離 50 mm/.test(nm.text) && /ΔX 30/.test(nm.text) && /ΔY -40/.test(nm.text) && /53\.13°/.test(nm.text) && nm.toast === nm.text &&
+    JSON.stringify(nm.shapes) === '[]' && nm.after === nm.text && JSON.stringify(nm.shapes2) === '[]', JSON.stringify(nm));
+  // レビュー指摘(3a)
+  const rv = {};
+  await setup('line'); await typeNum('0,0'); { const [cx, cy] = await w2c(50, 10); await page.mouse.move(mbox.x + cx, mbox.y + cy); }
+  await page.keyboard.press('Shift+M'); await clickW(0, 0); rv.measureLine = await shp(); await page.keyboard.press('Escape');
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await page.click('#editBox button[data-edit="trim"]'); await page.keyboard.press('Escape'); await page.focus('#cv'); await page.keyboard.press('Enter'); rv.trimPoly = await shp();
+  check('数値入力: 作図途中に測定/トリム等の指定モードを始めると作図を取り消す(未完成の線・連線を確定しない)',
+    JSON.stringify(rv.measureLine) === '[]' && JSON.stringify(rv.trimPoly) === '[]', JSON.stringify(rv));
+  const rp = {};
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await typeNum('1,1'); await page.keyboard.press('Enter'); rp.near = await shp();
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await typeNum('50,30'); await typeNum('c'); rp.closed = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.closed, s.points.length]));
+  await setup('polyline'); await typeNum('0,0'); await typeNum('50,0'); await page.keyboard.type('1'); await page.fill('#numIn', 'C', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter');
+  rp.err = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); rp.two = await shp();
+  check('数値入力: 連線の入力点は始点の近くでも自動で閉じず、c で明示的に閉じる(2点ではエラー)',
+    JSON.stringify(rp.near) === '[["poly",[[0,0],[50,0],[1,1]]]]' && JSON.stringify(rp.closed) === '[[true,3]]' && rp.err.length > 0 && JSON.stringify(rp.two) === '[]', JSON.stringify(rp));
+  const ro = {};
+  await setup('line'); await typeNum('0,0'); { const [cx, cy] = await w2c(40, 30); await page.mouse.move(mbox.x + cx, mbox.y + cy); }
+  await page.keyboard.press('F8'); ro.preview = await page.evaluate(() => { const c = document.getElementById('cOrtho'); return c && c.checked; });
+  await typeNum('50'); ro.line = await shp(); await page.keyboard.press('F8'); await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  check('数値入力: F8で直交に切り替えた直後の長さ入力は現在の直交拘束でカーソル方向を決める',
+    ro.preview === true && JSON.stringify(ro.line) === '[["line",0,0,50,0]]', JSON.stringify(ro));
+  const rw = {};
+  await setup('rect'); await typeNum('0,0'); await page.keyboard.type('1'); await page.fill('#numIn', '10 20,5', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter');
+  rw.err = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); rw.bad = await shp();
+  await page.fill('#numIn', ' 10 , -5 ', { timeout: 2000 }).catch(() => {}); await page.keyboard.press('Enter'); rw.ok = await shp();
+  check('数値入力: 数値の途中の空白はエラー、区切りの前後の空白は許容',
+    rw.err.length > 0 && JSON.stringify(rw.bad) === '[]' && JSON.stringify(rw.ok) === '[["rect",0,-5,10,5]]', JSON.stringify(rw));
+  const rb = {};
+  await setup('select'); rb.sel = await page.evaluate(() => { const b = document.getElementById('numBtn'); return !!b && !b.hidden; });
+  await page.evaluate(() => window.SimpleCAD.setTool('circle')); rb.circle = await page.evaluate(() => { const b = document.getElementById('numBtn'); return !!b && !b.hidden; });
+  if (rb.circle) { await page.click('#numBtn'); rb.focus = await page.evaluate(() => document.activeElement && document.activeElement.id); await page.keyboard.type('5,5'); await page.keyboard.press('Enter'); await typeNum('3'); }
+  rb.shapes = await shp();
+  check('数値入力: 線・連線・矩形・円ツールではタップ用「123」ボタンで入力欄を開ける(選択ツールでは非表示)',
+    rb.sel === false && rb.circle === true && rb.focus === 'numIn' && JSON.stringify(rb.shapes) === '[["circle",5,5,3]]', JSON.stringify(rb));
+  const moveW = async (x, y) => { const [cx, cy] = await w2c(x, y); await page.mouse.move(mbox.x + cx, mbox.y + cy); };
+  const dragNum = async (tool, x, y, value) => {
+    await setup(tool); await moveW(0, 0); await page.mouse.down();
+    await moveW(x, y); await page.keyboard.type(value); await page.mouse.up();
+    return { released: await shp(), open: await boxShown() };
+  };
+  const rd = [];
+  for (const [tool, x, y, value] of [['line', 30, 0, '50'], ['rect', 30, 20, '50,10'], ['circle', 30, 0, '50']]) {
+    const result = await dragNum(tool, x, y, value);
+    await page.keyboard.press('Enter');
+    result.done = await shp();
+    result.err = await page.evaluate(() => document.getElementById('numErr').textContent);
+    rd.push(result);
+  }
+  // Escは入力だけ取り消し、始点を残す。次のクリックで終点を確定する。
+  const re = await dragNum('line', 30, 0, '50');
+  await page.keyboard.press('Escape'); re.closed = !(await boxShown());
+  await moveW(70, 0); re.moved = await shp();
+  await clickW(70, 0); re.done = await shp();
+  check('数値入力: ドラッグを離しても入力中は保留し、Enterで数値を確定、Esc後は次のクリックで確定',
+    rd.every(r => r.released.length === 0 && r.open && r.err === '') &&
+    JSON.stringify(rd.map(r => r.done)) === '[[["line",0,0,50,0]],[["rect",0,0,50,10]],[["circle",0,0,50]]]' &&
+    re.closed && re.moved.length === 0 && JSON.stringify(re.done) === '[["line",0,0,70,0]]', JSON.stringify({ rd, re }));
+  await setup('polyline'); await page.keyboard.press('F8');
+  const orthoPoly = async (points, y) => {
+    await setup('polyline');
+    for (const point of points) await typeNum(point);
+    await clickW(0, y);
+    const tapped = await shp();
+    await page.keyboard.press('Enter');
+    return { tapped, done: await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.closed, s.points.map(p => [p.x, p.y])])) };
+  };
+  const diagonal = ['0,0', '50,0', '50,4'], aligned = ['0,0', '0,30', '50,30', '50,0'];
+  const rc = { far: await orthoPoly(diagonal, 20), near: await orthoPoly(['0,0', '50,0', '50,8'], 1),
+    projected: await orthoPoly(aligned, 20), closed: await orthoPoly(aligned, 1) };
+  await page.keyboard.press('F8'); await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  check('直交モード: 連線はカーソルと投影点の両方が始点から12px未満のときだけ自動で閉じる',
+    [rc.far, rc.near, rc.projected].every(r => r.tapped.length === 0) && rc.closed.tapped.length === 1 &&
+    JSON.stringify(rc.far.done) === '[[false,[[0,0],[50,0],[50,4],[0,4]]]]' &&
+    JSON.stringify(rc.near.done) === '[[false,[[0,0],[50,0],[50,8],[0,8]]]]' &&
+    JSON.stringify(rc.projected.done) === '[[false,[[0,0],[0,30],[50,30],[50,0],[0,0]]]]' &&
+    JSON.stringify(rc.closed.done) === '[[true,[[0,0],[0,30],[50,30],[50,0]]]]', JSON.stringify(rc));
+  const tapPoly = async (scale, grid, ortho, points, end) => {
+    await setup('polyline');
+    const savedGrid = await page.evaluate(({ scale, grid }) => {
+      const { view, grid: currentGrid } = window.SimpleCAD.state;
+      const saved = { snap: currentGrid.snap, osnap: currentGrid.osnap, iso: currentGrid.iso, step: currentGrid.step };
+      view.scale = scale;
+      Object.assign(currentGrid, { osnap: false, iso: false, ...grid });
+      return saved;
+    }, { scale, grid });
+    if (ortho) await page.keyboard.press('F8');
+    for (const point of points) await clickW(...point);
+    await clickW(...end);
+    const dump = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.map(s => [s.closed, s.points.map(p => [p.x, p.y])]));
+    const tapped = await dump();
+    await page.keyboard.press('Enter');
+    const done = await dump();
+    if (ortho) await page.keyboard.press('F8');
+    await page.evaluate(grid => { Object.assign(window.SimpleCAD.state.grid, grid); localStorage.removeItem('simplecad.ortho.v1'); }, savedGrid);
+    return { tapped, done };
+  };
+  const gridClose = await tapPoly(8, { snap: true, step: 10 }, false, [[0,0],[20,0],[20,20]], [3,2]);
+  check('直交OFF: 拡大時もグリッドスナップ点が始点なら連線を自動で閉じる',
+    JSON.stringify(gridClose.tapped) === '[[true,[[0,0],[20,0],[20,20]]]]' &&
+    JSON.stringify(gridClose.done) === JSON.stringify(gridClose.tapped), JSON.stringify(gridClose));
+  const orthoClose = await tapPoly(4, { snap: false }, true, [[0,0],[50,0],[50,50],[0,50]], [0.3,0.4]);
+  check('直交ON・スナップOFF: カーソルと投影点が始点に近ければ連線を自動で閉じる',
+    JSON.stringify(orthoClose.tapped) === '[[true,[[0,0],[50,0],[50,50],[0,50]]]]' &&
+    JSON.stringify(orthoClose.done) === JSON.stringify(orthoClose.tapped), JSON.stringify(orthoClose));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
+
+// --- オブジェクトスナップの種類(S) / DXF取り込みレポート(I) / PDF縮尺(P) ---
+{
+  const OSK = 'simplecad.osnapKinds.v1';
+  const sv = (x, y) => page.evaluate(([x, y]) => { const v = window.SimpleCAD.state.view; const o = window.SimpleCAD.resolvePoint(x * v.scale + v.offsetX, y * v.scale + v.offsetY); return o && [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || '']; }, [x, y]);
+  const prep = (shapes, tool) => page.evaluate(([shapes, tool, ST]) => { const S = window.SimpleCAD; S.clearAll(); S.setTool(tool); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: true, iso: false }); shapes.forEach(s => S.addShape({ ...ST, ...s })); S.draw(); }, [shapes, tool, ST]);
+  const kind = (k) => page.evaluate((k) => { const i = document.querySelector(`[data-osk="${k}"]`); if (i) i.click(); return i ? i.checked : null; }, k);
+  const line = () => page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.filter(s => s.type === 'line').map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 100) / 100)));
+  const os = {};
+  await prep([{ id: 'pb', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 }], 'line');
+  { const [ax, ay] = await w2c(40, 50), [bx, by] = await w2c(38, 2); await drawDrag(page, mbox, ax, ay, bx, by); }
+  os.perp = (await line())[1];
+  os.texts = await page.evaluate(() => { const S = window.SimpleCAD, P = CanvasRenderingContext2D.prototype, f = P.fillText, out = []; P.fillText = function (t, ...a) { out.push(String(t)); return f.call(this, t, ...a); }; S.setTool('line'); const v = S.state.view; S.resolvePoint(51 * v.scale + v.offsetX, 1 * v.scale + v.offsetY); S.draw(); P.fillText = f; return out.filter(t => /端点|中点|中心|交点|垂線|近接点|接線/.test(t)); });
+  os.midOn = await sv(51, 1);
+  os.midChk = await kind('mid'); os.midOff = await sv(51, 1); os.stored = await page.evaluate((k) => localStorage.getItem(k), OSK);
+  await prep([{ id: 'pc', type: 'circle', cx: 0, cy: 0, r: 50 }], 'line');
+  os.nearDefault = await sv(36, 36);
+  os.nearChk = await kind('near'); os.near = await sv(36, 36);
+  os.nearDist = os.near && Math.round(Math.hypot(os.near[0], os.near[1]) * 100) / 100;
+  { const [ax, ay] = await w2c(100, 0), [bx, by] = await w2c(26, 42); await drawDrag(page, mbox, ax, ay, bx, by); }
+  os.tan = (await line())[0];
+  check('スナップ: 線の作図中は前の点(40,50)から線分(0,0)-(100,0)への垂線の足(40,0)に吸着し、マーカーに種類名(中点)を表示',
+    JSON.stringify(os.perp) === '[40,50,40,0]' && os.texts.includes('中点'), JSON.stringify(os));
+  check('スナップ: 中点をOFFにすると中点に吸着しない(設定はlocalStorageに保存)、近接点は既定OFFでONにすると円周上(半径50)に吸着',
+    JSON.stringify(os.midOn) === '[50,0,"mid"]' && os.midChk === false && os.midOff && os.midOff[2] === '' && typeof os.stored === 'string' && !os.stored.includes('mid') && os.stored.includes('near') === false &&
+    os.nearDefault && os.nearDefault[2] === '' && os.nearChk === true && os.near && os.near[2] === 'near' && Math.abs(os.nearDist - 50) < 0.05, JSON.stringify(os));
+  check('スナップ: 前の点(100,0)から円(r=50)への接点(25,43.3)に吸着', JSON.stringify(os.tan) === '[100,0,25,43.3]', JSON.stringify(os.tan));
+  const reload = async () => { await page.reload(); await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 }); };
+  await reload();
+  os.reload = await page.evaluate(() => ['end', 'mid', 'cen', 'int', 'perp', 'near', 'tan'].map(k => { const i = document.querySelector(`[data-osk="${k}"]`); return i ? i.checked : null; }));
+  const p3 = await browser.newPage({ viewport: { width: 600, height: 420 } }); const p3err = [];
+  p3.on('pageerror', e => p3err.push(e.message));
+  await p3.addInitScript(() => { Storage.prototype.getItem = () => { throw new Error('ls get'); }; Storage.prototype.setItem = () => { throw new Error('ls set'); }; });
+  await p3.goto(url);
+  try {
+    await p3.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 });
+    os.broken = await p3.evaluate(() => { const g = k => { const i = document.querySelector(`[data-osk="${k}"]`); return i ? i.checked : null; }; const d = [g('mid'), g('perp'), g('near')]; document.querySelector('[data-osk="near"]')?.click(); return [...d, g('near')]; });
+  } catch (e) { os.broken = String(e); }
+  await p3.close();
+  check('スナップ種類: 設定は再読み込み後も保持(中点OFF・近接点ON)、localStorageが例外を投げても既定値で動作し切り替えられる',
+    JSON.stringify(os.reload) === '[true,false,true,true,true,true,true]' && JSON.stringify(os.broken) === '[true,true,false,true]' && p3err.length === 0, JSON.stringify({ reload: os.reload, broken: os.broken, p3err }));
+  await kind('mid'); await kind('near'); await page.evaluate((k) => localStorage.removeItem(k), OSK);
+  // DXF取り込みレポート
+  const dxf = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '10', '21', '0', '0', 'CIRCLE', '8', '0', '10', '0', '20', '0', '40', '5', '0', 'MLEADER', '8', '0', '0', '3DSOLID', '8', '0', '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  const imp = async (name, text) => { await page.evaluate(() => { window.SimpleCAD.clearAll(); document.getElementById('toast').textContent = ''; }); await page.setInputFiles('#importInput', { name, mimeType: 'application/dxf', buffer: Buffer.from(text) }); await page.waitForFunction(() => document.getElementById('toast').textContent, null, { timeout: 10000 }).catch(() => {}); return page.evaluate(() => [document.getElementById('toast').textContent, window.SimpleCAD.shapeCount()]); };
+  const di = {};
+  di.small = await imp('r.dxf', dxf);
+  const many = ['0', 'SECTION', '2', 'ENTITIES'];
+  for (let i = 0; i < 5003; i++) many.push('0', 'LINE', '8', '0', '10', String(i), '20', '0', '11', String(i), '21', '5');
+  many.push('0', 'ENDSEC', '0', 'EOF');
+  di.cap = await imp('m.dxf', many.join('\n'));
+  check('DXF取り込み: 読み込み数と未対応図形の種類別件数(MLEADER×1, 3DSOLID×1)、図形数上限で省略した件数を通知',
+    di.small[0] === 'DXFを読み込みました: 2 図形(未対応 2: MLEADER×1, 3DSOLID×1)' && di.small[1] === 2 &&
+    di.cap[0] === 'DXFを読み込みました: 5000 図形(上限超過 3)' && di.cap[1] === 5000, JSON.stringify(di));
+  // PDF縮尺
+  const pdfW = (scale) => page.evaluate(async ([scale, ST]) => {
+    const S = window.SimpleCAD; S.clearAll(); S.addShape({ ...ST, id: 'ps', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 });
+    const sel = document.getElementById('expPdfScale');
+    if (scale && sel) { sel.value = scale; sel.dispatchEvent(new Event('change')); }
+    const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer());
+    const txt = new TextDecoder('latin1').decode(bytes);
+    const mb = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(txt), im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt);
+    if (!mb || !im) return { err: 'parse' };
+    const iw = +im[1], ih = +im[2], start = im.index + im[0].length;
+    let raw = bytes.slice(start, start + +im[4]);
+    if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    let best = 0, w = 0;
+    for (let y = 0; y < ih; y++) { let n = 0, a = Infinity, b = -1; for (let x = 0; x < iw; x++) if (raw[(y * iw + x) * 3] < 128) { n++; a = Math.min(a, x); b = x; } if (n > best) { best = n; w = b - a + 1; } }
+    const pageWmm = +mb[1] * 25.4 / 72;
+    return { sel: sel ? sel.value : null, stored: localStorage.getItem('simplecad.pdfScale.v1'), pageWmm: Math.round(pageWmm * 10) / 10, lineMM: Math.round(w / (iw / pageWmm) * 10) / 10, meta: /scale 1:2/.test(txt) };
+  }, [scale, ST]);
+  const ps = { def: await pdfW(null) };
+  await page.click('#btnExport'); await page.click('#expPdfScale'); await page.keyboard.press('ArrowDown');
+  ps.menu = await page.evaluate(() => [document.getElementById('exportMenu').style.display, document.activeElement && document.activeElement.id]);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  ps.half = await pdfW('1:2');
+  await reload(); ps.reload = await page.evaluate(() => document.getElementById('expPdfScale')?.value);
+  ps.back = await pdfW('1:1');
+  await page.evaluate(() => { localStorage.removeItem('simplecad.pdfScale.v1'); window.SimpleCAD.clearAll(); });
+  check('PDF縮尺: 既定は1:1(100mm線≈100mm)、1:2を選ぶと100mm線がPDF上で約50mm・用紙も縮小・メタデータに縮尺、選択は端末に保存、書出メニュー内の選択欄はクリック・矢印キーでメニューを閉じない',
+    ps.def.sel === '1:1' && Math.abs(ps.def.lineMM - 100) < 1.5 && ps.half.sel === '1:2' && ps.half.stored === '1:2' && Math.abs(ps.half.lineMM - 50) < 1 &&
+    ps.half.pageWmm < ps.def.pageWmm - 45 && ps.half.meta === true && ps.reload === '1:2' && JSON.stringify(ps.menu) === '["block","expPdfScale"]' && Math.abs(ps.back.lineMM - 100) < 1.5, JSON.stringify(ps));
+  // --- 独立レビュー指摘(3b): PDF用紙上限・ブロック内未対応・配列INSERTの上限超過・直交時の接線表示・近接点の端点・候補上限・縮尺表記の欠け ---
+  const rv = {};
+  const toastOf = async (fn) => { await page.evaluate(() => { document.getElementById('toast').textContent = ''; }); await fn(); await page.waitForFunction(() => document.getElementById('toast').textContent, null, { timeout: 10000 }).catch(() => {}); return page.evaluate(() => document.getElementById('toast').textContent); };
+  await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.addShape({ ...ST, id: 'big', type: 'line', x1: 0, y1: 0, x2: 3000, y2: 0 }); const sel = document.getElementById('expPdfScale'); sel.value = '2:1'; sel.dispatchEvent(new Event('change')); }, ST);
+  rv.big = await toastOf(async () => { await page.click('#btnExport'); await page.click('button[data-exp="pdf"]'); });
+  rv.bigErr = await page.evaluate(() => window.SimpleCAD.buildPDFBlob().then(() => 'ok', e => e.code));
+  await page.click('#btnExport'); await page.click('label:has(#expPdfScale)', { position: { x: 12, y: 8 } });
+  rv.labelMenu = await page.evaluate(() => document.getElementById('exportMenu').style.display); await page.keyboard.press('Escape');
+  check('PDF縮尺: 用紙が14400pt(5080mm)を超える縮尺は書き出さず収まる縮尺(1:1)を案内、縮尺ラベルのクリックで書出メニューを閉じない',
+    rv.big.includes('5080mm') && rv.big.includes('1:1') && rv.bigErr === 'PDF_PAGE_TOO_LARGE' && rv.labelMenu === 'block', JSON.stringify(rv));
+  rv.label = await page.evaluate(async (ST) => {
+    const S = window.SimpleCAD; S.clearAll(); S.addShape({ ...ST, id: 'sm', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 });
+    const sel = document.getElementById('expPdfScale'); sel.value = '1:100'; sel.dispatchEvent(new Event('change'));
+    const bytes = new Uint8Array(await (await S.buildPDFBlob()).arrayBuffer()), txt = new TextDecoder('latin1').decode(bytes);
+    const im = /\/Width (\d+) \/Height (\d+) [^>]*\/Filter \/(\w+) \/Length (\d+) >>\nstream\n/.exec(txt), iw = +im[1], ih = +im[2], st = im.index + im[0].length;
+    let raw = bytes.slice(st, st + +im[4]);
+    if (im[3] === 'FlateDecode') raw = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    let n = 0, a = iw, b = -1;
+    for (let y = Math.ceil(ih * 0.6); y < ih; y++) for (let x = 0; x < iw; x++) if (raw[(y * iw + x) * 3] < 160) { n++; a = Math.min(a, x); b = Math.max(b, x); }
+    sel.value = '1:1'; sel.dispatchEvent(new Event('change'));
+    return { iw, ih, n, a, b };
+  }, ST);
+  check('PDF縮尺: 1:100で用紙が狭くても右下の縮尺表記は用紙内に収まり欠けない', rv.label.n > 0 && rv.label.a >= 2 && rv.label.b <= rv.label.iw - 2, JSON.stringify(rv.label));
+  const block = (name, ents) => ['0', 'BLOCK', '8', '0', '2', name, '10', '0', '20', '0', ...ents, '0', 'ENDBLK'];
+  const insert = (name, cols, rows) => ['0', 'INSERT', '8', '0', '2', name, '10', '0', '20', '0', '70', String(cols), '71', String(rows), '44', '20', '45', '20'];
+  const blk = (blocks, ents) => ['0', 'SECTION', '2', 'BLOCKS', ...blocks, '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES', ...ents, '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  const ln = ['0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '10', '21', '0'];
+  rv.blk = await imp('b.dxf', blk(block('B1', [...ln, '0', '3DSOLID', '8', '0']), insert('B1', 1, 1)));
+  rv.arr = await imp('a.dxf', blk(block('B1', ln), insert('B1', 100, 51)));
+  check('DXF取り込み: ブロック定義内の未対応図形も数え(定義ごとに1回)、配列INSERTで上限に達した残り(100)も上限超過に数える',
+    rv.blk[0] === 'DXFを読み込みました: 1 図形(未対応 1: 3DSOLID(ブロック)×1)' && rv.arr[0] === 'DXFを読み込みました: 5000 図形(上限超過 100)' && rv.arr[1] === 5000, JSON.stringify({ blk: rv.blk, arr: rv.arr }));
+  const nested = await imp('nested.dxf', blk([...block('B1', insert('B2', 1, 1)), ...block('B2', [...ln, ...ln])], insert('B1', 100, 26)));
+  const wide = await imp('wide.dxf', blk(block('B1', ln), insert('B1', 5100, 1)));
+  check('DXF取り込み: 入れ子と1行の配列INSERTでも上限超過を数える',
+    nested[0] === 'DXFを読み込みました: 5000 図形(上限超過 200)' && nested[1] === 5000 &&
+    wide[0] === 'DXFを読み込みました: 5000 図形(上限超過 100)' && wide[1] === 5000, JSON.stringify({ nested, wide }));
+  const afterCap = await imp('after-cap.dxf', blk(block('B1', ln), [...many.slice(4, 4 + 5000 * ln.length), ...insert('B1', 100, 1), '0', '3DSOLID', '8', '0']));
+  check('DXF取り込み: 上限到達後も配列INSERTの展開数と未対応図形を数える',
+    afterCap[0] === 'DXFを読み込みました: 5000 図形(未対応 1: 3DSOLID×1、上限超過 100)' && afterCap[1] === 5000, JSON.stringify(afterCap));
+  const fullCap = many.slice(4, 4 + 5000 * ln.length);
+  const dag = (depth, width, cycle = false) => {
+    const blocks = [];
+    for (let level = 0; level < depth; level++) {
+      const entities = [...ln];
+      if (level + 1 < depth) {
+        for (let child = 0; child < width; child++) entities.push(...insert(`D${level + 1}_${child}`, 1, 1));
+      } else if (cycle) entities.push(...insert('D0_0', 1, 1));
+      for (let i = 0; i < width; i++) blocks.push(...block(`D${level}_${i}`, entities));
+    }
+    return blk(blocks, [...fullCap, ...insert('D0_0', 1, 1)]);
+  };
+  const dagDxf = dag(14, 4);
+  const dagStart = performance.now();
+  const dagImport = await imp('dag.dxf', dagDxf);
+  const dagMs = Math.round(performance.now() - dagStart);
+  check('DXF取り込み: 上限到達後も共有ブロックが多いDXFを2秒以内に読み込み、省略件数を表示する',
+    dagImport[1] === 5000 && dagImport[0] === 'DXFを読み込みました: 5000 図形(上限超過 89478485)' && dagMs < 2000,
+    JSON.stringify({ dagImport, dagMs }));
+  const bounded = await imp('dag-cycle.dxf', dag(14, 4, true));
+  check('DXF取り込み: 省略件数の計数が作業上限に達した場合は下限を表示する',
+    bounded[1] === 5000 && /上限超過 ≥[1-9]\d*\)/.test(bounded[0]), JSON.stringify(bounded));
+  // 16ブロックが互いに全て挿入し合う完全循環: 計数が打ち切られても固まらず、件数不明か正の下限を表示する
+  const knBlocks = [];
+  for (let i = 0; i < 16; i++) { const e = [...ln]; for (let k = 0; k < 16; k++) if (k !== i) e.push(...insert(`K${k}`, 1, 1)); knBlocks.push(...block(`K${i}`, e)); }
+  const knStart = performance.now();
+  const knImport = await imp('k16.dxf', blk(knBlocks, insert('K0', 1, 1)));
+  const knMs = Math.round(performance.now() - knStart);
+  check('DXF取り込み: 完全循環16ブロックは2秒以内に読み込み、件数不明か正の下限を表示する(≥0 にしない)',
+    knImport[1] === 5000 && /上限超過 (≥[1-9]\d*|\(件数不明\))\)$/.test(knImport[0]) && knMs < 2000, JSON.stringify({ knImport, knMs }));
+  const cyclic = await imp('cycle.dxf', blk([
+    ...block('A', [...ln, ...insert('C', 3000, 1)]),
+    ...block('C', [...ln, ...insert('A', 2, 1)]),
+  ], insert('A', 2, 1)));
+  const bigArray = await imp('big-array.dxf', blk(block('B1', ln), insert('B1', 10000, 10000)));
+  const nestedBigArray = await imp('nested-big-array.dxf', blk([
+    ...block('B1', insert('B2', 10000, 10000)), ...block('B2', ln),
+  ], insert('B1', 10000, 10000)));
+  check('DXF取り込み: 循環参照を除外し、大きな配列の省略件数を正確に表示する',
+    cyclic[0] === 'DXFを読み込みました: 5000 図形(上限超過 1002)' &&
+    bigArray[0] === 'DXFを読み込みました: 5000 図形(上限超過 99995000)' &&
+    nestedBigArray[0] === 'DXFを読み込みました: 5000 図形(上限超過 9999999999995000)',
+    JSON.stringify({ cyclic, bigArray, nestedBigArray }));
+  // 直交ONで接線スナップ点が拘束により動く場合は種類表示を出さない
+  await prep([{ id: 'oc', type: 'circle', cx: 0, cy: 0, r: 50 }], 'line'); await page.keyboard.press('F8');
+  { const [ax, ay] = await w2c(100, 0), [bx, by] = await w2c(26, 42); await page.mouse.move(mbox.x + ax, mbox.y + ay); await page.mouse.down(); await page.mouse.move(mbox.x + (ax + bx) / 2, mbox.y + (ay + by) / 2); await page.mouse.move(mbox.x + bx, mbox.y + by);
+    rv.orthoTexts = await page.evaluate(() => { const P = CanvasRenderingContext2D.prototype, f = P.fillText, out = []; P.fillText = function (t, ...a) { out.push(String(t)); return f.call(this, t, ...a); }; window.SimpleCAD.draw(); P.fillText = f; return out.filter(t => /端点|中点|中心|交点|垂線|近接点|接線/.test(t)); });
+    await page.mouse.up(); }
+  rv.orthoLine = (await line())[0]; await page.keyboard.press('F8'); await page.evaluate(() => localStorage.removeItem('simplecad.ortho.v1'));
+  check('スナップ: 直交で点が拘束されて接点から外れるときは接線マーカーを出さない(線は(100,0)-(25,0))',
+    JSON.stringify(rv.orthoTexts) === '[]' && JSON.stringify(rv.orthoLine) === '[100,0,25,0]', JSON.stringify(rv));
+  // 近接点のみ有効: 線分・円弧の範囲外では端点に吸着、平行線が多くても近い線を見落とさない
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan', 'quad']) await kind(k); await kind('near');
+  await prep([{ id: 'nl', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0 }, { id: 'na', type: 'arc', cx: 200, cy: 0, r: 50, a0: 0, a1: Math.PI / 2 }], 'select');
+  rv.nearEnd = await sv(-2, 1); rv.nearArc = await sv(250, -2.6);
+  await prep([...Array.from({ length: 48 }, (_, i) => ({ id: 'pl' + i, type: 'line', x1: 0, y1: -(7 + i * 5 / 47), x2: 100, y2: -(7 + i * 5 / 47) })), { id: 'pz', type: 'line', x1: 0, y1: 1, x2: 100, y2: 1 }], 'line');
+  rv.nearCap = await sv(50, 0);
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan', 'near']) await kind(k);
+  check('スナップ: 近接点は線分・円弧の範囲外なら端点に吸着し、7〜12mm先の平行線48本があっても1mm先の線に吸着',
+    JSON.stringify(rv.nearEnd) === '[0,0,"near"]' && JSON.stringify(rv.nearArc) === '[250,0,"near"]' && JSON.stringify(rv.nearCap) === '[50,1,"near"]', JSON.stringify(rv));
+  await prep([], 'line');
+  const fullArc = await imp('full-arc.dxf', ['0', 'SECTION', '2', 'ENTITIES', '0', 'ARC', '8', '0', '10', '0', '20', '0', '40', '50', '50', '0', '51', '360', '0', 'ENDSEC', '0', 'EOF'].join('\n'));
+  await page.evaluate(() => { const S = window.SimpleCAD; S.setTool('line'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); });
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'tan', 'near']) await kind(k);
+  const fullNear = await sv(36, 36);
+  await kind('near'); await kind('tan');
+  { const [ax, ay] = await w2c(100, 0), [bx, by] = await w2c(26, 42); await drawDrag(page, mbox, ax, ay, bx, by); }
+  const fullTan = (await line())[0];
+  for (const k of ['end', 'mid', 'cen', 'int', 'perp', 'quad']) await kind(k);
+  check('スナップ: DXFの全周円弧に近接点と接点で吸着',
+    fullArc[1] === 1 && JSON.stringify(fullNear) === '[35.36,35.36,"near"]' && JSON.stringify(fullTan) === '[100,0,25,43.3]', JSON.stringify({ fullArc, fullNear, fullTan }));
+  // 壊れた種類設定は既定値に戻し、空(すべてOFF)は有効な選択として保持
+  const kinds = () => page.evaluate(() => ['end', 'mid', 'cen', 'int', 'perp', 'near', 'tan'].map(k => document.querySelector(`[data-osk="${k}"]`)?.checked));
+  await page.evaluate((k) => localStorage.setItem(k, 'garbage'), OSK); await reload(); rv.garbage = await kinds();
+  await page.evaluate((k) => localStorage.setItem(k, ''), OSK); await reload(); rv.empty = await kinds();
+  await page.evaluate((k) => localStorage.removeItem(k), OSK); await reload();
+  check('スナップ種類: 解釈できない保存値は既定値、空の保存値はすべてOFFとして復元',
+    JSON.stringify(rv.garbage) === '[true,true,true,true,true,false,true]' && JSON.stringify(rv.empty) === '[false,false,false,false,false,false,false]', JSON.stringify({ g: rv.garbage, e: rv.empty }));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
   // 後始末
+// --- 性能: 上限5000図形での描画・全選択ドラッグ(CIの揺れを見込んだ緩い上限) ---
+{
+  // 実行環境の速さに依らないよう、500図形との比で O(n) を確かめ(旧実装の O(n²) は約100倍)、絶対値は緩い上限だけ見る
+  const perfRun = n => page.evaluate(n => {
+    const S = window.SimpleCAD, o = S.dumpJSON(), layer = o.layers[0].id, sh = [];
+    let seed = 7; const R = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    for (let i = 0; i < n; i++) {
+      const x = R() * 2000, y = R() * 2000, b = { id: 'pf' + i, layer, stroke: '#38bdf8', fill: null, strokeWidth: 2 };
+      sh.push(i % 3 === 0 ? { ...b, type: 'line', x1: x, y1: y, x2: x + 60, y2: y + 40 } : i % 3 === 1 ? { ...b, type: 'circle', cx: x, cy: y, r: 20 }
+        : { ...b, type: 'polyline', closed: false, points: Array.from({ length: 10 }, (_, j) => ({ x: x + j * 8, y: y + (j % 2) * 15 })) });
+    }
+    o.shapes = sh; S.loadJSON(o); S.setTool('select'); S.fitView(); Object.assign(S.state.grid, { snap: false, osnap: false });
+    const med = a => a.sort((p, q) => p - q)[a.length >> 1], dr = [];
+    for (let i = 0; i < 15; i++) { const t = performance.now(); S.draw(); dr.push(performance.now() - t); }
+    S.editAPI.selectAll();
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect(), v = S.state.view, s0 = S.state.shapes[0], last = S.state.shapes[n - 3];
+    const sx = r.left + (s0.x1 + s0.x2) / 2 * v.scale + v.offsetX, sy = r.top + (s0.y1 + s0.y2) / 2 * v.scale + v.offsetY;
+    const pe = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+    const x0 = last.points[0].x, mv = [];
+    pe('pointerdown', sx, sy);
+    for (let k = 0; k < 5; k++) { const t = performance.now(); for (let i = 1; i <= 8; i++) pe('pointermove', sx + (k * 8 + i) / 2, sy); mv.push((performance.now() - t) / 8); }
+    pe('pointerup', sx + 20, sy);
+    const moved = S.state.shapes[n - 3].points[0].x - x0;
+    return { draw: +med(dr).toFixed(2), move: +med(mv).toFixed(3), moved: +moved.toFixed(3), expect: +(20 / v.scale).toFixed(3), sel: S.state.shapes.length };
+  }, n);
+  const perfSmall = await perfRun(500), perf = await perfRun(5000), perfRatio = perf.move / Math.max(perfSmall.move, 0.05);
+  check('性能: 全選択ドラッグは図形数に比例(5000/500 の1移動時間比 ≤ 30)、5000図形で draw() < 60ms・1移動 < 120ms、移動量も正しい',
+    perf.sel === 5000 && perfSmall.sel === 500 && perfRatio <= 30 && perf.draw < 60 && perf.move < 120 &&
+    Math.abs(perf.moved - perf.expect) < 1e-6 && Math.abs(perfSmall.moved - perfSmall.expect) < 1e-6, JSON.stringify({ perfSmall, perf, perfRatio: +perfRatio.toFixed(1) }));
+  // ドラッグ移動: グループ・ロック図形・ロックレイヤーを含む複数選択で、動かせる図形だけ同じ量動き、1回のUndoで戻る
+  const dragMix = await page.evaluate(() => {
+    const S = window.SimpleCAD, st = { stroke: '#000', strokeWidth: 1, fill: null };
+    S.loadJSON({ shapes: [
+      { id: 'ga', type: 'rect', x: 0, y: 40, w: 20, h: 10, ...st, layer: 'L1' }, { id: 'gb', type: 'circle', cx: 60, cy: 60, r: 5, ...st, layer: 'L1' },
+      { id: 'c', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...st, layer: 'L1' }, { id: 'd', type: 'line', x1: 0, y1: 100, x2: 50, y2: 100, ...st, layer: 'L1' },
+      { id: 'e', type: 'circle', cx: 150, cy: 20, r: 5, ...st, layer: 'L2' }],
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }], activeLayer: 'L1',
+      view: { scale: 1, offsetX: 100, offsetY: 100 }, grid: { show: false, snap: false, osnap: false, step: 10 } });
+    S.setTool('select'); S.selectMany(['ga', 'gb']); S.groupAPI.group(); S.select('d'); S.lockAPI.toggle();
+    S.state.layers[1].locked = true;
+    const snap = () => S.state.shapes.map(s => [s.id, s.x ?? s.x1 ?? s.cx, s.y ?? s.y1 ?? s.cy]);
+    const before = JSON.stringify(snap()), undo0 = S.historyAPI.stats().undo;
+    S.selectMany(['ga', 'gb', 'c', 'd', 'e']);
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const pe = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { clientX: r.left + x, clientY: r.top + y, pointerId: 1, pointerType: 'mouse', bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+    pe('pointerdown', 150, 100); pe('pointermove', 165, 110); pe('pointermove', 180, 120); pe('pointerup', 180, 120);
+    const after = snap(), undo1 = S.historyAPI.stats().undo; S.undo();
+    return { after, undoAdded: undo1 - undo0, restored: JSON.stringify(snap()) === before };
+  });
+  check('ドラッグ移動: 複数選択のグループ図形は全て同量動き、ロック図形・ロックレイヤーは動かず、1回のUndoで戻る',
+    JSON.stringify(dragMix.after) === '[["ga",30,60],["gb",90,80],["c",30,20],["d",0,100],["e",150,20]]' && dragMix.undoAdded === 1 && dragMix.restored, JSON.stringify(dragMix));
+  // 自動保存: アイドル待ち中でも pagehide で同期保存し、アイドルが来なくても timeout で保存する
+  const idleSave = await page.evaluate(async () => {
+    const S = window.SimpleCAD, ric = window.requestIdleCallback, wait = ms => new Promise(r => setTimeout(r, ms));
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1' });
+    S.saveNow(); window.requestIdleCallback = () => 1; // アイドルが来ない状況を再現
+    S.addShape({ id: 'idle1', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, stroke: '#000', strokeWidth: 1, fill: null });
+    await wait(600);
+    const pending = !(localStorage.getItem('simplecad.autosave.v1') || '').includes('idle1');
+    window.dispatchEvent(new Event('pagehide'));
+    const flushed = (localStorage.getItem('simplecad.autosave.v1') || '').includes('idle1');
+    window.requestIdleCallback = ric;
+    S.addShape({ id: 'idle2', type: 'line', x1: 0, y1: 5, x2: 10, y2: 5, stroke: '#000', strokeWidth: 1, fill: null });
+    await wait(1800);
+    return { pending, flushed, timed: (localStorage.getItem('simplecad.autosave.v1') || '').includes('idle2') };
+  });
+  check('自動保存: アイドル待ちの保存も pagehide で同期保存し、通常は timeout 内に保存される',
+    idleSave.pending && idleSave.flushed && idleSave.timed, JSON.stringify(idleSave));
+  // 自動保存: 編集が続いてデバウンスが延び続けても、最初の未保存変更から5秒以内に保存される(アイドルが来ない状況でも)
+  const maxWaitSave = await page.evaluate(async () => {
+    const S = window.SimpleCAD, ric = window.requestIdleCallback, wait = ms => new Promise(r => setTimeout(r, ms));
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1' });
+    S.saveNow(); window.requestIdleCallback = () => 1;
+    const has = id => (localStorage.getItem('simplecad.autosave.v1') || '').includes(id);
+    const realNow = Date.now, t0 = performance.now(); let savedAt = -1, back = false;
+    for (let i = 0; performance.now() - t0 < 6000; i++) {
+      // 2秒時点でシステム時計を60秒巻き戻す(Date.now 依存だと上限が効かなくなる)
+      if (!back && performance.now() - t0 >= 2000) { back = true; Date.now = () => realNow.call(Date) - 60000; }
+      S.addShape({ id: 'mw' + i, type: 'line', x1: 0, y1: i, x2: 10, y2: i, stroke: '#000', strokeWidth: 1, fill: null });
+      if (savedAt < 0 && has('mw0')) savedAt = performance.now() - t0;
+      await wait(200);
+    }
+    Date.now = realNow;
+    window.requestIdleCallback = ric;
+    return { savedAt };
+  });
+  check('自動保存: 編集が200msごとに続き途中でシステム時計が巻き戻っても、最初の変更から5.6秒以内に保存される',
+    maxWaitSave.savedAt >= 0 && maxWaitSave.savedAt <= 5600, JSON.stringify(maxWaitSave));
+  const fallbackClockSave = await page.evaluate(async () => {
+    const S = window.SimpleCAD, ric = window.requestIdleCallback, realNow = Date.now;
+    const performanceNow = performance.now.bind(performance);
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1' });
+    S.saveNow();
+    const t0 = performanceNow();
+    const elapsed = () => performanceNow() - t0;
+    const wallStart = realNow();
+    let savedAt = -1;
+    try {
+      performance.now = undefined;
+      window.requestIdleCallback = () => 1;
+      Date.now = () => {
+        const ms = elapsed();
+        return wallStart + Math.floor(ms) - (ms >= 2000 ? 60000 : 0);
+      };
+      for (let i = 0; elapsed() < 6000; i++) {
+        S.addShape({ id: 'fallback-clock-' + i, type: 'line', x1: 0, y1: i, x2: 10, y2: i, stroke: '#000', strokeWidth: 1, fill: null });
+        if (savedAt < 0 && (localStorage.getItem('simplecad.autosave.v1') || '').includes('"fallback-clock-0"')) savedAt = elapsed();
+        await wait(200);
+      }
+    } finally {
+      delete performance.now;
+      Date.now = realNow;
+      window.requestIdleCallback = ric;
+    }
+    return { savedAt };
+  });
+  check('自動保存: performance.now が使えずシステム時計が巻き戻っても、連続編集の開始から5.6秒以内に保存される',
+    fallbackClockSave.savedAt >= 0 && fallbackClockSave.savedAt <= 5600, JSON.stringify(fallbackClockSave));
+  // ホイールズームの履歴基準はビュー部分の差し替えで更新し、全体 snapshot と一致する(テキストに "view" を含めても)。pagehide で保存される
+  const wheelSave = await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.loadJSON({ shapes: [{ id: 'wv', type: 'text', x: 0, y: 0, fontSize: 14, align: 'left', text: '],"view":{"scale":9}', stroke: '#000', strokeWidth: 1, fill: null, layer: 'L1' }], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1', view: { scale: 2, offsetX: 0, offsetY: 0 } });
+    S.saveNow();
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: r.left + 100, clientY: r.top + 100 }));
+    const scale = S.state.view.scale, same = lastSnapshot === snapshot();
+    window.dispatchEvent(new Event('pagehide'));
+    S.state.view.scale = 1; S.reloadFromStore();
+    return { scale, same, saved: S.state.view.scale };
+  });
+  check('ホイールズームの履歴基準は全体 snapshot と一致し、直後の pagehide でもズーム後のビューを保存する',
+    wheelSave.scale > 2 && wheelSave.same && Math.abs(wheelSave.saved - wheelSave.scale) < 1e-9, JSON.stringify(wheelSave));
+  // 履歴外で変わる状態(アクティブレイヤー)がある時のホイールズーム後も、編集のUndoでその状態を巻き戻さない
+  const wheelLayer = await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.loadJSON({ shapes: [], layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], activeLayer: 'L1', view: { scale: 2, offsetX: 0, offsetY: 0 } });
+    S.layerAPI.add(); S.state.activeLayer = 'L1'; S.layerAPI.render();
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: r.left + 100, clientY: r.top + 100 }));
+    S.addShape({ id: 'wl', type: 'circle', cx: 0, cy: 0, r: 5, stroke: '#000', strokeWidth: 1, fill: null });
+    const layer = S.state.shapes[0] && S.state.shapes[0].layer; S.undo();
+    return { layer, active: S.state.activeLayer, count: S.shapeCount(), layers: S.state.layers.length };
+  });
+  check('ホイールズーム後の編集Undoはアクティブレイヤーを巻き戻さない',
+    wheelLayer.layer === 'L1' && wheelLayer.active === 'L1' && wheelLayer.count === 0 && wheelLayer.layers === 2, JSON.stringify(wheelLayer));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// --- タッチ用修飾キー(⇧拘束/⎇複製) ---
+{
+  await page.setViewportSize({ width: 500, height: 700 }); // 修飾キー群は細い画面/指操作時のみ有効
+  const touchDrag = (pts, id = 41) => page.evaluate(({ pts, id }) => {
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const mk = (type, x, y) => cv.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: r.left + x, clientY: r.top + y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, isPrimary: true }));
+    mk('pointerdown', pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) mk('pointermove', pts[i][0], pts[i][1]);
+    const l = pts[pts.length - 1]; mk('pointerup', l[0], l[1]);
+  }, { pts, id });
+  const prep = () => page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll();
+    S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    S.setTool('line');
+  });
+  const modState = () => page.evaluate(() => ['modS', 'modA'].map(id => document.getElementById(id).getAttribute('aria-pressed') + (document.getElementById(id).classList.contains('lock') ? '+lock' : '')).join(','));
+  const lastLine = () => page.evaluate(() => { const s = window.SimpleCAD.state.shapes; const l = s[s.length - 1]; return l ? { type: l.type, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, n: s.length } : null; });
+  await prep();
+  await touchDrag([[200, 200], [250, 215], [300, 230]]);
+  const plain = await lastLine();
+  check('タッチ修飾: ⇧未ラッチのタッチ線は (100,30) 方向のまま(拘束なし)',
+    plain && plain.type === 'line' && Math.abs((plain.y2 - plain.y1) / (plain.x2 - plain.x1)) > 0.2, JSON.stringify(plain));
+  const s0 = await modState();
+  await prep(); // ツール切替は1回押しを解除するので、押すのは切替後
+  await page.evaluate(() => document.getElementById('modS').click());
+  const s1 = await modState();
+  await touchDrag([[200, 200], [250, 215], [300, 230]]);
+  const hor = await lastLine();
+  const s2 = await modState();
+  check('タッチ修飾: ⇧ラッチ中のタッチ線 (0,0)→(100,30) は Shift と同じく 0° に拘束される',
+    hor && hor.type === 'line' && Math.abs(hor.y2 - hor.y1) < 1e-9 && Math.abs(hor.x2 - hor.x1) > 50, JSON.stringify(hor));
+  check('タッチ修飾: aria-pressed は1回押しで true、1操作完了後に false へ戻る',
+    s0 === 'false,false' && s1 === 'true,false' && s2 === 'false,false', [s0, s1, s2].join(' | '));
+  await page.evaluate(() => { document.getElementById('modS').click(); document.getElementById('modS').click(); });
+  const sLock = await modState();
+  await prep();
+  await touchDrag([[200, 200], [250, 240], [300, 280]]);
+  const diag = await lastLine();
+  await prep();
+  await touchDrag([[200, 200], [250, 215], [300, 230]]);
+  const hor2 = await lastLine();
+  const sAfterLock = await modState();
+  await page.evaluate(() => document.getElementById('modS').click());
+  const sOff = await modState();
+  check('タッチ修飾: ⇧2回押しで固定(lock)され、複数の操作で 45°/0° 拘束が続き、3回押しで解除',
+    sLock === 'true+lock,false' && sAfterLock === 'true+lock,false' && sOff === 'false,false' &&
+    diag && Math.abs(Math.abs(diag.x2 - diag.x1) - Math.abs(diag.y2 - diag.y1)) < 1e-9 && hor2 && Math.abs(hor2.y2 - hor2.y1) < 1e-9,
+    JSON.stringify({ sLock, sAfterLock, sOff, diag, hor2 }));
+  // ⎇ラッチ: タッチで図形をドラッグすると複製される(原本は残る)
+  await page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll();
+    S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    S.setTool('select');
+    S.addShape({ id: 'ma', type: 'rect', x: 300, y: 300, w: 80, h: 60, stroke: '#fff', strokeWidth: 2, fill: null });
+    document.getElementById('modA').click();
+  });
+  const sA = await modState();
+  await touchDrag([[300, 330], [340, 350], [380, 370]], 42);
+  const dup = await page.evaluate(() => ({ n: window.SimpleCAD.shapeCount(), xs: window.SimpleCAD.state.shapes.map(s => s.x) }));
+  const sA2 = await modState();
+  check('タッチ修飾: ⎇ラッチ中のタッチドラッグで図形が複製され原本は残る',
+    sA === 'false,true' && dup.n === 2 && dup.xs.includes(300) && dup.xs.some(x => Math.abs(x - 380) < 1e-6) && sA2 === 'false,false',
+    JSON.stringify({ sA, dup, sA2 }));
+  await page.setViewportSize({ width: 1000, height: 700 });
+  const visible = await page.evaluate(() => getComputedStyle(document.getElementById('mods')).display);
+  check('タッチ修飾: 細い/指操作でない 1000px デスクトップ表示では修飾キー群を表示しない', visible === 'none', visible);
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// --- ドラッグ移動中のホイールズーム: Undo 1回で開始位置、Redo で離した位置 ---
+{
+  await page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll();
+    S.state.view = { scale: 2, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    S.setTool('select');
+    S.addShape({ id: 'wz', type: 'line', x1: 0, y1: 100, x2: 0, y2: 200, stroke: '#fff', strokeWidth: 2 });
+  });
+  const res = await page.evaluate(() => {
+    const S = window.SimpleCAD, cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const sx = wx => wx * S.state.view.scale + S.state.view.offsetX, sy = wy => wy * S.state.view.scale + S.state.view.offsetY;
+    const mk = (type, wx, wy, buttons) => cv.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'mouse', clientX: r.left + sx(wx), clientY: r.top + sy(wy), button: 0, buttons, bubbles: true, cancelable: true, isPrimary: true }));
+    mk('pointerdown', 0, 150, 1); mk('pointermove', 5, 150, 1); mk('pointermove', 10, 150, 1);
+    cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: r.left + sx(10), clientY: r.top + sy(150) }));
+    const scale2 = S.state.view.scale;
+    mk('pointermove', 20, 150, 1); mk('pointermove', 32.32, 150, 1); mk('pointerup', 32.32, 150, 0);
+    const up = S.state.shapes[0].x1;
+    S.undo(); const un = S.state.shapes[0].x1;
+    S.redo(); const re = S.state.shapes[0].x1;
+    return { scale2, up, un, re };
+  });
+  check('ドラッグ移動中のホイールズーム後に離すと Undo 1回で x=0、Redo で離した位置(≈32.32)に戻る',
+    res.scale2 > 2 && Math.abs(res.up - 32.32) < 0.01 && Math.abs(res.un) < 1e-9 && Math.abs(res.re - res.up) < 1e-9, JSON.stringify(res));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// ===== ラウンドトリップ忠実度: SVG / DXF 書き出し→再読込、JSON dump→load =====
+// 座標規約(コードから確認済み):
+//  - SVG: 内部座標と同じ Y 下向き。書き出しは図面の外接箱を余白付きで原点側へ平行移動する(全図形に同一オフセット)ため、
+//    再読込は絶対座標が変わる。基準の直線の始点との差から (ox, oy) を求め、相対幾何で比較する。座標は小数 2 桁へ丸められる(許容 0.015)。
+//  - DXF: 書き出しで Y を反転(-y)し、読込で戻す。移動・中央寄せは無し(絶対座標がそのまま一致)。座標は小数 4 桁(許容 0.01)。
+//  - 角度の内部表現はラジアン(rot / a0 / a1)。DXF の円弧・楕円は角度を度で持つので mod 2π / mod π で比較する。
+{
+  const TOL_SVG = 0.015, TOL_DXF = 0.01;
+  const near = (a, b, t) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= t;
+  const angDiff = (a, b, period) => { const d = (((a - b) % period) + period) % period; return Math.min(d, period - d); };
+  const rotPt = (x, y, cx, cy, r) => ({ x: cx + (x - cx) * Math.cos(r) - (y - cy) * Math.sin(r), y: cy + (x - cx) * Math.sin(r) + (y - cy) * Math.cos(r) });
+
+  const data = await page.evaluate(() => {
+    const A = window.SimpleCAD;
+    A.clearAll();
+    const D = Math.PI / 180;
+    const mk = (o) => ({ stroke: '#ff0000', fill: null, strokeWidth: 2, dash: 'solid', rot: 0, ...o });
+    const main = [
+      mk({ type: 'line', x1: 12.345, y1: -7.891, x2: 55.555, y2: 30.125 }),
+      mk({ type: 'rect', x: 100.25, y: 20.5, w: 40.125, h: 25.75 }),
+      mk({ type: 'rect', x: 200.25, y: 20.5, w: 40.125, h: 25.75, rot: 30 * D }),
+      mk({ type: 'circle', cx: 300.5, cy: 50.25, r: 12.345 }),
+      mk({ type: 'ellipse', cx: 400.5, cy: 50.25, rx: 20.5, ry: 8.25, rot: 25 * D }),
+      mk({ type: 'ellipse', cx: 450.5, cy: 50.25, rx: 18.5, ry: 9.125 }),
+      mk({ type: 'arc', cx: 500.5, cy: 50.25, r: 15.5, a0: 30 * D, a1: 140 * D }),
+      mk({ type: 'arc', cx: 600.5, cy: 50.25, r: 15.5, a0: -170 * D, a1: 100 * D }),
+      mk({ type: 'polyline', closed: false, points: [{ x: 10.5, y: 100.25 }, { x: 30.75, y: 120.5 }, { x: 50.125, y: 99.875 }] }),
+      mk({ type: 'polyline', closed: true, points: [{ x: 110.5, y: 100.25 }, { x: 130.75, y: 120.5 }, { x: 150.125, y: 99.875 }] }),
+      mk({ type: 'text', x: 210.5, y: 110.25, text: 'Hello 12.3', fontSize: 16, align: 'left' }),
+      mk({ type: 'text', x: 310.5, y: 110.25, text: 'Center', fontSize: 16, align: 'center' }),
+      mk({ type: 'dim', x1: 10.5, y1: 150.25, x2: 80.75, y2: 150.25 }),
+      mk({ type: 'angle', vx: 300.5, vy: 150.25, x1: 330.5, y1: 150.25, x2: 310.5, y2: 180.75 }),
+    ];
+    for (const s of main) A.addShape(JSON.parse(JSON.stringify(s)));
+    const svg = A.buildSVGString();
+    const dxf = A.buildDXF();
+    const snap = () => JSON.parse(JSON.stringify(A.state.shapes));
+    A.clearAll();
+    const nSvg = A.importVector(svg, 'svg');
+    const fromSvg = snap();
+    A.clearAll();
+    const nDxf = A.importVector(dxf, 'dxf');
+    const fromDxf = snap();
+    // JSON: 回転テキスト・右寄せなど全種別を含めて dump → load → dump
+    A.clearAll();
+    for (const s of main) A.addShape(JSON.parse(JSON.stringify(s)));
+    A.addShape(mk({ type: 'text', x: 10.5, y: 210.25, text: 'Rot\nline2', fontSize: 14.5, align: 'right', rot: 20 * D }));
+    A.addShape(mk({ type: 'rect', x: 5.5, y: 6.5, w: 7.25, h: 3.125, fill: '#00ff00', dash: 'dashed', strokeWidth: 3.5 }));
+    const j1 = JSON.parse(JSON.stringify(A.dumpJSON()));
+    A.clearAll();
+    A.loadJSON(JSON.parse(JSON.stringify(j1)));
+    const j2 = JSON.parse(JSON.stringify(A.dumpJSON()));
+    A.clearAll();
+    return { main, nSvg, nDxf, fromSvg, fromDxf, j1, j2 };
+  });
+  const src = data.main;
+  const dim = (s) => JSON.stringify(s).slice(0, 200);
+
+  // ---------- SVG ----------
+  // 先頭の背景 <rect width="100%" height="100%"> は取り込み時に 0,0,100,100 の白矩形になる(別途報告のバグ)。比較対象から除外する。
+  const svgShapes = data.fromSvg.filter(s => !(s.type === 'rect' && s.x === 0 && s.y === 0 && s.w === 100 && s.h === 100));
+  // 期待する並び: line, rect, 回転rect(閉polyline), circle, 回転ellipse(閉polyline), ellipse, arc(開polyline), arc(開polyline),
+  //   開polyline, 閉polyline, 左寄せtext, 中央寄せtext, dim(本線+矢印4本 line, ラベル text), angle(line2本, 弧の開polyline, ラベル text)
+  const types = svgShapes.map(s => s.type).join(',');
+  check('ラウンドトリップ: SVG 再読込で図形数と種別の並びが期待どおり',
+    types === 'line,rect,polyline,circle,polyline,ellipse,polyline,polyline,polyline,polyline,text,text,line,line,line,line,line,text,line,line,polyline,text',
+    types);
+  const [sLine, sRect, sRRect, sCircle, sREll, sEll, sArc1, sArc2, sOpen, sClosed, sText, sCText, sDim0, , , , , sDimText, sAng1, sAng2, sAngArc, sAngText] = svgShapes;
+  const o = src;
+  const ox = sLine ? sLine.x1 - o[0].x1 : NaN, oy = sLine ? sLine.y1 - o[0].y1 : NaN; // SVG 書き出しの平行移動量(基準=直線の始点)
+  check('ラウンドトリップ: SVG 再読込で直線の始点/終点が一致(Y 反転なし)',
+    sLine && near(sLine.x2 - ox, o[0].x2, TOL_SVG) && near(sLine.y2 - oy, o[0].y2, TOL_SVG) && Number.isFinite(ox) && Number.isFinite(oy), dim(sLine));
+  check('ラウンドトリップ: SVG 再読込で全図形に同一の平行移動量が掛かる(矩形で確認)',
+    sRect && near(sRect.x - ox, o[1].x, TOL_SVG) && near(sRect.y - oy, o[1].y, TOL_SVG), dim(sRect));
+  check('ラウンドトリップ: SVG 再読込で軸平行の矩形が矩形のまま幅/高さ一致',
+    sRect && sRect.type === 'rect' && near(sRect.w, o[1].w, TOL_SVG) && near(sRect.h, o[1].h, TOL_SVG), dim(sRect));
+  // 回転矩形: transform=rotate の付いた rect は非軸平行扱いで、回転済み 4 隅の閉ポリラインになる(rot は 0)
+  {
+    const r = o[2], c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const exp = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => rotPt(x, y, c.x, c.y, r.rot));
+    const ok = sRRect && sRRect.closed === true && sRRect.points.length === 4 && exp.every((p, i) => near(sRRect.points[i].x - ox, p.x, TOL_SVG) && near(sRRect.points[i].y - oy, p.y, TOL_SVG));
+    check('ラウンドトリップ: SVG 再読込で回転矩形が回転済み 4 隅の閉ポリラインになる', ok, dim(sRRect));
+  }
+  check('ラウンドトリップ: SVG 再読込で円の中心と半径が一致',
+    sCircle && sCircle.type === 'circle' && near(sCircle.cx - ox, o[3].cx, TOL_SVG) && near(sCircle.cy - oy, o[3].cy, TOL_SVG) && near(sCircle.r, o[3].r, TOL_SVG), dim(sCircle));
+  // 回転楕円: 非軸平行なので ellipse ではなく楕円上の標本点の閉ポリラインになる。全点が回転楕円上にあることを確認
+  {
+    const e = o[4];
+    const onEllipse = p => {
+      const q = rotPt(p.x - ox, p.y - oy, e.cx, e.cy, -e.rot);
+      return Math.abs(Math.hypot((q.x - e.cx) / e.rx, (q.y - e.cy) / e.ry) - 1) < 0.01;
+    };
+    check('ラウンドトリップ: SVG 再読込で回転楕円の標本点が全て元の回転楕円上にある',
+      sREll && sREll.closed === true && sREll.points.length >= 12 && sREll.points.every(onEllipse), dim({ n: sREll && sREll.points.length }));
+  }
+  check('ラウンドトリップ: SVG 再読込で軸平行楕円の中心と半径が一致',
+    sEll && sEll.type === 'ellipse' && near(sEll.cx - ox, o[5].cx, TOL_SVG) && near(sEll.cy - oy, o[5].cy, TOL_SVG) && near(sEll.rx, o[5].rx, TOL_SVG) && near(sEll.ry, o[5].ry, TOL_SVG), dim(sEll));
+  // 円弧: path の A コマンドが標本化された開ポリラインになる(始点=a0 側、終点=a1 側、掃引は点列の角度累積で測る)
+  for (const [sh, a, label] of [[sArc1, o[6], '通常'], [sArc2, o[7], '0 跨ぎ(270 度)']]) {
+    const pts = sh ? sh.points : [];
+    const pt = ang => ({ x: a.cx + a.r * Math.cos(ang), y: a.cy + a.r * Math.sin(ang) });
+    const st = pt(a.a0), en = pt(a.a1);
+    const first = pts[0] || { x: NaN, y: NaN }, last = pts[pts.length - 1] || { x: NaN, y: NaN };
+    check(`ラウンドトリップ: SVG 再読込で円弧(${label})の始点と終点が一致`,
+      sh && sh.closed === false && near(first.x - ox, st.x, TOL_SVG) && near(first.y - oy, st.y, TOL_SVG) && near(last.x - ox, en.x, TOL_SVG) && near(last.y - oy, en.y, TOL_SVG), dim({ first, last }));
+    let sweep = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const p0 = Math.atan2(pts[i - 1].y - oy - a.cy, pts[i - 1].x - ox - a.cx), p1 = Math.atan2(pts[i].y - oy - a.cy, pts[i].x - ox - a.cx);
+      sweep += ((p1 - p0 + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    }
+    const expSweep = (((a.a1 - a.a0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    check(`ラウンドトリップ: SVG 再読込で円弧(${label})の掃引角と向きが一致`, near(sweep, expSweep, 0.02), `sweep=${sweep} exp=${expSweep}`);
+    check(`ラウンドトリップ: SVG 再読込で円弧(${label})の全標本点が元の半径上にある`,
+      pts.length >= 3 && pts.every(p => near(Math.hypot(p.x - ox - a.cx, p.y - oy - a.cy), a.r, TOL_SVG)), dim({ n: pts.length }));
+  }
+  check('ラウンドトリップ: SVG 再読込で開ポリラインの頂点列と open が一致',
+    sOpen && sOpen.closed === false && sOpen.points.length === 3 && o[8].points.every((p, i) => near(sOpen.points[i].x - ox, p.x, TOL_SVG) && near(sOpen.points[i].y - oy, p.y, TOL_SVG)), dim(sOpen));
+  check('ラウンドトリップ: SVG 再読込で閉ポリライン(polygon)の頂点列と closed が一致',
+    sClosed && sClosed.closed === true && sClosed.points.length === 3 && o[9].points.every((p, i) => near(sClosed.points[i].x - ox, p.x, TOL_SVG) && near(sClosed.points[i].y - oy, p.y, TOL_SVG)), dim(sClosed));
+  check('ラウンドトリップ: SVG 再読込で左寄せテキストの内容と位置とサイズが一致',
+    sText && sText.text === 'Hello 12.3' && sText.align === 'left' && near(sText.fontSize, 16, TOL_SVG) && near(sText.x - ox, o[10].x, TOL_SVG) && near(sText.y - oy, o[10].y, TOL_SVG), dim(sText));
+  // 中央寄せ: SVG は text-anchor=middle で書き、読込は anchor から内部規約(x=ボックス左端)へ変換して align=center を保つ
+  check('ラウンドトリップ: SVG 再読込で中央寄せテキストの内容と位置が一致',
+    sCText && sCText.text === 'Center' && sCText.align === 'center' && near(sCText.x - ox, o[11].x, TOL_SVG) && near(sCText.y - oy, o[11].y, TOL_SVG), dim(sCText));
+  // 直線寸法: 本線 line + 矢印 line 4 本 + ラベル text(中央寄せ)に分解される。dim 型は復元されない(設計)
+  {
+    const d = o[12];
+    check('ラウンドトリップ: SVG 再読込で直線寸法の本線と矢印 4 本が line として取り込まれる',
+      svgShapes.slice(12, 17).every(s => s.type === 'line') && near(sDim0.x1 - ox, d.x1, TOL_SVG) && near(sDim0.y1 - oy, d.y1, TOL_SVG) && near(sDim0.x2 - ox, d.x2, TOL_SVG) && near(sDim0.y2 - oy, d.y2, TOL_SVG), dim(sDim0));
+    check('ラウンドトリップ: SVG 再読込で直線寸法のラベルが寸法値テキストになり線より上にある',
+      sDimText && sDimText.text === '70.3 mm' && sDimText.align === 'center' && sDimText.y - oy < d.y1 && sDimText.y - oy > d.y1 - 20, dim(sDimText));
+  }
+  // 角度寸法: 頂点から 2 辺の line + 弧の開ポリライン + ラベル text に分解される
+  {
+    const g = o[13];
+    check('ラウンドトリップ: SVG 再読込で角度寸法の 2 辺が頂点起点の line として一致',
+      sAng1 && sAng2 && near(sAng1.x1 - ox, g.vx, TOL_SVG) && near(sAng1.y1 - oy, g.vy, TOL_SVG) && near(sAng1.x2 - ox, g.x1, TOL_SVG) && near(sAng1.y2 - oy, g.y1, TOL_SVG)
+        && near(sAng2.x1 - ox, g.vx, TOL_SVG) && near(sAng2.y1 - oy, g.vy, TOL_SVG) && near(sAng2.x2 - ox, g.x2, TOL_SVG) && near(sAng2.y2 - oy, g.y2, TOL_SVG), dim({ sAng1, sAng2 }));
+    const rr = sAngArc ? Math.hypot(sAngArc.points[0].x - ox - g.vx, sAngArc.points[0].y - oy - g.vy) : NaN;
+    check('ラウンドトリップ: SVG 再読込で角度寸法の弧が頂点中心の等半径の開ポリラインになる',
+      sAngArc && sAngArc.closed === false && sAngArc.points.length >= 3 && sAngArc.points.every(p => near(Math.hypot(p.x - ox - g.vx, p.y - oy - g.vy), rr, TOL_SVG)), dim({ rr }));
+    check('ラウンドトリップ: SVG 再読込で角度寸法のラベルが角度値テキストになる', sAngText && sAngText.text === '71.8°', dim(sAngText));
+  }
+
+  // ---------- DXF ----------
+  // 期待する並び: LINE, 矩形→閉LWPOLYLINE, 回転矩形→閉LWPOLYLINE, CIRCLE, ELLIPSE(rot付き), ELLIPSE, ARC, ARC, 開/閉LWPOLYLINE, TEXT, TEXT,
+  //   dim(LINE 5本 + TEXT), angle(LINE 2本 + 弧の分割LINE 群 + TEXT)
+  const dx = data.fromDxf;
+  const dTypes = dx.slice(0, 12).map(s => s.type).join(',');
+  check('ラウンドトリップ: DXF 再読込で先頭 12 図形の種別の並びが期待どおり',
+    dTypes === 'line,polyline,polyline,circle,ellipse,ellipse,arc,arc,polyline,polyline,text,text', dTypes);
+  const [dLine, dRect, dRRect, dCircle, dREll, dEll, dArc1, dArc2, dOpen, dClosed, dText, dCText] = dx;
+  check('ラウンドトリップ: DXF 再読込で直線の両端点が絶対座標で一致(Y 反転が往復で戻る)',
+    dLine && near(dLine.x1, o[0].x1, TOL_DXF) && near(dLine.y1, o[0].y1, TOL_DXF) && near(dLine.x2, o[0].x2, TOL_DXF) && near(dLine.y2, o[0].y2, TOL_DXF), dim(dLine));
+  // 矩形は LWPOLYLINE(閉)で書かれ、読込も rect ではなく 4 点の閉ポリラインになる
+  check('ラウンドトリップ: DXF 再読込で軸平行矩形が 4 隅の閉ポリラインになり隅が一致',
+    dRect && dRect.closed === true && dRect.points.length === 4
+      && [[o[1].x, o[1].y], [o[1].x + o[1].w, o[1].y], [o[1].x + o[1].w, o[1].y + o[1].h], [o[1].x, o[1].y + o[1].h]].every(([x, y], i) => near(dRect.points[i].x, x, TOL_DXF) && near(dRect.points[i].y, y, TOL_DXF)), dim(dRect));
+  {
+    const r = o[2], c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const exp = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => rotPt(x, y, c.x, c.y, r.rot));
+    check('ラウンドトリップ: DXF 再読込で回転矩形が回転済み 4 隅の閉ポリラインになり隅が一致',
+      dRRect && dRRect.closed === true && dRRect.points.length === 4 && exp.every((p, i) => near(dRRect.points[i].x, p.x, TOL_DXF) && near(dRRect.points[i].y, p.y, TOL_DXF)), dim(dRRect));
+  }
+  check('ラウンドトリップ: DXF 再読込で円の中心と半径が一致',
+    dCircle && dCircle.type === 'circle' && near(dCircle.cx, o[3].cx, TOL_DXF) && near(dCircle.cy, o[3].cy, TOL_DXF) && near(dCircle.r, o[3].r, TOL_DXF), dim(dCircle));
+  // 楕円は ELLIPSE エンティティで往復し ellipse + rot(ラジアン)に戻る。rot は π 周期で等価
+  check('ラウンドトリップ: DXF 再読込で回転楕円の中心と半径が一致',
+    dREll && dREll.type === 'ellipse' && near(dREll.cx, o[4].cx, TOL_DXF) && near(dREll.cy, o[4].cy, TOL_DXF) && near(dREll.rx, o[4].rx, TOL_DXF) && near(dREll.ry, o[4].ry, TOL_DXF), dim(dREll));
+  check('ラウンドトリップ: DXF 再読込で回転楕円の回転角が一致(π 周期で等価)',
+    dREll && angDiff(dREll.rot, o[4].rot, Math.PI) < 1e-3, dim(dREll));
+  check('ラウンドトリップ: DXF 再読込で軸平行楕円が rot なしの ellipse に戻る',
+    dEll && dEll.type === 'ellipse' && angDiff(dEll.rot, 0, Math.PI) < 1e-3 && near(dEll.cx, o[5].cx, TOL_DXF) && near(dEll.cy, o[5].cy, TOL_DXF) && near(dEll.rx, o[5].rx, TOL_DXF) && near(dEll.ry, o[5].ry, TOL_DXF), dim(dEll));
+  // 円弧: ARC(度・CCW)で往復し arc の a0/a1 に戻る。角度は 2π 周期で等価なので正規化して比較
+  for (const [sh, a, label] of [[dArc1, o[6], '通常'], [dArc2, o[7], '0 跨ぎ(270 度)']]) {
+    check(`ラウンドトリップ: DXF 再読込で円弧(${label})の中心と半径が一致`,
+      sh && sh.type === 'arc' && near(sh.cx, a.cx, TOL_DXF) && near(sh.cy, a.cy, TOL_DXF) && near(sh.r, a.r, TOL_DXF), dim(sh));
+    check(`ラウンドトリップ: DXF 再読込で円弧(${label})の始点角と終点角が一致(2π 周期で等価)`,
+      sh && angDiff(sh.a0, a.a0, 2 * Math.PI) < 1e-3 && angDiff(sh.a1, a.a1, 2 * Math.PI) < 1e-3, dim(sh));
+    const sweepOf = (p, q) => (((q - p) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    check(`ラウンドトリップ: DXF 再読込で円弧(${label})の掃引角が一致`,
+      sh && near(sweepOf(sh.a0, sh.a1), sweepOf(a.a0, a.a1), 1e-3), dim(sh));
+  }
+  check('ラウンドトリップ: DXF 再読込で開ポリラインの頂点列と open が一致',
+    dOpen && dOpen.closed === false && dOpen.points.length === 3 && o[8].points.every((p, i) => near(dOpen.points[i].x, p.x, TOL_DXF) && near(dOpen.points[i].y, p.y, TOL_DXF)), dim(dOpen));
+  check('ラウンドトリップ: DXF 再読込で閉ポリラインの頂点列と closed が一致',
+    dClosed && dClosed.closed === true && dClosed.points.length === 3 && o[9].points.every((p, i) => near(dClosed.points[i].x, p.x, TOL_DXF) && near(dClosed.points[i].y, p.y, TOL_DXF)), dim(dClosed));
+  check('ラウンドトリップ: DXF 再読込で左寄せテキストの内容と位置とサイズが一致(TEXT はベースライン基準から上端へ戻る)',
+    dText && dText.text === 'Hello 12.3' && dText.align === 'left' && near(dText.fontSize, 16, TOL_DXF) && near(dText.x, o[10].x, TOL_DXF) && near(dText.y, o[10].y, TOL_DXF), dim(dText));
+  check('ラウンドトリップ: DXF 再読込で中央寄せテキストの内容と y と align が一致',
+    dCText && dCText.text === 'Center' && dCText.align === 'center' && near(dCText.y, o[11].y, TOL_DXF), dim(dCText));
+  // 直線寸法: LINE 5 本(本線+矢印 4)と中央寄せ TEXT に分解される。dim 型は復元されない(設計)
+  {
+    const d = o[12];
+    const dl = dx.slice(12, 17), dt = dx[17];
+    check('ラウンドトリップ: DXF 再読込で直線寸法の本線と矢印 4 本が line として取り込まれる',
+      dl.length === 5 && dl.every(s => s.type === 'line') && near(dl[0].x1, d.x1, TOL_DXF) && near(dl[0].y1, d.y1, TOL_DXF) && near(dl[0].x2, d.x2, TOL_DXF) && near(dl[0].y2, d.y2, TOL_DXF), dim(dl[0]));
+    check('ラウンドトリップ: DXF 再読込で直線寸法のラベルが寸法値テキストになり線より上にある',
+      dt && dt.type === 'text' && dt.text === '70.3 mm' && dt.y < d.y1 && dt.y > d.y1 - 20, dim(dt));
+  }
+  // 角度寸法: 頂点起点の LINE 2 辺 + 弧を分割した連続 LINE 群 + 左寄せ TEXT に分解される
+  {
+    const g = o[13];
+    const rest = dx.slice(18);
+    const a1 = rest[0], a2 = rest[1], segs = rest.slice(2, -1), at = rest[rest.length - 1];
+    check('ラウンドトリップ: DXF 再読込で角度寸法の 2 辺が頂点起点の line として一致',
+      a1 && a2 && a1.type === 'line' && a2.type === 'line'
+        && near(a1.x1, g.vx, TOL_DXF) && near(a1.y1, g.vy, TOL_DXF) && near(a1.x2, g.x1, TOL_DXF) && near(a1.y2, g.y1, TOL_DXF)
+        && near(a2.x1, g.vx, TOL_DXF) && near(a2.y1, g.vy, TOL_DXF) && near(a2.x2, g.x2, TOL_DXF) && near(a2.y2, g.y2, TOL_DXF), dim({ a1, a2 }));
+    const rr = segs.length ? Math.hypot(segs[0].x1 - g.vx, segs[0].y1 - g.vy) : NaN;
+    check('ラウンドトリップ: DXF 再読込で角度寸法の弧が連続した等半径の line 群になる',
+      segs.length >= 3 && segs.every((s, i) => s.type === 'line' && near(Math.hypot(s.x1 - g.vx, s.y1 - g.vy), rr, TOL_DXF) && (i === 0 || (near(s.x1, segs[i - 1].x2, TOL_DXF) && near(s.y1, segs[i - 1].y2, TOL_DXF)))), dim({ n: segs.length, rr }));
+    check('ラウンドトリップ: DXF 再読込で角度寸法のラベルが角度値テキストになる', at && at.type === 'text' && at.text === '71.8°', dim(at));
+  }
+  check('ラウンドトリップ: DXF 再読込の総図形数が期待どおり(12 + 寸法6 + 角度寸法2+弧+ラベル)',
+    data.nDxf === dx.length && dx.length >= 12 + 6 + 2 + 3 + 1, `n=${dx.length}`);
+
+  // ---------- JSON ----------
+  // dumpJSON → loadJSON → dumpJSON で図形配列が完全一致(回転テキスト・右寄せ・塗り・破線・複数行を含む)
+  check('ラウンドトリップ: JSON dump→load→dump で図形配列が完全一致',
+    JSON.stringify(data.j1.shapes) === JSON.stringify(data.j2.shapes), `n1=${data.j1.shapes && data.j1.shapes.length} n2=${data.j2.shapes && data.j2.shapes.length}`);
+  check('ラウンドトリップ: JSON dump→load 後も図形数が元の図形数と一致',
+    Array.isArray(data.j2.shapes) && data.j2.shapes.length === src.length + 2, `n=${data.j2.shapes && data.j2.shapes.length}`);
+}
+await page.evaluate(() => window.SimpleCAD.clearAll());
+// --- ラウンドトリップ修正の回帰: 回転/中央・右揃え文字の SVG/DXF 再読込と SVG 背景 rect ---
+{
+  const rt = await page.evaluate(() => {
+    const A = window.SimpleCAD, out = {};
+    const specs = [[10.5, 210.25, 'left', 20], [310.5, 110.25, 'center', 0], [310.5, 160.25, 'right', 0], [110.5, 60.25, 'center', 30], [200.5, 300.25, 'right', -40]];
+    const mk = () => { A.clearAll(); A.addShape({ type: 'line', stroke: '#f00', strokeWidth: 2, x1: 0, y1: 0, x2: 10, y2: 10 });
+      for (const [x, y, align, deg] of specs) A.addShape({ type: 'text', x, y, text: 'Rot' + align, fontSize: 16, align, rot: deg * Math.PI / 180, stroke: '#000' }); };
+    for (const f of ['svg', 'dxf']) {
+      mk(); const str = f === 'svg' ? A.buildSVGString() : A.buildDXF(); A.clearAll(); A.importVector(str, f);
+      const l = A.state.shapes.find(s => s.type === 'line'); const ox = l ? Math.min(l.x1, l.x2) : NaN, oy = l ? Math.min(l.y1, l.y2) : NaN;
+      out[f] = { types: A.state.shapes.map(s => s.type).join(','), err: Math.max(...A.state.shapes.filter(s => s.type === 'text').map((s, i) => {
+        const [x, y, align, deg] = specs[i]; const dr = Math.abs(Math.atan2(Math.sin((s.rot || 0) - deg * Math.PI / 180), Math.cos((s.rot || 0) - deg * Math.PI / 180)));
+        return Math.max(Math.abs(s.x - ox - x), Math.abs(s.y - oy - y), dr, s.align === align ? 0 : 1);
+      })) };
+    }
+    return out;
+  });
+  check('ラウンドトリップ: SVG 書出し→再読込で回転/揃え付き文字の位置・角度が一致し、背景 rect(100%) は図形にならない',
+    rt.svg.types === 'line,text,text,text,text,text' && rt.svg.err < 0.01, JSON.stringify(rt.svg));
+  check('ラウンドトリップ: DXF 書出し→再読込で回転/中央・右揃え文字の位置・角度が一致',
+    rt.dxf.types === 'line,text,text,text,text,text' && rt.dxf.err < 0.01, JSON.stringify(rt.dxf));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+}
+// --- レビュー指摘の回帰: SVG背景の識別 / DXF TEXT・MTEXT 揃え / 修飾キーの解除・非表示・配置 ---
+{
+  const svgRes = await page.evaluate(() => {
+    const P = s => window.SimpleCAD.parseSVG('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' + s + '</svg>').length;
+    return { band: P('<rect width="100%" height="20" fill="red"/>'), full: P('<rect width="100%" height="100%" fill="blue"/>'), bg: P('<rect data-simplecad-bg="1" width="100%" height="100%" fill="white"/>') };
+  });
+  check('SVG取込: 利用者の % 指定 rect は取り込み、書出し背景(data-simplecad-bg)だけ除外する',
+    svgRes.band === 1 && svgRes.full === 1 && svgRes.bg === 0, JSON.stringify(svgRes));
+  const dxfText = await page.evaluate(() => {
+    const S = window.SimpleCAD, C = S.transformAPI.shapeCenter;
+    const one = (type, codes) => { const sh = S.parseDXF(['0', 'SECTION', '2', 'ENTITIES', '0', type, '8', '0', '40', '10', '1', 'Txt', ...codes, '0', 'ENDSEC', '0', 'EOF'].join('\n')).find(s => s.type === 'text');
+      if (!sh) return null;
+      const c = C(sh), r = sh.rot || 0, w = 2 * (c.x - sh.x), h = 2 * (c.y - sh.y);
+      const baseline = x => ({ x: c.x + x * Math.cos(r) - h / 2 * Math.sin(r), y: c.y + x * Math.sin(r) + h / 2 * Math.cos(r) });
+      return { x: sh.x, y: sh.y, r, w, h, align: sh.align, start: baseline(-w / 2), end: baseline(w / 2) };
+    };
+    return {
+      topLeft: one('TEXT', ['10', '0', '20', '0', '11', '100', '21', '50', '72', '0', '73', '3']),
+      rightBottom: one('TEXT', ['10', '0', '20', '0', '11', '100', '21', '50', '72', '2', '73', '1']),
+      middle: one('TEXT', ['10', '0', '20', '0', '11', '50', '21', '0', '72', '4']),
+      fit: one('TEXT', ['10', '0', '20', '0', '11', '80', '21', '0', '72', '5']),
+      alignedUp: one('TEXT', ['10', '0', '20', '0', '11', '0', '21', '80', '72', '3']),
+      baseline: one('TEXT', ['10', '5', '20', '7', '11', '100', '21', '50', '72', '0', '73', '0']),
+      mTop: one('MTEXT', ['10', '0', '20', '0', '71', '2']),
+      mBottom: one('MTEXT', ['10', '0', '20', '0', '71', '8']),
+      mAngleLast: one('MTEXT', ['10', '0', '20', '0', '71', '1', '11', '0', '21', '1', '50', '0']),
+      mDirLast: one('MTEXT', ['10', '0', '20', '0', '71', '1', '50', '0', '11', '0', '21', '1']),
+    };
+  });
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const d = dxfText;
+  check('DXF TEXT: 72/73 の揃え(左上・右下・中央)は 11/21 基準、72=0/73=0 は 10/20 基準',
+    d.topLeft && near(d.topLeft.x, 100) && near(d.topLeft.y, -50) &&
+    d.rightBottom && near(d.rightBottom.x + d.rightBottom.w, 100) && near(d.rightBottom.y + d.rightBottom.h, -50) &&
+    d.middle && near(d.middle.x + d.middle.w / 2, 50) && near(d.middle.y + d.middle.h / 2, 0) &&
+    d.baseline && near(d.baseline.x, 5) && near(d.baseline.y, -17), JSON.stringify(d));
+  check('DXF TEXT: 72=5(フィット)/72=3(両端)は 10/20 を左基線とし 10→11 の向きを回転にする',
+    d.fit && near(d.fit.start.x, 0) && near(d.fit.start.y, 0) && near(d.fit.r, 0) &&
+    d.alignedUp && near(d.alignedUp.r, -Math.PI / 2), JSON.stringify({ fit: d.fit, alignedUp: d.alignedUp }));
+  check('DXF TEXT: フィットと両端揃えの基線は 10/20 から 11/21 まで届く',
+    Math.abs(d.fit.end.x - 80) < 0.02 && near(d.fit.end.y, 0) &&
+    near(d.alignedUp.start.x, 0) && near(d.alignedUp.start.y, 0) && near(d.alignedUp.end.x, 0) &&
+    Math.abs(d.alignedUp.end.y + 80) < 0.02 && Math.abs(d.alignedUp.h / d.alignedUp.w - d.baseline.h / d.baseline.w) < 0.002,
+    JSON.stringify({ fit: d.fit, alignedUp: d.alignedUp }));
+  check('DXF MTEXT: 71 の縦揃え(上/下)を反映する',
+    d.mTop && d.mBottom && near(d.mTop.y, 0) && near(d.mBottom.y, -10) && d.mTop.align === 'center', JSON.stringify(d));
+  check('DXF MTEXT: 回転は 50 と方向ベクトル 11/21 の後に現れた方を使う',
+    d.mAngleLast && near(d.mAngleLast.r, 0) && d.mDirLast && near(d.mDirLast.r, -Math.PI / 2),
+    JSON.stringify({ mAngleLast: d.mAngleLast, mDirLast: d.mDirLast }));
+  // 1回押しの⇧は図形/編集の確定まで保持し、確定・Undo・ツール切替・Esc で解除する
+  await page.setViewportSize({ width: 500, height: 700 });
+  const once = await page.evaluate(() => {
+    const S = window.SimpleCAD, b = document.getElementById('modS'), st = () => b.getAttribute('aria-pressed');
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect(), out = {};
+    const tap = (x, y) => { for (const t of ['pointerdown', 'pointerup']) cv.dispatchEvent(new PointerEvent(t, { pointerId: 51, pointerType: 'touch', clientX: r.left + x, clientY: r.top + y, button: 0, buttons: t === 'pointerdown' ? 1 : 0, bubbles: true, cancelable: true, isPrimary: true })); };
+    S.clearAll(); S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false;
+    const o = document.getElementById('cOrtho'); if (o && !o.checked) o.click();
+    S.setTool('polyline'); b.click(); tap(200, 200); out.afterFirstVertex = st();
+    S.setTool('select'); out.afterToolChange = st();
+    b.click(); S.addShape({ type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, stroke: '#000', strokeWidth: 1 }); out.afterCommit = st();
+    b.click(); S.undo(); out.afterUndo = st();
+    b.click(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); out.afterEsc = st();
+    if (o && o.checked) o.click();
+    return out;
+  });
+  check('タッチ修飾: 1回押しの⇧は最初の頂点では消えず、確定/ツール切替/Undo/Esc で解除される',
+    once.afterFirstVertex === 'true' && once.afterToolChange === 'false' && once.afterCommit === 'false' && once.afterUndo === 'false' && once.afterEsc === 'false', JSON.stringify(once));
+  const narrowBox = await page.locator('#cv').boundingBox();
+  const pressed = () => page.locator('#modS').getAttribute('aria-pressed');
+  const tapShift = () => page.locator('#modS').click();
+  await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('line');
+    S.state.view = { scale: 1, offsetX: 0, offsetY: 0 };
+    S.state.grid.snap = false; S.state.grid.osnap = false;
+  });
+  const numEsc = [];
+  for (const locked of [false, true]) {
+    await tapShift();
+    if (locked) await tapShift();
+    await page.focus('#cv');
+    await page.keyboard.type('1');
+    const opened = await page.locator('#numBox').isVisible();
+    await page.keyboard.press('Escape');
+    numEsc.push({ opened, closed: !(await page.locator('#numBox').isVisible()), pressed: await pressed() });
+    await drawDrag(page, narrowBox, 100, 260, 200, 290);
+    numEsc[numEsc.length - 1].dy = await page.evaluate(() => {
+      const line = window.SimpleCAD.state.shapes.at(-1);
+      return line && line.y2 - line.y1;
+    });
+    if (await pressed() === 'true') await tapShift();
+  }
+  check('タッチ修飾: 数値入力の Esc で1回押しの⇧を解除し、固定は保持する',
+    numEsc.every(s => s.opened && s.closed) && numEsc[0].pressed === 'false' && near(numEsc[0].dy, 30) &&
+    numEsc[1].pressed === 'true' && near(numEsc[1].dy, 0), JSON.stringify(numEsc));
+  await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('select');
+    for (const y of [200, 260]) S.addShape({ type: 'line', x1: 60, x2: 160, y1: y, y2: y, stroke: '#000', strokeWidth: 1 });
+  });
+  await page.mouse.click(narrowBox.x + 100, narrowBox.y + 200);
+  await tapShift();
+  await page.mouse.click(narrowBox.x + 100, narrowBox.y + 260);
+  const multi = await page.evaluate(() => ({ selected: window.SimpleCAD.state.selection.size }));
+  multi.pressed = await pressed();
+  await drawDrag(page, narrowBox, 100, 260, 140, 290);
+  multi.lines = await page.evaluate(() => window.SimpleCAD.state.shapes.map(s => [s.x1, s.y1, s.x2, s.y2]));
+  check('タッチ修飾: 1回押しの⇧で選択を追加した後は2本をまとめて移動できる',
+    multi.selected === 2 && multi.pressed === 'false' && JSON.stringify(multi.lines) === '[[100,230,200,230],[100,290,200,290]]',
+    JSON.stringify(multi));
+  if (await pressed() === 'true') { await tapShift(); await tapShift(); }
+  // 固定した⇧は表示条件を外れたら解除され、マウス操作に影響しない
+  await page.setViewportSize({ width: 550, height: 700 });
+  await page.evaluate(() => { const b = document.getElementById('modS'); b.click(); b.click(); });
+  const lockedNarrow = await page.evaluate(() => document.getElementById('modS').getAttribute('aria-pressed'));
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.waitForFunction(() => document.getElementById('modS').getAttribute('aria-pressed') === 'false', null, { timeout: 2000 }).catch(() => {});
+  const wide = await page.evaluate(() => {
+    const S = window.SimpleCAD; S.clearAll(); S.state.view = { scale: 1, offsetX: 0, offsetY: 0 }; S.state.grid.snap = false; S.state.grid.osnap = false; S.setTool('line');
+    return document.getElementById('modS').getAttribute('aria-pressed');
+  });
+  const box = await page.locator('#cv').boundingBox();
+  await drawDrag(page, box, 300, 300, 400, 330);
+  const wl = await page.evaluate(() => { const s = window.SimpleCAD.state.shapes; const l = s[s.length - 1]; return l ? { dy: l.y2 - l.y1, dx: l.x2 - l.x1 } : null; });
+  check('タッチ修飾: 細い画面で固定した⇧は 1000px へ広げると解除され、マウスの線は拘束されない',
+    lockedNarrow === 'true' && wide === 'false' && wl && Math.abs(wl.dy) > 10, JSON.stringify({ lockedNarrow, wide, wl }));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(() => {
+    const media = matchMedia('(pointer: coarse), (max-width: 560px)');
+    window.modTest = { resizes: 0, visible: media.matches, media };
+    window.addEventListener('resize', () => window.modTest.resizes++);
+    media.addEventListener('change', e => { window.modTest.visible = e.matches; });
+  });
+  const emulateTouch = async enabled => {
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled });
+    await page.waitForFunction(expected => window.modTest.visible === expected, enabled, { timeout: 5000 });
+  };
+  await emulateTouch(true);
+  for (const id of ['modS', 'modA']) await page.locator('#' + id).click({ clickCount: 2 });
+  const lockedTouch = await pressed();
+  await emulateTouch(false);
+  const hiddenTouch = !(await page.locator('#modS').isVisible());
+  await emulateTouch(true);
+  const returned = await page.evaluate(() => ({
+    resizes: window.modTest.resizes,
+    pressed: ['modS', 'modA'].map(id => document.getElementById(id).getAttribute('aria-pressed')),
+  }));
+  check('タッチ修飾: 画面サイズを変えずに非表示にすると固定した⇧と⎇が解除される',
+    lockedTouch === 'true' && hiddenTouch && returned.resizes === 0 && returned.pressed.join(',') === 'false,false',
+    JSON.stringify({ lockedTouch, hiddenTouch, returned }));
+  await emulateTouch(false);
+  await cdp.detach();
+  // 配置: パネル(プロパティ/レイヤー)を開いても修飾キーの中心をタップでき、パネルに奪われない
+  for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+    const mp = await page.context().browser().newPage({ viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await mp.goto(page.url());
+    await mp.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 });
+    const hits = await mp.evaluate(() => {
+      document.getElementById('btnLayers').click();
+      const L = document.getElementById('layers'), P = document.getElementById('props');
+      return { layers: getComputedStyle(L).display, props: getComputedStyle(P).display, ids: ['modS', 'modA'].map(id => {
+        const q = document.getElementById(id).getBoundingClientRect(), el = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+        return el && el.closest('button') ? el.closest('button').id : (el ? el.id || el.tagName : null);
+      }) };
+    });
+    check(`タッチ修飾: ${vp.width}x${vp.height} でプロパティ/レイヤーを開いても ⇧/⎇ の中心はボタン自身に当たる`,
+      hits.layers !== 'none' && hits.props !== 'none' && hits.ids.join(',') === 'modS,modA', JSON.stringify(hits));
+    await mp.close();
+  }
+}
+// ===== レイヤー様式(ByLayer) レビュー指摘の回帰テスト =====
+{
+  const lsp = await page.context().browser().newPage();
+  await lsp.goto(page.url());
+  await lsp.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.loadJSON === 'function', null, { timeout: 5000 });
+  const lsLoad = (data) => lsp.evaluate(d => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 10, nextLayerId: 3, activeLayer: 'L1', ...d });
+  }, data);
+  const lsLine = (id, layer, extra = {}) => ({ id, type: 'line', layer, x1: 0, y1: 0, x2: 100, y2: 0, stroke: '#ff0000', strokeWidth: 1.5, dash: 'dashed', fill: null, dashOffset: 0, lineCap: 'round', lineJoin: 'round', miterLimit: 4, rot: 0, ...extra });
+  // 1. レイヤー線幅の数値変換が例外を投げても、そのレイヤーの線幅だけ既定値にしてレイヤー構成とロックを保つ
+  const lsBadWidth = await lsp.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    let error = '';
+    try {
+      S.loadJSON(JSON.parse(JSON.stringify({ format: j.format, units: j.units, version: j.version, nextId: 3, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: true, stroke: '#ff0000', strokeWidth: 0, dash: 'dashed' }],
+        shapes: [{ id: 's1', type: 'line', layer: 'L2', x1: 0, y1: 0, x2: 10, y2: 0, stroke: '#ff0000', strokeWidth: 2, dash: 'solid' }] }).replace('"strokeWidth":0', '"strokeWidth":{"toString":null}')));
+    } catch (e) { error = String(e && e.message); }
+    const st = S.state;
+    return { error, layers: st.layers.map(l => [l.id, l.locked, l.stroke, l.strokeWidth, l.dash]), shapeLayer: st.shapes[0] && st.shapes[0].layer };
+  });
+  check('レイヤー様式: 不正なレイヤー線幅(数値変換で例外)は線幅だけ既定値になりレイヤーとロックを保つ',
+    lsBadWidth.error === '' && JSON.stringify(lsBadWidth.layers) === JSON.stringify([['L1', false, '#000000', 2, 'solid'], ['L2', true, '#ff0000', 2, 'dashed']]) && lsBadWidth.shapeLayer === 'L2',
+    JSON.stringify(lsBadWidth));
+  // 2/3. DXF 読込: 様式コード省略の既定値や長いレイヤー名でも、レイヤー様式を取り込みエンティティは byLayer=7 になる
+  const lsDxf = (name, layerCodes) => lsp.evaluate(({ name, layerCodes }) => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 1, nextLayerId: 2, activeLayer: 'L1', layers: [{ id: 'L1', name: 'レイヤー1', visible: true, locked: false }], shapes: [] });
+    const pairs = [[0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'], [0, 'LAYER'], [2, name], [70, 0], ...layerCodes, [0, 'ENDTAB'], [0, 'ENDSEC'],
+      [0, 'SECTION'], [2, 'ENTITIES'], [0, 'LINE'], [8, name], [10, 0], [20, 0], [11, 10], [21, 0], [0, 'ENDSEC'], [0, 'EOF']];
+    S.importVector(pairs.flatMap(p => [String(p[0]), String(p[1])]).join('\n'), 'dxf');
+    const st = S.state, sh = st.shapes[0], l = sh && st.layers.find(x => x.id === sh.layer);
+    return { layer: l && [l.name.length, l.stroke, l.strokeWidth, l.dash], shape: sh && [sh.stroke, sh.strokeWidth, sh.dash, sh.byLayer] };
+  }, { name, layerCodes });
+  const lsDxfDefault = await lsDxf('WALL', []);
+  check('レイヤー様式: DXF読込で様式コード省略のレイヤーとLINEは既定様式のまま byLayer=7 になる',
+    JSON.stringify(lsDxfDefault) === JSON.stringify({ layer: [4, '#000000', 2, 'solid'], shape: ['#000000', 2, 'solid', 7] }), JSON.stringify(lsDxfDefault));
+  const lsDxfLong = await lsDxf('界'.repeat(101), [[62, 1], [6, 'DASHED'], [370, 150]]);
+  check('レイヤー様式: DXF読込で長いレイヤー名(切り詰め)でもLAYER表の様式を取り込みLINEは byLayer=7 になる',
+    JSON.stringify(lsDxfLong) === JSON.stringify({ layer: [100, '#ff0000', 1.5, 'dashed'], shape: ['#ff0000', 1.5, 'dashed', 7] }), JSON.stringify(lsDxfLong));
+  // 4. レイヤー準拠 OFF の「選択へ適用」は文字の準拠も外し、以後のレイヤー線種変更に追従しない
+  await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false, stroke: '#ff0000', strokeWidth: 1.5, dash: 'dashed' }],
+    shapes: [{ ...lsLine('s1', 'L1', { byLayer: 7 }), type: 'text', x: 0, y: 0, text: 'T', fontSize: 16, align: 'left', x1: undefined, y1: undefined, x2: undefined, y2: undefined }] });
+  const lsTextOff = await lsp.evaluate(() => {
+    const S = window.SimpleCAD;
+    document.getElementById('pByLayer').checked = false;
+    S.select('s1');
+    document.getElementById('btnApply').click();
+    const applied = S.dumpJSON().shapes[0].byLayer;
+    S.layerAPI.setStyle('L1', { dash: 'dotted' });
+    const t = S.state.shapes[0];
+    return { applied: applied === undefined ? 'none' : applied, dash: t.dash, has: 'byLayer' in t };
+  });
+  check('レイヤー様式: 準拠OFFの選択へ適用で文字の byLayer が外れレイヤー線種変更に追従しない',
+    lsTextOff.applied === 'none' && lsTextOff.dash === 'dashed' && lsTextOff.has === false, JSON.stringify(lsTextOff));
+  // 5. レイヤー様式変更の undo は様式だけを戻し、アクティブレイヤーは変えない。5 桁の16進色は拒否する
+  await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }], shapes: [] });
+  const lsUndoActive = await lsp.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.layerAPI.render();
+    document.querySelector('#layerList .ldot[aria-label="Bをアクティブにする"]').click();
+    const changed = S.layerAPI.setStyle('L2', { stroke: '#00ff00' });
+    S.undo();
+    const bad = S.layerAPI.setStyle('L1', { stroke: '#12345' });
+    return { changed, active: S.state.activeLayer, stroke: S.state.layers[1].stroke, bad, l1: S.state.layers[0].stroke };
+  });
+  check('レイヤー様式: 様式変更の undo はアクティブレイヤーを変えず、5桁の16進色は拒否される',
+    JSON.stringify(lsUndoActive) === JSON.stringify({ changed: true, active: 'L2', stroke: '#000000', bad: false, l1: '#000000' }), JSON.stringify(lsUndoActive));
+  const lsWidth = await lsp.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = strokeWidth => S.loadJSON({ ...j, layers: [{ id: 'L1', name: 'A', strokeWidth }], shapes: [] });
+    const width = () => S.state.layers[0].strokeWidth;
+    const invalid = [false, true, '', '   ', [5], { toString: null }, {}, null, NaN, Infinity, 'Infinity', '5mm'].map(value => {
+      load(3);
+      const changed = S.layerAPI.setStyle('L1', { strokeWidth: value });
+      const kept = width(), undone = S.undo();
+      load(JSON.parse(JSON.stringify(value)));
+      return { changed, kept, undone, loaded: width() };
+    });
+    load(3);
+    const valid = [' 5 ', -2, ' 5000 '].map(value => [S.layerAPI.setStyle('L1', { strokeWidth: value }), width()]);
+    return { invalid, valid };
+  });
+  check('レイヤー様式: 不正な線幅は履歴を積まず、JSON読込では既定値になる',
+    lsWidth.invalid.every(v => v.changed === false && v.kept === 3 && v.undone === false && v.loaded === 2) &&
+    JSON.stringify(lsWidth.valid) === '[[true,5],[true,0.1],[true,1000]]', JSON.stringify(lsWidth));
+  await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [] });
+  const lsDim = await lsp.evaluate(() => {
+    const S = window.SimpleCAD;
+    const dxf = [
+      [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'],
+      [0, 'LAYER'], [2, 'DIMS'], [70, 0], [62, 1], [6, 'DASHED'], [370, 150], [0, 'ENDTAB'], [0, 'ENDSEC'],
+      [0, 'SECTION'], [2, 'BLOCKS'], [0, 'BLOCK'], [2, '*D1'], [10, 0], [20, 0],
+      [0, 'DIMENSION'], [8, '0'], [70, 1], [13, 0], [23, 10], [14, 5], [24, 10], [0, 'ENDBLK'], [0, 'ENDSEC'],
+      [0, 'SECTION'], [2, 'ENTITIES'],
+      [0, 'DIMENSION'], [8, 'DIMS'], [70, 1], [13, 0], [23, 0], [14, 5], [24, 0],
+      [0, 'DIMENSION'], [8, 'DIMS'], [2, '*D1'], [70, 33], [0, 'ENDSEC'], [0, 'EOF'],
+    ].flat().join('\n');
+    const added = S.importVector(dxf, 'dxf');
+    const layer = S.state.layers.find(l => l.name === 'DIMS');
+    const styles = () => S.state.shapes.map(s => [s.type, s.layer === layer?.id, s.stroke, s.strokeWidth, s.dash, s.byLayer ?? 0]);
+    const before = styles();
+    const changed = S.layerAPI.setStyle(layer?.id, { stroke: '#0000ff', strokeWidth: 4, dash: 'dotted' });
+    return { added, before, changed, after: styles() };
+  });
+  check('レイヤー様式: DXF直下の寸法は準拠し、匿名ブロック内の寸法は明示様式を保つ',
+    JSON.stringify(lsDim) === JSON.stringify({ added: 2,
+      before: [['dim', true, '#ff0000', 1.5, 'dashed', 7], ['dim', true, '#ff0000', 1.5, 'dashed', 0]], changed: true,
+      after: [['dim', true, '#0000ff', 4, 'dotted', 7], ['dim', true, '#ff0000', 1.5, 'dashed', 0]] }), JSON.stringify(lsDim));
+  const lsFallbackDim = async (type, points) => {
+    await lsLoad({ layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [] });
+    return lsp.evaluate(({ type, points }) => {
+      const S = window.SimpleCAD;
+      const dxf = [
+        [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'],
+        [0, 'LAYER'], [2, 'DIMS'], [70, 0], [62, 1], [6, 'DASHED'], [370, 150], [0, 'ENDTAB'], [0, 'ENDSEC'],
+        [0, 'SECTION'], [2, 'ENTITIES'], [0, 'DIMENSION'], [8, 'DIMS'], [70, type], ...points, [0, 'ENDSEC'], [0, 'EOF'],
+      ].flat().join('\n');
+      S.importVector(dxf, 'dxf');
+      const layer = S.state.layers.find(l => l.name === 'DIMS');
+      return S.state.shapes.map(s => [s.type, s.layer === layer?.id, s.stroke, s.strokeWidth, s.dash, s.byLayer ?? 0]);
+    }, { type, points });
+  };
+  const lsAngularDim = await lsFallbackDim(5, [[13, 50], [23, 0], [14, 30], [24, 20], [15, 30], [25, 0]]);
+  check('レイヤー様式: 匿名ブロックのないDXF角度寸法はレイヤー様式に準拠する',
+    JSON.stringify(lsAngularDim) === JSON.stringify([['angle', true, '#ff0000', 1.5, 'dashed', 7]]), JSON.stringify(lsAngularDim));
+  const lsOrdinateDim = await lsFallbackDim(6, [[13, 10], [23, 20], [14, 16], [24, 28]]);
+  check('レイヤー様式: 匿名ブロックのないDXF座標寸法は引出線と文字がレイヤー様式に準拠する',
+    JSON.stringify(lsOrdinateDim) === JSON.stringify([
+      ['line', true, '#ff0000', 1.5, 'dashed', 7], ['text', true, '#ff0000', 1.5, 'dashed', 7],
+    ]), JSON.stringify(lsOrdinateDim));
+  const lsMobile = await page.context().browser().newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await lsMobile.goto(page.url());
+  await lsMobile.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.loadJSON === 'function', null, { timeout: 5000 });
+  await lsMobile.evaluate(() => document.getElementById('btnLayers').click());
+  const lsShift = lsMobile.locator('#modS'), lsWidthInput = lsMobile.locator('#layerList .lwid');
+  const lsCommitWidth = async (taps, width) => {
+    for (let i = 0; i < taps; i++) await lsShift.tap();
+    const armed = await lsShift.getAttribute('aria-pressed');
+    await lsWidthInput.fill(width);
+    await lsWidthInput.press('Tab');
+    const after = await lsShift.evaluate(el => [el.getAttribute('aria-pressed'), el.classList.contains('lock')]);
+    const committed = await lsMobile.evaluate(() => window.SimpleCAD.state.layers[0].strokeWidth);
+    return [armed, ...after, committed];
+  };
+  const lsLatchOnce = await lsCommitWidth(1, '3');
+  await lsMobile.evaluate(() => window.SimpleCAD.undo());
+  const lsLatchLocked = await lsCommitWidth(2, '4');
+  const lsLatchStates = [lsLatchOnce, lsLatchLocked];
+  check('レイヤー様式: 390pxで線幅を確定すると1回押しの⇧が解除され固定は保たれる',
+    JSON.stringify(lsLatchStates) === '[["true","false",false,3],["true","true",true,4]]', JSON.stringify(lsLatchStates));
+  await lsMobile.close();
+  await lsp.close();
+}
+// --- サンプル図面・初回案内 ---
+{
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+  const sampleIds = await page.evaluate(() => window.SimpleCAD.sampleAPI.ids());
+  await page.click('#btnSamples');
+  const dlgInfo = await page.evaluate(() => ({
+    open: getComputedStyle(document.getElementById('samplesDlg')).display !== 'none',
+    items: document.querySelectorAll('#samplesList button[data-sample]').length,
+    dataIds: [...document.querySelectorAll('#samplesList button[data-sample]')].map(b => b.dataset.sample),
+  }));
+  check('サンプル/「サンプル」ボタンで選択画面が開き3件以上の見本が並ぶ',
+    dlgInfo.open && dlgInfo.items >= 3 && sampleIds.length >= 3 && dlgInfo.dataIds.every(i => sampleIds.includes(i)), JSON.stringify(dlgInfo));
+  await page.keyboard.press('Escape');
+  check('サンプル/選択画面はEscapeで閉じる',
+    await page.evaluate(() => getComputedStyle(document.getElementById('samplesDlg')).display === 'none'));
+
+  // 未保存図形あり: 確認 → キャンセルで不変
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.addShape({ type: 'rect', x: 0, y: 0, w: 50, h: 30, stroke: '#000', strokeWidth: 2, fill: null }); });
+  const smBefore = JSON.stringify(await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes));
+  const smCancel = await page.evaluate(() => {
+    const orig = window.confirm; let asked = 0;
+    window.confirm = () => { asked++; return false; };
+    const r = window.SimpleCAD.sampleAPI.open('floor');
+    window.confirm = orig;
+    return { r, asked, shapes: JSON.stringify(window.SimpleCAD.dumpJSON().shapes) };
+  });
+  check('サンプル/未保存図形があると確認が出て、キャンセルすると図面は変わらない',
+    smCancel.asked === 1 && smCancel.r === false && smCancel.shapes === smBefore, JSON.stringify({ a: smCancel.asked, r: smCancel.r }));
+
+  // 承認 → 1回の取り消しで戻る・画面フィット・自動保存
+  await page.evaluate(() => { try { localStorage.removeItem('simplecad.autosave.v1'); } catch (e) {} });
+  const smOk = await page.evaluate(() => {
+    const orig = window.confirm; window.confirm = () => true;
+    const before = window.SimpleCAD.state.view.scale;
+    const r = window.SimpleCAD.sampleAPI.open('floor');
+    window.confirm = orig;
+    const after = window.SimpleCAD.dumpJSON();
+    return { r, n: after.shapes.length, scaleChanged: window.SimpleCAD.state.view.scale !== before, scale: window.SimpleCAD.state.view.scale };
+  });
+  const smExpect = await page.evaluate(() => window.SimpleCAD.sampleAPI.data('floor').shapes.length);
+  check('サンプル/承認すると読み込まれ画面に収まる(フィット)', smOk.r === true && smOk.n === smExpect && smOk.scaleChanged && smOk.scale < 2, JSON.stringify(smOk));
+  await page.evaluate(() => window.SimpleCAD.undo());
+  check('サンプル/読み込みは1回の取り消しで元の図面に戻る',
+    JSON.stringify(await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes)) === smBefore);
+  await page.evaluate(() => window.SimpleCAD.redo());
+  const smSaved = await page.waitForFunction(n => {
+    try { const o = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || 'null'); return !!o && o.shapes.length === n; } catch (e) { return false; }
+  }, smExpect, { timeout: 8000 }).then(() => true, () => false);
+  check('サンプル/読み込み後に自動保存が走る', smSaved);
+
+  // sanitizer 不変 + レイヤー様式
+  const smSan = await page.evaluate(() => {
+    const out = {};
+    const orig = window.confirm; window.confirm = () => true;
+    for (const id of window.SimpleCAD.sampleAPI.ids()) {
+      const def = window.SimpleCAD.sampleAPI.data(id);
+      window.SimpleCAD.sampleAPI.open(id);
+      const d = window.SimpleCAD.dumpJSON();
+      out[id] = { shapes: [def.shapes.length, d.shapes.length], layers: [def.layers.length, d.layers.length],
+        byLayer: d.shapes.filter(s => s.byLayer === 7).length,
+        styles: new Set(d.layers.map(l => `${l.stroke}|${l.strokeWidth}|${l.dash}`)).size };
+    }
+    window.confirm = orig;
+    return out;
+  });
+  check('サンプル/全見本がsanitizerを通って図形数・レイヤー数が変わらない',
+    Object.values(smSan).every(v => v.shapes[0] === v.shapes[1] && v.layers[0] === v.layers[1] && v.shapes[0] > 0), JSON.stringify(smSan));
+  check('サンプル/間取り図は複数レイヤーの異なる様式とbyLayer:7の図形を持つ',
+    smSan.floor.layers[1] >= 4 && smSan.floor.styles === smSan.floor.layers[1] && smSan.floor.byLayer >= 8, JSON.stringify(smSan.floor));
+
+  // 書き出し
+  const smExp = await page.evaluate(async () => {
+    const out = {}; const orig = window.confirm; window.confirm = () => true;
+    for (const id of window.SimpleCAD.sampleAPI.ids()) {
+      window.SimpleCAD.sampleAPI.open(id);
+      try {
+        const svg = window.SimpleCAD.buildSVGString(), dxf = window.SimpleCAD.buildDXF();
+        const pdf = await window.SimpleCAD.buildPDFBlob();
+        out[id] = [svg.includes('<svg'), dxf.includes('ENTITIES') && dxf.includes('EOF'), pdf && pdf.size > 200];
+      } catch (e) { out[id] = String(e); }
+    }
+    window.confirm = orig;
+    return out;
+  });
+  check('サンプル/全見本がSVG・DXF・PDFへエラーなく書き出せる',
+    Object.values(smExp).length >= 3 && Object.values(smExp).every(v => Array.isArray(v) && v.every(Boolean)), JSON.stringify(smExp));
+  await page.evaluate(() => window.SimpleCAD.clearAll());
+
+  // 初回案内(新規プロファイル)
+  const obOpen = async (setup) => {
+    const p = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    if (setup) await p.addInitScript(setup);
+    await p.goto(url);
+    await p.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+    await p.waitForTimeout(150);
+    return p;
+  };
+  const obVisible = p => p.evaluate(() => window.SimpleCAD.onboardAPI.visible());
+  const ob1 = await obOpen();
+  const obInfo = await ob1.evaluate(() => {
+    const el = document.getElementById('onboard');
+    return { vis: window.SimpleCAD.onboardAPI.visible(), role: el.getAttribute('role'), label: el.getAttribute('aria-label'),
+      tips: el.querySelectorAll('li').length, btns: [...el.querySelectorAll('button')].map(b => b.textContent.trim()), modal: el.getAttribute('aria-modal') };
+  });
+  check('初回案内/初回訪問で小さな案内が出る(role・aria-label・3〜4項目・2ボタン)',
+    obInfo.vis && obInfo.role === 'region' && !!obInfo.label && obInfo.tips >= 3 && obInfo.tips <= 4 &&
+    obInfo.btns.includes('サンプルを開く') && obInfo.btns.includes('閉じる') && !obInfo.modal, JSON.stringify(obInfo));
+  check('初回案内/案内はモーダルではなく作図ショートカットを妨げない',
+    await ob1.evaluate(async () => { document.getElementById('cv').focus(); return true; }) &&
+    (await (async () => { await ob1.keyboard.press('l'); return ob1.evaluate(() => window.SimpleCAD.state.tool === 'line'); })()));
+  await ob1.focus('#onboardClose');
+  await ob1.keyboard.press('Escape');
+  const obAfter = await ob1.evaluate(() => ({ vis: window.SimpleCAD.onboardAPI.visible(), flag: localStorage.getItem('simplecad.onboarding.v1') }));
+  check('初回案内/Escapeで閉じてフラグが保存される', !obAfter.vis && obAfter.flag === '1', JSON.stringify(obAfter));
+  await ob1.keyboard.press('Escape');
+  await ob1.evaluate(() => document.getElementById('cv').focus());
+  await ob1.keyboard.press('v'); await ob1.keyboard.press('l');
+  check('初回案内/閉じた後もisModalOpen依存のショートカットが動く',
+    await ob1.evaluate(() => window.SimpleCAD.state.tool === 'line'));
+  await ob1.reload();
+  await ob1.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await ob1.waitForTimeout(150);
+  check('初回案内/閉じた後の再訪では出ない', !(await obVisible(ob1)));
+  await ob1.close();
+
+  const ob2 = await obOpen();
+  await ob2.evaluate(() => { window.SimpleCAD.addShape({ type: 'rect', x: 0, y: 0, w: 50, h: 30, stroke: '#000', strokeWidth: 2, fill: null }); window.SimpleCAD.saveNow(); localStorage.removeItem('simplecad.onboarding.v1'); });
+  await ob2.reload();
+  await ob2.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await ob2.waitForTimeout(150);
+  check('初回案内/自動保存の図面がある時は出ない', !(await obVisible(ob2)) && await ob2.evaluate(() => window.SimpleCAD.shapeCount() === 1));
+  await ob2.close();
+
+  const ob3 = await obOpen();
+  const obExport = await ob3.evaluate(() => {
+    const svg = window.SimpleCAD.buildSVGString(), dxf = window.SimpleCAD.buildDXF();
+    return { vis: window.SimpleCAD.onboardAPI.visible(), leak: /onboard|はじめに|サンプルを開く/.test(svg + dxf), print: /@media print\{[^}]*#onboard/.test(document.documentElement.outerHTML) || /@media print \{ #onboard/.test(document.documentElement.outerHTML) };
+  });
+  check('初回案内/案内は書き出し(SVG・DXF)に混ざらず印刷でも隠す', obExport.vis && !obExport.leak && obExport.print, JSON.stringify(obExport));
+  await ob3.click('#onboardSamples');
+  check('初回案内/「サンプルを開く」で見本の選択画面が開く',
+    await ob3.evaluate(() => getComputedStyle(document.getElementById('samplesDlg')).display !== 'none'));
+  await ob3.click('#samplesList button[data-sample="flange"]');
+  const obSample = await ob3.evaluate(() => ({ n: window.SimpleCAD.shapeCount(), vis: window.SimpleCAD.onboardAPI.visible(), flag: localStorage.getItem('simplecad.onboarding.v1'),
+    dlg: getComputedStyle(document.getElementById('samplesDlg')).display }));
+  check('初回案内/見本を開くと案内と選択画面が閉じフラグが立つ', obSample.n > 5 && !obSample.vis && obSample.flag === '1' && obSample.dlg === 'none', JSON.stringify(obSample));
+  await ob3.click('#btnHelp');
+  await ob3.click('#helpOnboard');
+  check('初回案内/ヘルプから案内を再表示できる',
+    await ob3.evaluate(() => window.SimpleCAD.onboardAPI.visible() && getComputedStyle(document.getElementById('help')).display === 'none'));
+  await ob3.close();
+}
+// --- サンプル・初回案内: レビュー指摘の回帰 ---
+{
+  let rp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await rp.goto(url);
+  await rp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const askOpen = (id, answer) => rp.evaluate(({ id, answer }) => {
+    const orig = window.confirm; let asked = 0;
+    window.confirm = () => { asked++; return answer; };
+    const r = window.SimpleCAD.sampleAPI.open(id);
+    window.confirm = orig;
+    return { asked, r, layers: JSON.stringify(window.SimpleCAD.dumpJSON().layers), shapes: window.SimpleCAD.shapeCount() };
+  }, { id, answer });
+  // L1 の線色だけ変更した空の図面
+  await rp.evaluate(() => { window.SimpleCAD.clearAll(); const d = window.SimpleCAD.dumpJSON(); d.layers[0].stroke = '#ff0000'; window.SimpleCAD.loadJSON(d); });
+  const rvStroke = await askOpen('floor', false);
+  check('サンプル/空でもレイヤー様式を変えた図面は上書き前に確認し、キャンセルで不変',
+    rvStroke.asked === 1 && rvStroke.r === false && JSON.parse(rvStroke.layers)[0].stroke === '#ff0000' && rvStroke.shapes === 0, JSON.stringify(rvStroke));
+  // 描画設定だけ変更
+  await rp.evaluate(() => { window.SimpleCAD.clearAll(); const d = window.SimpleCAD.dumpJSON(); d.grid.show = false; d.grid.step = 50; window.SimpleCAD.loadJSON(d); });
+  const rvGrid = await askOpen('floor', false);
+  check('サンプル/空でも描画設定を変えた図面は上書き前に確認する', rvGrid.asked === 1 && rvGrid.r === false && rvGrid.shapes === 0, JSON.stringify(rvGrid));
+  // 取り消し可能な操作が残っている
+  await rp.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.addShape({ type: 'rect', x: 0, y: 0, w: 5, h: 5, stroke: '#000', strokeWidth: 2, fill: null }); window.SimpleCAD.undo(); });
+  const rvHist = await askOpen('floor', false);
+  check('サンプル/取り消し履歴が残る空の図面でも上書き前に確認する', rvHist.asked === 1 && rvHist.r === false && rvHist.shapes === 0, JSON.stringify(rvHist));
+  // ビューのみ変更: 確認なし・取り消しでビューが戻る
+  await rp.close();
+  rp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await rp.goto(url);
+  await rp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  await rp.evaluate(() => { window.SimpleCAD.state.view = { scale: 7, offsetX: 11, offsetY: 13 }; });
+  const rvView = await askOpen('floor', false);
+  await rp.evaluate(() => window.SimpleCAD.undo());
+  const rvViewBack = await rp.evaluate(() => ({ v: window.SimpleCAD.state.view, n: window.SimpleCAD.shapeCount() }));
+  check('サンプル/ビューだけ変えた空の図面は確認なしで開き、取り消しでビューも戻る',
+    rvView.asked === 0 && rvView.r === true && rvViewBack.n === 0 && rvViewBack.v.scale === 7 && rvViewBack.v.offsetX === 11 && rvViewBack.v.offsetY === 13, JSON.stringify({ rvView: rvView.asked, rvViewBack }));
+  await rp.close();
+
+  // 最初の作図を取り消し、やり直し履歴だけを残す
+  rp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await rp.goto(url);
+  await rp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const redoBefore = await rp.evaluate(() => {
+    const cad = window.SimpleCAD;
+    cad.addShape({ type: 'rect', x: 0, y: 0, w: 50, h: 30, stroke: '#000', strokeWidth: 2, fill: null });
+    const shapes = JSON.stringify(cad.dumpJSON().shapes);
+    cad.undo();
+    return { shapes, redoOnly: cad.shapeCount() === 0 && document.getElementById('btnUndo').disabled && !document.getElementById('btnRedo').disabled };
+  });
+  const redoCancel = await askOpen('floor', false);
+  const redoAfter = await rp.evaluate(() => {
+    const cad = window.SimpleCAD;
+    const restored = cad.redo();
+    return { restored, shapes: JSON.stringify(cad.dumpJSON().shapes) };
+  });
+  check('サンプル/やり直し履歴だけでも確認し、キャンセル後に矩形をやり直せる',
+    redoBefore.redoOnly && redoCancel.asked === 1 && redoCancel.r === false && redoCancel.shapes === 0 &&
+    redoAfter.restored && redoAfter.shapes === redoBefore.shapes,
+    JSON.stringify({ redoOnly: redoBefore.redoOnly, asked: redoCancel.asked, opened: redoCancel.r, restored: redoAfter.restored }));
+  await rp.close();
+
+  // Array.prototype.map 破壊後も開ける
+  const hp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await hp.goto(url);
+  await hp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const hard = await hp.evaluate(() => {
+    const keep = ['map', 'filter', 'forEach', 'includes', 'find'].map(k => [k, Array.prototype[k]]);
+    for (const [k] of keep) Array.prototype[k] = undefined;
+    let out;
+    try { out = { ok: window.SimpleCAD.sampleAPI.open('floor'), n: window.SimpleCAD.shapeCount() }; } catch (e) { out = { err: String(e) }; }
+    for (const [k, f] of keep) Array.prototype[k] = f;
+    return out;
+  });
+  check('サンプル/Array.prototype の主要メソッドを潰しても見本を開ける', hard.ok === true && hard.n > 5, JSON.stringify(hard));
+  await hp.close();
+
+  // 壊れた自動保存・例外を投げる storage では案内を出さない
+  const cp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await cp.goto(url);
+  await cp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await cp.evaluate(() => { localStorage.setItem('simplecad.autosave.v1', '{'); localStorage.removeItem('simplecad.onboarding.v1'); });
+  await cp.reload();
+  await cp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await cp.waitForTimeout(150);
+  check('初回案内/壊れた自動保存がある再訪では案内を出さない', !(await cp.evaluate(() => window.SimpleCAD.onboardAPI.visible())));
+  await cp.reload();
+  await cp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  const corruptRevisit = await cp.evaluate(() => ({
+    visible: window.SimpleCAD.onboardAPI.visible(),
+    primary: localStorage.getItem('simplecad.autosave.v1'),
+    quarantine: localStorage.getItem('simplecad.autosave.corrupt.v1') !== null,
+    dismissed: localStorage.getItem('simplecad.onboarding.v1'),
+  }));
+  check('初回案内/隔離した自動保存だけが残る次回起動でも案内を出さない',
+    corruptRevisit.quarantine && corruptRevisit.primary === null && corruptRevisit.dismissed === null && !corruptRevisit.visible,
+    JSON.stringify(corruptRevisit));
+  await cp.close();
+
+  // 空文字でも図面やバックアップの保存キーが存在すれば再訪とみなす
+  const remainingSaveKeys = [
+    'simplecad.autosave.meta.v1',
+    'simplecad.autosave.backup.v1', 'simplecad.autosave.backup.meta.v1',
+    'simplecad.autosave.backup.2.v1', 'simplecad.autosave.backup.2.meta.v1',
+    'simplecad.autosave.backup.3.v1', 'simplecad.autosave.backup.3.meta.v1',
+  ];
+  const visibleWithSaveKeys = [];
+  for (const key of remainingSaveKeys) {
+    const persisted = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    await persisted.addInitScript(key => localStorage.setItem(key, ''), key);
+    await persisted.goto(url);
+    await persisted.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+    if (await persisted.evaluate(() => window.SimpleCAD.onboardAPI.visible())) visibleWithSaveKeys.push(key);
+    await persisted.close();
+  }
+  check('初回案内/自動保存のメタデータや各世代のバックアップだけが残る再訪でも案内を出さない',
+    visibleWithSaveKeys.length === 0, JSON.stringify(visibleWithSaveKeys));
+
+  const tp = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await tp.addInitScript(() => { Storage.prototype.getItem = () => { throw new Error('ls get'); }; });
+  await tp.goto(url);
+  await tp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.onboardAPI, null, { timeout: 5000 });
+  await tp.waitForTimeout(150);
+  check('初回案内/storageが例外を投げる環境では案内を出さない', !(await tp.evaluate(() => window.SimpleCAD.onboardAPI.visible())));
+  await tp.close();
+
+  // 横向きスマホでも間取り図が寸法線まで収まる
+  const mp = await browser.newPage({ viewport: { width: 667, height: 375 } });
+  await mp.goto(url);
+  await mp.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const fit = await mp.evaluate(() => {
+    window.SimpleCAD.sampleAPI.open('floor');
+    const v = window.SimpleCAD.state.view, r = document.getElementById('cv').getBoundingClientRect();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const s of window.SimpleCAD.state.shapes) {
+      if (s.type !== 'dim') continue;
+      for (const [x, y] of [[s.x1, s.y1], [s.x2, s.y2]]) { x0 = Math.min(x0, x * v.scale + v.offsetX); x1 = Math.max(x1, x * v.scale + v.offsetX); y0 = Math.min(y0, y * v.scale + v.offsetY); y1 = Math.max(y1, y * v.scale + v.offsetY); }
+    }
+    return { x0, x1, y0, y1, w: r.width, h: r.height, scale: v.scale };
+  });
+  check('サンプル/667x375でも間取り図の寸法線が画面内に収まる',
+    fit.x0 >= 10 && fit.y0 >= 10 && fit.x1 <= fit.w - 10 && fit.y1 <= fit.h - 10, JSON.stringify(fit));
+  await mp.close();
+
+  // 開いた直後(取り消し・やり直しの前)に自動保存へ反映される
+  const ap = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await ap.goto(url);
+  await ap.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.sampleAPI, null, { timeout: 5000 });
+  const apN = await ap.evaluate(() => { window.SimpleCAD.sampleAPI.open('net'); return window.SimpleCAD.shapeCount(); });
+  const apSaved = await ap.waitForFunction(n => { try { const o = JSON.parse(localStorage.getItem('simplecad.autosave.v1') || 'null'); return !!o && o.shapes.length === n; } catch (e) { return false; } }, apN, { timeout: 8000 }).then(() => true, () => false);
+  check('サンプル/開いた直後(取り消し前)に自動保存へ反映される', apSaved);
+  await ap.close();
+}
+// DXF書き出し: 非実線のポリラインは plinegen(70 のビット128)で頂点をまたいで線種を連続させる
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.buildDXF, null, { timeout: 5000 });
+  const pgFlags = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const pl = (id, o) => ({ id, type: 'polyline', points: [{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 20 }], closed: false, stroke: '#000000', strokeWidth: 1, fill: null, dash: 'solid', layer: 'L1', ...o });
+    const flagsOf = shape => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 10, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false, stroke: '#000000', strokeWidth: 1, dash: 'dashdot' }],
+        shapes: [shape] });
+      const lines = S.buildDXF().split(/\r?\n/), out = [];
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (lines[i].trim() !== 'LWPOLYLINE') continue;
+        for (let k = i + 1; k < lines.length - 1; k += 2) {
+          if (lines[k].trim() === '0') break;
+          if (lines[k].trim() === '70') { out[out.length] = Number(lines[k + 1]); break; }
+        }
+      }
+      return out;
+    };
+    const rt = (() => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 10, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [pl('r1', { closed: true, dash: 'dashed' })] });
+      const dxf = S.buildDXF();
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 1, nextLayerId: 2, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [] });
+      S.importVector(dxf, 'dxf');
+      const sh = S.state.shapes[0];
+      return sh ? { type: sh.type, closed: sh.closed, dash: sh.dash } : null;
+    })();
+    return {
+      dashedOpen: flagsOf(pl('a1', { dash: 'dashed' })),
+      dashdotClosed: flagsOf(pl('a2', { dash: 'dashdot', closed: true })),
+      dashdotRect: flagsOf({ id: 'a2r', type: 'rect', x: 0, y: 0, w: 10, h: 5, stroke: '#000000', strokeWidth: 1, fill: null, dash: 'dashdot', layer: 'L1' }),
+      solidOpen: flagsOf(pl('a3', {})),
+      solidClosed: flagsOf(pl('a3c', { closed: true })),
+      byLayer: flagsOf(pl('a5', { layer: 'L2', byLayer: 4, dash: 'dashdot' })),
+      byLayerSolidLayer: flagsOf(pl('a5s', { layer: 'L1', byLayer: 4, dash: 'solid' })),
+      rt,
+    };
+  });
+  check('DXF書出/破線の開いたポリラインは70=128(plinegen)', JSON.stringify(pgFlags.dashedOpen) === '[128]', JSON.stringify(pgFlags));
+  check('DXF書出/一点鎖線の閉じたポリゴンは70=129', JSON.stringify(pgFlags.dashdotClosed) === '[129]' && JSON.stringify(pgFlags.dashdotRect) === '[129]', JSON.stringify(pgFlags));
+  check('DXF書出/実線のポリラインは従来どおり開=0・閉=1', JSON.stringify(pgFlags.solidOpen) === '[0]' && JSON.stringify(pgFlags.solidClosed) === '[1]', JSON.stringify(pgFlags));
+  check('DXF書出/閉じた破線ポリラインの書出→読込で closed と dash が保たれる', !!pgFlags.rt && pgFlags.rt.closed === true && pgFlags.rt.dash === 'dashed', JSON.stringify(pgFlags.rt));
+  check('DXF書出/一点鎖線レイヤーのbyLayerポリラインは70にビット128が立つ(実線レイヤーでは立たない)',
+    pgFlags.byLayer.length === 1 && (pgFlags.byLayer[0] & 128) === 128 && pgFlags.byLayerSolidLayer.length === 1 && (pgFlags.byLayerSolidLayer[0] & 128) === 0, JSON.stringify(pgFlags));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.explode, null, { timeout: 5000 });
+  const xb = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const ST = { stroke: '#ff0000', strokeWidth: 3, dash: 'dashdot', dashOffset: 2, lineCap: 'square', lineJoin: 'miter', layer: 'L2', byLayer: 1 };
+    const load = (shapes) => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 4, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }, { id: 'L3', name: 'C', visible: true, locked: true }], shapes });
+      S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+    };
+    const segs = () => S.dumpJSON().shapes.filter(s => s.type === 'line').map(s => [s.x1, s.y1, s.x2, s.y2].map(v => Math.round(v * 1e6) / 1e6).join(','));
+    const ex = (shapes, ids) => { load(shapes); S.selectMany(ids); const src = S.dumpJSON().shapes, h0 = S.historyAPI.stats().undo; const r = S.editAPI.explode(); return { r, src, segs: segs(), shapes: S.dumpJSON().shapes, sel: Array.from(S.state.selection).sort(), dh: S.historyAPI.stats().undo - h0 }; };
+    const out = {};
+    out.open = ex([{ id: 'p1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }], closed: false, fill: '#00ff00', ...ST }], ['p1']);
+    out.closed = ex([{ id: 'p2', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }], closed: true, ...ST }], ['p2']);
+    out.rect = ex([{ id: 'r1', type: 'rect', x: 0, y: 0, w: 10, h: 4, fill: '#00ff00', ...ST }], ['r1']);
+    out.rot = ex([{ id: 'r2', type: 'rect', x: -5, y: -2, w: 10, h: 4, rot: Math.PI / 2, ...ST }], ['r2']);
+    out.group = ex([{ id: 'g1', type: 'circle', cx: 0, cy: 0, r: 5, group: 'G1', ...ST }, { id: 'g2', type: 'line', x1: 0, y1: 0, x2: 5, y2: 0, group: 'G1', ...ST }], ['g1', 'g2']);
+    out.none = ex([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 5, ...ST }, { id: 't1', type: 'text', x: 0, y: 0, text: 'a', ...ST }], ['c1', 't1']);
+    out.locked = ex([{ id: 'k1', type: 'rect', x: 0, y: 0, w: 10, h: 4, ...ST, layer: 'L3' }, { id: 'k2', type: 'rect', x: 0, y: 0, w: 10, h: 4, locked: true, ...ST }], ['k1', 'k2']);
+    // 取消でid込みで元に戻る
+    load([{ id: 'u1', type: 'rect', x: 0, y: 0, w: 10, h: 4, ...ST }, { id: 'u2', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 3, y: 3 }], ...ST }]);
+    const before = JSON.stringify(S.dumpJSON().shapes);
+    S.selectMany(['u1', 'u2']); const h0 = S.historyAPI.stats().undo; S.editAPI.explode();
+    const mid = S.dumpJSON().shapes; const dh = S.historyAPI.stats().undo - h0;
+    S.undo();
+    out.undo = { dh, n: mid.length, same: JSON.stringify(S.dumpJSON().shapes) === before };
+    // Array.prototypeを壊しても分解できる
+    load([{ id: 'h1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }, { x: 0, y: 5 }], closed: true, ...ST }]);
+    S.selectMany(['h1']);
+    const om = Array.prototype.map, of = Array.prototype.filter, op = Array.prototype.push;
+    let herr = '', hr = null;
+    try {
+      Array.prototype.map = function () { throw new Error('broken map'); };
+      Array.prototype.filter = function () { throw new Error('broken filter'); };
+      Array.prototype.push = function () { throw new Error('broken push'); };
+      hr = S.editAPI.explode();
+    } catch (e) { herr = String(e); } finally { Array.prototype.map = om; Array.prototype.filter = of; Array.prototype.push = op; }
+    out.hard = { hr, herr, segs: segs(), n: S.dumpJSON().shapes.length };
+    return out;
+  });
+  const lineSegs = (o) => o.segs.slice().sort().join(' | ');
+  const sel = (o) => o.shapes.filter(s => s.type === 'line').map(s => s.id);
+  check('分解/開いた連線(3点)は2本の線になり1回の履歴、新しい線が選択される',
+    xb.open.r === true && xb.open.shapes.length === 2 && lineSegs(xb.open) === '0,0,10,0 | 10,0,10,5' && xb.open.dh === 1, JSON.stringify(xb.open));
+  check('分解/閉じた連線(3点)は閉じ辺を含む3本の線になる', xb.closed.shapes.length === 3 && lineSegs(xb.closed) === '0,0,10,0 | 10,0,10,5 | 10,5,0,0', JSON.stringify(xb.closed.segs));
+  check('分解/矩形は4本の線になる', xb.rect.shapes.length === 4 && lineSegs(xb.rect) === '0,0,10,0 | 0,4,0,0 | 10,0,10,4 | 10,4,0,4', JSON.stringify(xb.rect.segs));
+  check('分解/回転した矩形は回転後の角で4本の線になる(rot=0)',
+    xb.rot.shapes.length === 4 && lineSegs(xb.rot) === '-2,-5,2,-5 | -2,5,-2,-5 | 2,-5,2,5 | 2,5,-2,5' && xb.rot.shapes.every(s => !s.rot), JSON.stringify(xb.rot.segs));
+  check('分解/新しい線はレイヤー・線色・線幅・線種・ByLayer・線種オフセット・線端・結合を保ち塗りは無し',
+    xb.open.src[0].fill === '#00ff00' && xb.open.shapes.every(s => s.type === 'line' && s.layer === 'L2' && s.stroke === xb.open.src[0].stroke && s.strokeWidth === 3 && s.dash === 'dashdot' && s.byLayer === 1 && s.dashOffset === 2 && s.lineCap === 'square' && s.lineJoin === 'miter' && !s.fill)
+    && xb.rect.shapes.every(s => !s.fill), JSON.stringify(xb.open.shapes));
+  check('分解/グループは1段解除され円・線はそのまま', xb.group.r === true && xb.group.dh === 1 && xb.group.shapes.length === 2
+    && xb.group.shapes.every(s => !s.group) && xb.group.shapes.some(s => s.id === 'g1' && s.type === 'circle') && xb.group.shapes.some(s => s.id === 'g2' && s.type === 'line'), JSON.stringify(xb.group));
+  check('分解/分解できる図形がなければ変更も履歴も無し', xb.none.r === false && xb.none.dh === 0 && xb.none.shapes.length === 2 && xb.none.shapes[0].id === 'c1', JSON.stringify(xb.none));
+  check('分解/ロックしたレイヤー・図形はそのまま', xb.locked.r === false && xb.locked.dh === 0 && xb.locked.shapes.length === 2 && xb.locked.shapes.every(s => s.type === 'rect'), JSON.stringify(xb.locked));
+  check('分解/取消1回で元の図形が同じidで戻る', xb.undo.dh === 1 && xb.undo.n === 5 && xb.undo.same, JSON.stringify(xb.undo));
+  check('分解/Array.prototypeのmap・filter・pushが壊れていても分解できる', xb.hard.hr === true && !xb.hard.herr && xb.hard.n === 4 && xb.hard.segs.length === 4, JSON.stringify(xb.hard));
+  check('分解/新しい線が選択される(矩形は4本)', JSON.stringify(xb.rect.sel) === JSON.stringify(sel(xb.rect).sort()) && xb.rect.sel.length === 4, JSON.stringify(xb.rect.sel));
+
+  const bk = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const ST = { stroke: '#ff0000', strokeWidth: 3, dash: 'dashed', layer: 'L1', lineCap: 'square' };
+    const load = (shapes) => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1', layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+      S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+    };
+    const br = (shapes, id, x, y) => { load(shapes); const h0 = S.historyAPI.stats().undo; const e = S.editAPI.breakAt(id, x, y); return { e, shapes: S.dumpJSON().shapes, dh: S.historyAPI.stats().undo - h0 }; };
+    return {
+      line: br([{ id: 'l1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }], 'l1', 30, 0),
+      poly: br([{ id: 'p1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], ...ST }], 'p1', 10, 4),
+      arc: br([{ id: 'a1', type: 'arc', cx: 0, cy: 0, r: 10, a0: 0, a1: Math.PI, ...ST }], 'a1', 0, 10),
+      circle: br([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 10, ...ST }], 'c1', 0, 10),
+      closed: br([{ id: 'q1', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }], closed: true, ...ST }], 'q1', 5, 0),
+      end: br([{ id: 'e1', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }], 'e1', 100, 0),
+      end2: br([{ id: 'e2', type: 'arc', cx: 0, cy: 0, r: 10, a0: 0, a1: Math.PI, ...ST }], 'e2', 10, 0),
+    };
+  });
+  const r6 = v => Math.round(v * 1e6) / 1e6;
+  const sameStyle = a => a.every(s => s.stroke === '#ff0000' && s.strokeWidth === 3 && s.dash === 'dashed' && s.layer === 'L1' && s.lineCap === 'square');
+  check('点で分割/線はクリック点で2本になり1回の履歴、元のidは残る',
+    bk.line.e === '' && bk.line.dh === 1 && bk.line.shapes.length === 2 && bk.line.shapes[0].id === 'l1'
+    && JSON.stringify(bk.line.shapes.map(s => [s.x1, s.y1, s.x2, s.y2].map(r6))) === '[[0,0,30,0],[30,0,100,0]]' && sameStyle(bk.line.shapes), JSON.stringify(bk.line));
+  check('点で分割/開いた連線は2本の連線になり分割点を両方に含む',
+    bk.poly.dh === 1 && bk.poly.shapes.length === 2 && bk.poly.shapes.every(s => s.type === 'polyline' && !s.closed)
+    && JSON.stringify(bk.poly.shapes.map(s => s.points.map(p => [r6(p.x), r6(p.y)]))) === '[[[0,0],[10,0],[10,4]],[[10,4],[10,10]]]' && sameStyle(bk.poly.shapes), JSON.stringify(bk.poly));
+  check('点で分割/円弧は同じ中心・半径の2つの円弧になる',
+    bk.arc.dh === 1 && bk.arc.shapes.length === 2 && bk.arc.shapes.every(s => s.type === 'arc' && s.cx === 0 && s.cy === 0 && s.r === 10)
+    && r6(bk.arc.shapes[0].a0) === 0 && r6(bk.arc.shapes[0].a1) === r6(Math.PI / 2) && r6(bk.arc.shapes[1].a0) === r6(Math.PI / 2) && r6(bk.arc.shapes[1].a1) === r6(Math.PI) && sameStyle(bk.arc.shapes), JSON.stringify(bk.arc));
+  check('点で分割/円はその点から全周の円弧1つになる',
+    bk.circle.dh === 1 && bk.circle.shapes.length === 1 && bk.circle.shapes[0].type === 'arc' && r6(bk.circle.shapes[0].a0) === r6(Math.PI / 2) && r6(bk.circle.shapes[0].a1 - bk.circle.shapes[0].a0) === r6(2 * Math.PI), JSON.stringify(bk.circle));
+  check('点で分割/閉じた連線はその点で始まり終わる開いた連線になる',
+    bk.closed.dh === 1 && bk.closed.shapes.length === 1 && bk.closed.shapes[0].closed === false
+    && JSON.stringify(bk.closed.shapes[0].points.map(p => [r6(p.x), r6(p.y)])) === '[[5,0],[10,0],[10,10],[0,0],[5,0]]', JSON.stringify(bk.closed));
+  check('点で分割/端点(1e-6mm以内)のクリックは何もしない',
+    bk.end.e !== '' && bk.end.dh === 0 && bk.end.shapes.length === 1 && bk.end2.e !== '' && bk.end2.dh === 0 && bk.end2.shapes.length === 1, JSON.stringify([bk.end, bk.end2]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.breakAt, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), ST = { stroke: '#000000', strokeWidth: 1, layer: 'L1' };
+    const load = (shapes, hidden) => {
+      S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 9000, nextLayerId: 3, activeLayer: 'L1',
+        layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: !hidden, locked: false }], shapes });
+      S.state.view = { scale: 2, offsetX: 0, offsetY: 0 };
+    };
+    const H = () => S.historyAPI.stats().undo, out = {};
+    // 1: 上限で失敗した分解は何も変えない
+    const fill = []; for (let i = 0; i < 4995; i++) fill[i] = { id: 'f' + i, type: 'line', x1: i, y1: 0, x2: i, y2: 1, ...ST };
+    load(fill.concat([{ id: 'r1', type: 'rect', x: 0, y: 0, w: 5, h: 5, ...ST }, { id: 'g1', type: 'line', x1: 0, y1: 0, x2: 1, y2: 1, group: 'G1', ...ST }, { id: 'g2', type: 'line', x1: 0, y1: 0, x2: 2, y2: 1, group: 'G1', ...ST }]));
+    S.selectMany(['r1', 'g1']);
+    const SN = () => { const d = S.dumpJSON(); return JSON.stringify([d.shapes, d.nextId]); };
+    let b = SN(), h = H(), r = S.editAPI.explode();
+    out.limit = { r, n: S.dumpJSON().shapes.length, same: SN() === b, dh: H() - h };
+    // 3: グループは解除のみ(1段)
+    load([{ id: 'r2', type: 'rect', x: 0, y: 0, w: 5, h: 5, group: 'G2', ...ST }, { id: 'l2', type: 'line', x1: 0, y1: 0, x2: 9, y2: 0, group: 'G2', ...ST }]);
+    S.selectMany(['r2', 'l2']); h = H(); r = S.editAPI.explode();
+    out.group = { r, dh: H() - h, shapes: S.dumpJSON().shapes.map(s => ({ id: s.id, type: s.type, group: s.group || null })) };
+    // 4: 円を2回分割すると2つの円弧(継ぎ目は動かない)
+    load([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 10, ...ST }]);
+    const e1 = S.editAPI.breakAt('c1', 10, 0); h = H(); const e2 = S.editAPI.breakAt('c1', 0, 10);
+    out.circle = { e1, e2, dh: H() - h, arcs: S.dumpJSON().shapes.map(s => ({ type: s.type, a0: Math.round(s.a0 * 1e6) / 1e6, sw: Math.round((s.a1 - s.a0) * 1e6) / 1e6 })) };
+    // 5: 頂点上限を超える分割は拒否
+    const pts = []; for (let i = 0; i < 5000; i++) pts[i] = { x: i, y: i % 2 };
+    load([{ id: 'p1', type: 'polyline', points: pts, closed: true, ...ST }]);
+    b = JSON.stringify(S.dumpJSON().shapes); h = H(); const e5 = S.editAPI.breakAt('p1', 0.5, 0.5);
+    out.vertex = { e5, n0: pts.length, nLoaded: JSON.parse(b)[0].points.length, same: JSON.stringify(S.dumpJSON().shapes) === b, dh: H() - h };
+    // 6: Array.prototype のmap・filter・pushが壊れていても点で分割できる
+    load([{ id: 'b1', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, ...ST }]);
+    h = H();
+    const om = Array.prototype.map, of = Array.prototype.filter, op = Array.prototype.push; let err = '', e6 = null;
+    try {
+      Array.prototype.map = function () { throw new Error('broken map'); };
+      Array.prototype.filter = function () { throw new Error('broken filter'); };
+      Array.prototype.push = function () { throw new Error('broken push'); };
+      e6 = S.editAPI.breakAt('b1', 5, 0);
+    } catch (e) { err = String(e); } finally { Array.prototype.map = om; Array.prototype.filter = of; Array.prototype.push = op; }
+    out.hard = { e6, err, dh: H() - h, lines: S.dumpJSON().shapes.map(s => [s.x1, s.x2]) };
+    return out;
+  });
+  check('分解(修正)/図形数の上限で失敗した分解は図形・グループ・nextId・履歴を一切変えない',
+    rv.limit.r === false && rv.limit.same && rv.limit.dh === 0 && rv.limit.n === 4998, JSON.stringify(rv.limit));
+  check('分解(修正)/グループは1段解除のみで矩形は同じidの矩形のまま',
+    rv.group.r === true && rv.group.dh === 1 && JSON.stringify(rv.group.shapes) === '[{"id":"r2","type":"rect","group":null},{"id":"l2","type":"line","group":null}]', JSON.stringify(rv.group));
+  check('点で分割(修正)/開いた円をもう一度分割すると2つの円弧になり最初の分割点は動かない',
+    rv.circle.e1 === '' && rv.circle.e2 === '' && rv.circle.dh === 1 && JSON.stringify(rv.circle.arcs) === JSON.stringify([{ type: 'arc', a0: 0, sw: Math.round(Math.PI / 2 * 1e6) / 1e6 }, { type: 'arc', a0: Math.round(Math.PI / 2 * 1e6) / 1e6, sw: Math.round(Math.PI * 1.5 * 1e6) / 1e6 }]), JSON.stringify(rv.circle));
+  check('点で分割(修正)/頂点数の上限を超える閉じた連線の分割は拒否し何も変えない',
+    rv.vertex.nLoaded === 5000 && typeof rv.vertex.e5 === 'string' && rv.vertex.e5 !== '' && rv.vertex.same && rv.vertex.dh === 0, JSON.stringify(rv.vertex));
+  check('点で分割(修正)/Array.prototypeのmap・filter・pushが壊れていても線を分割できる',
+    rv.hard.e6 === '' && !rv.hard.err && rv.hard.dh === 1 && JSON.stringify(rv.hard.lines) === '[[0,5],[5,10]]', JSON.stringify(rv.hard));
+  // 2: 非表示レイヤーの図形はShift+Xで分解しない
+  const hid = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 3, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: false }],
+      shapes: [{ id: 'h1', type: 'rect', x: 0, y: 0, w: 5, h: 5, layer: 'L2' }] });
+    S.select('h1'); S.state.layers[1].visible = false;
+    return { sel: Array.from(S.state.selection), before: JSON.stringify(S.dumpJSON().shapes), h: S.historyAPI.stats().undo };
+  });
+  await pg.keyboard.press('Shift+X');
+  const hid2 = await pg.evaluate(() => ({ after: JSON.stringify(window.SimpleCAD.dumpJSON().shapes), h: window.SimpleCAD.historyAPI.stats().undo, direct: window.SimpleCAD.editAPI.explode(), after2: JSON.stringify(window.SimpleCAD.dumpJSON().shapes) }));
+  check('分解(修正)/非表示レイヤーの図形はShift+X・APIとも分解しない',
+    hid.sel.length === 1 && hid2.after === hid.before && hid2.h === hid.h && hid2.direct === false && hid2.after2 === hid.before, JSON.stringify({ hid, hid2 }));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.breakAt, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    load([{ id: 'c1', type: 'circle', cx: 0, cy: 0, r: 1000000, layer: 'L1' }]);
+    const open = S.editAPI.breakAt('c1', 1000000, 0), h = S.historyAPI.stats().undo;
+    const split = S.editAPI.breakAt('c1', 1000000, -0.05);
+    const arc = { open, split, dh: S.historyAPI.stats().undo - h, shapes: S.dumpJSON().shapes };
+
+    load([
+      { id: 'r1', type: 'rect', x: 0, y: 0, w: 10, h: 10, layer: 'L1' },
+      { id: 'r2', type: 'rect', x: 1000000000, y: 0, w: 10, h: 10, layer: 'L1' },
+      { id: 'g1', type: 'line', x1: 0, y1: 0, x2: 0, y2: 5, group: 'G1', layer: 'L1' },
+    ]);
+    S.selectMany(['r1', 'r2', 'g1']);
+    const snapshot = () => {
+      const { shapes, nextId } = S.dumpJSON();
+      return JSON.stringify([shapes, nextId, Array.from(S.state.selection), S.historyAPI.stats()]);
+    };
+    const before = snapshot(), r = S.editAPI.explode();
+    const toast = document.getElementById('toast');
+    return { arc, rect: { r, same: snapshot() === before, toast: toast.textContent } };
+  });
+  const arcs = rv.arc.shapes;
+  check('点で分割/大半径の円弧は継ぎ目から0.05mmの位置で分割できる',
+    rv.arc.open === '' && rv.arc.split === '' && rv.arc.dh === 1 && arcs.length === 2
+    && arcs[0].type === 'arc' && arcs[1].type === 'arc' && arcs[0].a0 === 0 && arcs[0].a1 === arcs[1].a0
+    && Math.abs((arcs[1].a1 - arcs[1].a0) * arcs[1].r - 0.05) <= 1e-6, JSON.stringify(rv.arc));
+  check('分解/座標制限で矩形の辺がつぶれる場合は選択全体を変更しない',
+    rv.rect.r === false && rv.rect.same && rv.rect.toast === '座標制限により分解できません', JSON.stringify(rv.rect));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.breakAt, null, { timeout: 5000 });
+  const result = await pg.evaluate(() => {
+    const S = window.SimpleCAD, r = 1e6, angle = -5e-8;
+    S.loadJSON({ ...S.dumpJSON(), activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }],
+      shapes: [{ id: 'c', type: 'circle', cx: 0, cy: 0, r, layer: 'L1' }] });
+    const x = r * Math.cos(angle), y = r * Math.sin(angle);
+    const error = S.editAPI.breakAt('c', x, y), { shapes } = S.dumpJSON(), arc = shapes[0];
+    const distance = Math.hypot(arc.cx + arc.r * Math.cos(arc.a0) - x, arc.cy + arc.r * Math.sin(arc.a0) - y);
+    return { error, count: shapes.length, type: arc.type, distance };
+  });
+  check('点で分割/大半径の円を継ぎ目付近で開くと円弧の始点がクリックの投影から1e-6mm以内になる',
+    result.error === '' && result.count === 1 && result.type === 'arc' && result.distance <= 1e-6, JSON.stringify(result));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.polarArray, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 3, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: true, locked: true }], shapes });
+    const run = (shapes, ids, fn) => { load(shapes); S.selectMany(ids); const h = H(), r = fn(); return { r, dh: H() - h, shapes: S.dumpJSON().shapes, sel: Array.from(S.state.selection) }; };
+    const L = (id, x1, y1, x2, y2, extra) => ({ id, type: 'line', x1, y1, x2, y2, layer: 'L1', ...extra });
+    const out = {};
+    out.four = run([L('a', 10, 0, 20, 0)], ['a'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360, rotate: true }));
+    out.four.undo = (S.undo(), S.dumpJSON().shapes.length);
+    out.quarter = run([L('a', 10, 0, 20, 0)], ['a'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 3, angle: 90 }));
+    out.norot = run([{ id: 'r', type: 'rect', x: 10, y: 0, w: 4, h: 2, layer: 'L1' }], ['r'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360, rotate: false }));
+    out.arc = run([{ id: 'c', type: 'arc', cx: 10, cy: 0, r: 5, a0: 0, a1: Math.PI / 2, layer: 'L1' }], ['c'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360 }));
+    out.group = run([L('g1', 10, 0, 20, 0, { group: 'G1' }), L('g2', 10, 5, 20, 5, { group: 'G1' })], ['g1', 'g2'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 3, angle: 360 }));
+    out.locked = run([L('a', 10, 0, 20, 0), L('k', 10, 9, 20, 9, { layer: 'L2' })], ['a', 'k'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2, angle: 360 }));
+    const many = [];
+    for (let i = 0; i < 4999; i++) many[many.length] = L('m' + i, i, 0, i, 1);
+    const lim = run(many, ['m0', 'm1'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2, angle: 360 }));
+    out.limit = { r: lim.r, dh: lim.dh, n: lim.shapes.length };
+    out.bad = run([L('a', 10, 0, 20, 0)], ['a'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 1, angle: 360 }));
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const all = [L('l', 1, 2, 5, 2, { rot: 0.3 }), { id: 'p', type: 'polyline', points: [{ x: 1, y: 1 }, { x: 4, y: 2 }, { x: 3, y: 6 }], layer: 'L1' },
+      { id: 'r', type: 'rect', x: 1, y: 1, w: 4, h: 2, rot: 0.2, layer: 'L1' }, { id: 'c', type: 'circle', cx: 3, cy: 4, r: 2, layer: 'L1' },
+      { id: 'a', type: 'arc', cx: 3, cy: 4, r: 2, a0: 0, a1: 1, layer: 'L1' }, { id: 'e', type: 'ellipse', cx: 3, cy: 4, rx: 3, ry: 1, rot: 0.1, layer: 'L1' },
+      { id: 't', type: 'text', x: 2, y: 3, text: 'AB', fontSize: 8, layer: 'L1' }, { id: 'd', type: 'dim', x1: 1, y1: 8, x2: 6, y2: 8, layer: 'L1' },
+      { id: 'g', type: 'angle', vx: 0, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, layer: 'L1' }, { id: 'i', type: 'image', x: 1, y: 1, w: 3, h: 2, src: png, layer: 'L1' }];
+    const ty = run(all, ['l', 'p', 'r', 'c', 'a', 'e', 't', 'd', 'g', 'i'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2, angle: 360 }));
+    const ctr = s => S.transformAPI.shapeCenter(s);
+    out.types = { r: ty.r, types: ty.shapes.map(s => s.type).join(), src: ty.shapes.slice(0, 10), cp: ty.shapes.slice(10), ctr: ty.shapes.map(ctr) };
+    out.clamp = run([L('a', 999999990, 0, 1000000000, 0)], ['a'], () => S.editAPI.polarArray({ cx: -10, cy: 0, n: 8, angle: 360 }));
+    return out;
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  const ln = (s, x1, y1, x2, y2) => s && s.type === 'line' && near(s.x1, x1) && near(s.y1, y1) && near(s.x2, x2) && near(s.y2, y2);
+  const f = rv.four, fs = f.shapes;
+  check('円形配列/線を360°で4個: 複製3本が反時計回り90°ずつの正確な端点で作られ選択される',
+    f.r === '' && f.dh === 1 && fs.length === 4 && ln(fs[0], 10, 0, 20, 0) && ln(fs[1], 0, -10, 0, -20) && ln(fs[2], -10, 0, -20, 0) && ln(fs[3], 0, 10, 0, 20)
+    && f.sel.length === 3 && f.sel.indexOf('a') < 0, JSON.stringify(f));
+  check('円形配列/1回のUndoで全複製が消える', f.undo === 1, JSON.stringify(f.undo));
+  const q = rv.quarter.shapes, deg = s => Math.atan2(-s.y1, s.x1) * 180 / Math.PI;
+  check('円形配列/90°に3個は45°間隔(原本が1個目)',
+    rv.quarter.r === '' && q.length === 3 && near(deg(q[1]), 45) && near(deg(q[2]), 90) && near(Math.hypot(q[2].x2, q[2].y2), 20), JSON.stringify(q));
+  const nr = rv.norot.shapes;
+  check('円形配列/回転しない設定は向きを保ち外接中心だけ円周上へ移す',
+    rv.norot.r === '' && nr.length === 4 && near(nr[1].x, -1) && near(nr[1].y, -13) && nr[1].w === 4 && nr[1].h === 2 && !nr[1].rot
+    && near(nr[2].x, -14) && near(nr[2].y, -2) && !nr[3].rot, JSON.stringify(nr));
+  const ac = rv.arc.shapes[1];
+  check('円形配列/円弧は中心が回りa0/a1も同じ角度だけ回る',
+    rv.arc.r === '' && near(ac.cx, 0) && near(ac.cy, -10) && ac.r === 5 && near(ac.a0, 1.5 * Math.PI) && near(ac.a1, 2 * Math.PI), JSON.stringify(rv.arc.shapes));
+  const gs = rv.group.shapes, gid = gs.map(s => s.group);
+  check('円形配列/グループの各複製は新しい別グループになる',
+    rv.group.r === '' && gs.length === 6 && gid[0] === 'G1' && gid[1] === 'G1' && gid[2] === gid[3] && gid[4] === gid[5]
+    && gid[2] !== 'G1' && gid[4] !== 'G1' && gid[2] !== gid[4] && !!gid[2], JSON.stringify(gid));
+  check('円形配列/ロックレイヤーの図形は複製しない',
+    rv.locked.r === '' && rv.locked.shapes.length === 3 && rv.locked.shapes[2].layer === 'L1' && ln(rv.locked.shapes[2], -10, 0, -20, 0), JSON.stringify(rv.locked.shapes));
+  check('円形配列/図形数の上限を超える場合は何も変えずエラーを返す',
+    rv.limit.r.indexOf('上限') >= 0 && rv.limit.dh === 0 && rv.limit.n === 4999, JSON.stringify(rv.limit));
+  const ty = rv.types, sc = ty.ctr;
+  const lv = s => [[s.x1, s.y1], [s.x2, s.y2]].map(([x, y]) => { const cx = (s.x1 + s.x2) / 2, cy = (s.y1 + s.y2) / 2, k = Math.cos(s.rot || 0), n = Math.sin(s.rot || 0); return [cx + (x - cx) * k - (y - cy) * n, cy + (x - cx) * n + (y - cy) * k]; });
+  const l0 = lv(ty.src[0]), l1 = lv(ty.cp[0]);
+  const d = lv(ty.cp[7]);
+  check('円形配列/全種類(線・連線・矩形・円・円弧・楕円・文字・寸法・角度寸法・画像)を180°の位置へ複製できる',
+    ty.r === '' && ty.types === 'line,polyline,rect,circle,arc,ellipse,text,dim,angle,image,line,polyline,rect,circle,arc,ellipse,text,dim,angle,image'
+    && near(l1[0][0], -l0[0][0]) && near(l1[0][1], -l0[0][1]) && near(l1[1][0], -l0[1][0]) && near(ty.cp[0].rot, 0.3 - Math.PI)
+    && ty.cp[1].points.every((p, i) => near(p.x, -ty.src[1].points[i].x) && near(p.y, -ty.src[1].points[i].y))
+    && [2, 3, 4, 5, 6, 9].every(i => near(sc[10 + i].x, -sc[i].x) && near(sc[10 + i].y, -sc[i].y))
+    && near(ty.cp[2].rot, 0.2 - Math.PI) && near(ty.cp[5].rot, 0.1 - Math.PI) && near(ty.cp[6].rot, -Math.PI) && ty.cp[6].fontSize === 8
+    && near(d[0][0], -1) && near(d[0][1], -8) && near(d[1][0], -6) && near(d[1][1], -8) && near(ty.cp[7].rot, -Math.PI)
+    && near(ty.cp[8].x1, -5) && near(ty.cp[8].y2, 5), JSON.stringify(ty));
+  check('円形配列/不正な個数・座標制限に掛かる配置は変更しない',
+    rv.bad.r !== '' && rv.bad.dh === 0 && rv.bad.shapes.length === 1 && rv.clamp.r !== '' && rv.clamp.dh === 0 && rv.clamp.shapes.length === 1,
+    JSON.stringify([rv.bad.r, rv.clamp.r]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const run = (shapes, ids, o) => { load(shapes); S.selectMany(ids); const h = H(), r = S.editAPI.transform(o); return { r, dh: H() - h, shapes: S.dumpJSON().shapes, sel: Array.from(S.state.selection) }; };
+    const base = [
+      { id: 'l', type: 'line', x1: 1, y1: 1, x2: 3, y2: 1, strokeWidth: 2, layer: 'L1' },
+      { id: 'c', type: 'circle', cx: 2, cy: 2, r: 1, layer: 'L1' },
+      { id: 'r', type: 'rect', x: 1, y: 1, w: 2, h: 1, layer: 'L1' },
+      { id: 't', type: 'text', x: 1, y: 1, text: 'A', fontSize: 10, layer: 'L1' },
+    ];
+    const out = {};
+    out.scale = run(base, ['l', 'c', 'r', 't'], { x: 0, y: 0, scale: 2 });
+    out.scale.undo = (S.undo(), S.dumpJSON().shapes[0].x2);
+    out.rot = run([{ id: 'r', type: 'rect', x: 0, y: 0, w: 4, h: 2, layer: 'L1' }, { id: 'a', type: 'arc', cx: 10, cy: 0, r: 5, a0: 0, a1: Math.PI / 2, layer: 'L1' }], ['r', 'a'], { x: 0, y: 0, angle: 90 });
+    out.copy = run(base.slice(0, 1), ['l'], { x: 0, y: 0, scale: 2, angle: 90, copy: true });
+    out.bad = [0, -1, 'abc', ''].map(k => run(base.slice(0, 1), ['l'], { x: 0, y: 0, scale: k }));
+    out.clamp = run(base.slice(0, 1), ['l'], { x: 0, y: 0, scale: 1e9 });
+    return out;
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  const [l, c, r, t] = rv.scale.shapes;
+  check('数値変形/基点(0,0)で2倍: 線の端点・円の半径・矩形が2倍になり文字高も2倍、線幅は不変',
+    rv.scale.r === '' && rv.scale.dh === 1 && l.x1 === 2 && l.y1 === 2 && l.x2 === 6 && l.y2 === 2 && l.strokeWidth === 2
+    && c.cx === 4 && c.cy === 4 && c.r === 2 && r.x === 2 && r.y === 2 && r.w === 4 && r.h === 2 && t.fontSize === 20, JSON.stringify(rv.scale.shapes));
+  check('数値変形/1回のUndoで元に戻る', rv.scale.undo === 3, JSON.stringify(rv.scale.undo));
+  const [rr, aa] = rv.rot.shapes;
+  check('数値変形/90°回転: 矩形は中心が回りrotが-90°(画面の反時計回り)、円弧はa0/a1が回る',
+    rv.rot.r === '' && rv.rot.dh === 1 && near(rr.x + rr.w / 2, 1) && near(rr.y + rr.h / 2, -2) && rr.w === 4 && rr.h === 2 && near(rr.rot, -Math.PI / 2)
+    && near(aa.cx, 0) && near(aa.cy, -10) && near(aa.a0, 1.5 * Math.PI) && near(aa.a1, 2 * Math.PI), JSON.stringify(rv.rot.shapes));
+  const cp = rv.copy.shapes;
+  check('数値変形/複製オプションは原本を残し複製だけを選択する',
+    rv.copy.r === '' && rv.copy.dh === 1 && cp.length === 2 && cp[0].x1 === 1 && cp[0].x2 === 3
+    && near(cp[1].x1, 2) && near(cp[1].y1, -2) && near(cp[1].x2, 2) && near(cp[1].y2, -6) && rv.copy.sel.length === 1 && rv.copy.sel[0] === cp[1].id, JSON.stringify(rv.copy));
+  check('数値変形/倍率0・負・非数値・座標制限は何も変えずエラーを返す',
+    rv.bad.every(b => b.r !== '' && b.dh === 0 && b.shapes[0].x2 === 3) && rv.clamp.r !== '' && rv.clamp.dh === 0 && rv.clamp.shapes[0].x2 === 3,
+    JSON.stringify([rv.bad.map(b => b.r), rv.clamp.r]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const shapes = [
+      { id: 'l', type: 'line', x1: 10, y1: 0, x2: 20, y2: 0, group: 'G', layer: 'L1' },
+      { id: 'r', type: 'rect', x: 10, y: 0, w: 4, h: 2, group: 'G', layer: 'L1' },
+      { id: 'a', type: 'arc', cx: 10, cy: 0, r: 5, a0: 0, a1: 1, layer: 'L1' },
+    ];
+    const om = Array.prototype.map, of = Array.prototype.filter, op = Array.prototype.push;
+    let p = 'x', t = 'x', c1 = 0, c2 = 0, err = '';
+    load(shapes); S.selectMany(['l', 'r', 'a']);
+    try {
+      Array.prototype.map = function () { throw new Error('broken map'); };
+      Array.prototype.filter = function () { throw new Error('broken filter'); };
+      Array.prototype.push = function () { throw new Error('broken push'); };
+      p = S.editAPI.polarArray({ cx: 0, cy: 0, n: 4, angle: 360 });
+      c1 = S.shapeCount();
+      t = S.editAPI.transform({ x: 0, y: 0, scale: 2, angle: 45, copy: true });
+      c2 = S.shapeCount();
+    } catch (e) { err = String(e); } finally { Array.prototype.map = om; Array.prototype.filter = of; Array.prototype.push = op; }
+    return { p, t, c1, c2, err };
+  });
+  check('円形配列・数値変形/Array.prototypeのmap・filter・pushが壊れていても動く',
+    rv.p === '' && rv.t === '' && rv.c1 === 12 && rv.c2 === 21 && rv.err === '', JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes: [{ id: 'l', type: 'line', x1: 1, y1: 1, x2: 3, y2: 1, layer: 'L1' }] });
+    S.selectMany(['l']);
+    const snap = () => JSON.stringify([S.dumpJSON().shapes, S.historyAPI.stats()]), before = snap(), res = [];
+    let err = '';
+    try {
+      const args = [[], [undefined], [null], [5], ['abc'], [true]];
+      for (let i = 0; i < args.length; i++) res[res.length] = [S.editAPI.polarArray(...args[i]), S.editAPI.transform(...args[i])];
+    } catch (e) { err = String(e); }
+    return { res, err, same: snap() === before };
+  });
+  check('円形配列・数値変形/引数なし・null・非オブジェクトは例外を出さずエラー文を返し何も変えない',
+    rv.err === '' && rv.same && rv.res.length === 6 && rv.res.every(p => p.every(r => typeof r === 'string' && r !== '')), JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const L = (id, x1, y1, x2, y2, extra) => ({ id, type: 'line', x1, y1, x2, y2, layer: 'L1', ...extra });
+    const snap = () => { const d = S.dumpJSON(); delete d.savedAt; return JSON.stringify([d, H()]); };
+    const tryRun = (shapes, ids, fn) => { load(shapes); S.selectMany(ids); const before = snap(), t0 = performance.now(), r = fn(); return { r, ms: performance.now() - t0, same: snap() === before, nextId: S.dumpJSON().nextId }; };
+    const out = {};
+    out.coord = tryRun([L('a', 1, 0, 2, 0), L('b', 1e9, 0, 1e9, 1)], ['a', 'b'], () => S.editAPI.transform({ x: 0, y: 0, scale: 2, copy: true }));
+    const many = [];
+    for (let i = 0; i < 4999; i++) many[many.length] = L('m' + i, i, 0, i, 1);
+    out.copyLimit = tryRun(many, ['m0', 'm1'], () => S.editAPI.transform({ x: 0, y: 0, angle: 10, copy: true }));
+    out.polarLimit = tryRun(many, ['m0', 'm1'], () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 2 }));
+    many[many.length] = L('m4999', 0, 5, 1, 5);
+    const all = [];
+    for (let i = 0; i < 5000; i++) all[i] = 'm' + i;
+    out.big = tryRun(many, all, () => S.editAPI.polarArray({ cx: 0, cy: 0, n: 360 }));
+    return out;
+  });
+  check('円形配列・数値変形/座標制限・図形数上限で拒否した時は図形・履歴・nextIdを変えない',
+    ['coord', 'copyLimit', 'polarLimit'].every(k => rv[k].r !== '' && rv[k].same && rv[k].nextId === 100), JSON.stringify(rv));
+  check('円形配列/5000図形×360個は複製を作る前に上限で即座に拒否する',
+    rv.big.r.indexOf('上限') >= 0 && rv.big.same && rv.big.ms < 1000, JSON.stringify(rv.big));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), H = () => S.historyAPI.stats().undo;
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const all = [{ id: 'l', type: 'line', x1: 0.1, y1: 0.2, x2: 0.7, y2: 0.3, rot: 0.3, layer: 'L1' }, { id: 'p', type: 'polyline', points: [{ x: 0.1, y: 0.3 }, { x: 4, y: 2 }, { x: 3, y: 6 }], layer: 'L1' },
+      { id: 'r', type: 'rect', x: 0.1, y: 0.3, w: 4, h: 2, rot: 0.2, layer: 'L1' }, { id: 'c', type: 'circle', cx: 3.3, cy: 4, r: 2, rot: 0.4, dash: 'dashed', layer: 'L1' },
+      { id: 'a', type: 'arc', cx: 3, cy: 4.1, r: 2, a0: 0.1, a1: 1, rot: 0.2, layer: 'L1' }, { id: 'e', type: 'ellipse', cx: 3, cy: 4, rx: 3, ry: 1, rot: 0.1, layer: 'L1' },
+      { id: 't', type: 'text', x: 2.1, y: 3, text: 'AB', fontSize: 8, rot: 0.5, layer: 'L1' }, { id: 'd', type: 'dim', x1: 1.1, y1: 8, x2: 6, y2: 8.3, rot: Math.PI / 2, layer: 'L1' },
+      { id: 'g', type: 'angle', vx: 0.1, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, rot: Math.PI / 2, layer: 'L1' }, { id: 'i', type: 'image', x: 1.1, y: 1, w: 3, h: 2, rot: 0.7, src: png, layer: 'L1' }];
+    const ids = ['l', 'p', 'r', 'c', 'a', 'e', 't', 'd', 'g', 'i'];
+    load(all); S.selectMany(ids);
+    const before = JSON.stringify(S.dumpJSON().shapes), id1 = S.editAPI.transform({ x: 0.3, y: 0.7, scale: 1, angle: 0 }), after = JSON.stringify(S.dumpJSON().shapes);
+    S.selectMany(ids);
+    const id2 = S.editAPI.transform({ x: 0.3, y: 0.7, scale: '1', angle: '0', copy: true }), cp = S.dumpJSON().shapes.slice(10);
+    const copySame = JSON.stringify(cp.map(s => ({ ...s, id: '' , group: null }))) === JSON.stringify(JSON.parse(before).map(s => ({ ...s, id: '', group: null })));
+    load([{ id: 'd', type: 'dim', x1: 0, y1: 0, x2: 10, y2: 0, rot: Math.PI / 2, layer: 'L1' }, { id: 'c', type: 'circle', cx: 5, cy: 5, r: 3, dash: 'dashed', layer: 'L1' }]);
+    S.selectMany(['d']);
+    const cd = S.transformAPI.shapeCenter(S.dumpJSON().shapes[0]), rd = S.editAPI.transform({ x: cd.x, y: cd.y, angle: 90 });
+    S.selectMany(['c']);
+    const rc = S.editAPI.transform({ x: 5, y: 5, angle: 90 }), sh = S.dumpJSON().shapes;
+    return { id1, id2, identical: before === after, copySame, rd, rc, dim: sh[0], circle: sh[1] };
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  check('数値変形/倍率1・角度0は全種類(rot付き寸法・角度寸法を含む)をバイト単位で変えず、複製もidとグループ以外同一',
+    rv.id1 === '' && rv.identical && rv.id2 === '' && rv.copySame, JSON.stringify(rv));
+  check('数値変形/rot付き寸法は点を回さずrotに角度を足して文字の向きを保つ',
+    rv.rd === '' && near(rv.dim.rot, 0) && near(rv.dim.x1, 0) && near(rv.dim.y1, 0) && near(rv.dim.x2, 10) && near(rv.dim.y2, 0), JSON.stringify(rv.dim));
+  check('数値変形/破線の円を中心まわりに90°回すとrotが-90°になり破線の位相も回る',
+    rv.rc === '' && near(rv.circle.rot, -Math.PI / 2) && rv.circle.cx === 5 && rv.circle.cy === 5 && rv.circle.r === 3, JSON.stringify(rv.circle));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI && window.SimpleCAD.editAPI.transform, null, { timeout: 5000 });
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = shapes => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 100, nextLayerId: 2, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }], shapes });
+    const op = Array.prototype.push, res = [];
+    const cases = [
+      [{ id: 'g', type: 'angle', vx: 0, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, layer: 'L1' }, o => S.editAPI.transform(o), { x: 0, y: 0, angle: 90 }],
+      [{ id: 'g', type: 'angle', vx: 0, vy: 0, x1: 5, y1: 0, x2: 0, y2: -5, layer: 'L1' }, o => S.editAPI.polarArray(o), { cx: 0, cy: 0, n: 3 }],
+      [{ id: 'p', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 5, y: 0 }], layer: 'L1' }, o => S.editAPI.transform(o), { x: 0, y: 0, angle: 90 }],
+      [{ id: 'p', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 5, y: 0 }], layer: 'L1' }, o => S.editAPI.polarArray(o), { cx: 0, cy: 0, n: 3 }],
+    ];
+    for (let i = 0; i < cases.length; i++) {
+      load([cases[i][0]]); S.selectMany([cases[i][0].id]);
+      const before = JSON.stringify(S.dumpJSON().shapes);
+      let r = null, err = '';
+      try {
+        Array.prototype.push = function () { throw new Error('broken push'); };
+        r = cases[i][1](cases[i][2]);
+      } catch (e) { err = String(e); } finally { Array.prototype.push = op; }
+      res[i] = { r, err, changed: JSON.stringify(S.dumpJSON().shapes) !== before };
+    }
+    return res;
+  });
+  check('円形配列・数値変形/pushが壊れていても角度寸法・2点の連線で例外を出さず、成功するかエラー文を返して何も変えない',
+    rv.every(c => c.err === '' && typeof c.r === 'string' && (c.r === '' || !c.changed)) && rv[0].r === '', JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const rv = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    const load = (shapes, id) => {
+      S.loadJSON({ ...j, shapes });
+      S.selectMany([id]);
+    };
+    const brokenPush = fn => {
+      const push = Array.prototype.push;
+      try {
+        Array.prototype.push = () => { throw new Error('broken push'); };
+        return fn();
+      } finally { Array.prototype.push = push; }
+    };
+    load([
+      { id: 'l', type: 'line', x1: 1, y1: 0, x2: 2, y2: 0, layer: 'L1' },
+      { id: 'p', type: 'polyline', points: [{ x: 3, y: 4 }, { x: 5, y: 6 }], layer: 'L1' },
+    ], 'l');
+    const beforeCopy = JSON.stringify(S.dumpJSON().shapes);
+    const copy = brokenPush(() => S.editAPI.transform({ x: 0, y: 0, scale: 2, copy: true }));
+    const copied = S.dumpJSON().shapes;
+    const originalsKept = JSON.stringify([copied[0], copied[1]]) === beforeCopy;
+
+    const angle = { id: 'a', type: 'angle', vx: 0, vy: 0, x1: 2, y1: 0, x2: 0, y2: 2, rot: Math.PI / 2, layer: 'L1' };
+    load([angle], 'a');
+    const scale = S.editAPI.transform({ x: 0, y: 0, scale: 2 });
+    const scaled = S.dumpJSON().shapes[0], pivot = S.transformAPI.shapeCenter(scaled);
+    const displayed = (x, y) => [
+      pivot.x + (x - pivot.x) * Math.cos(scaled.rot) - (y - pivot.y) * Math.sin(scaled.rot),
+      pivot.y + (x - pivot.x) * Math.sin(scaled.rot) + (y - pivot.y) * Math.cos(scaled.rot),
+    ];
+    const vertex = displayed(scaled.vx, scaled.vy);
+    const end1 = displayed(scaled.x1, scaled.y1), end2 = displayed(scaled.x2, scaled.y2);
+
+    load([{ id: 'd', type: 'dim', x1: 0, y1: 0, x2: 10, y2: 0, rot: Math.PI / 2, layer: 'L1' }], 'd');
+    const dim = S.dumpJSON().shapes[0];
+    const forward = S.editAPI.transform({ x: 5, y: 0, angle: 90 });
+    const inverse = S.editAPI.transform({ x: 5, y: 0, angle: -90 });
+    const restored = S.dumpJSON().shapes[0], keys = Object.keys(dim);
+    let sameDim = Object.keys(restored).length === keys.length;
+    for (let i = 0; sameDim && i < keys.length; i++) {
+      const key = keys[i];
+      sameDim = typeof dim[key] === 'number' ? Math.abs(dim[key] - restored[key]) <= 1e-9 : dim[key] === restored[key];
+    }
+
+    load([angle], 'a');
+    const button = document.querySelector('#selActions button[data-act=array]');
+    let dialogError = '';
+    try { brokenPush(() => button.onclick()); } catch (e) { dialogError = String(e); }
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const dialog = document.getElementById('arrayDlg');
+    const dialogState = { error: dialogError, open: dialog.getAttribute('aria-hidden') === 'false', focus: document.activeElement.id,
+      x: document.getElementById('arCx').value, y: document.getElementById('arCy').value };
+    return { copy, copied, originalsKept, scale, scaled, vertex, end1, end2, forward, inverse, sameDim, dim, restored, dialogState };
+  });
+  const near = (a, b) => Math.abs(a - b) <= 1e-9;
+  check('Transform copy preserves an unselected polyline with broken push',
+    rv.copy === '' && rv.originalsKept && rv.copied.length === 3 && rv.copied[2].x1 === 2 && rv.copied[2].x2 === 4, JSON.stringify(rv.copied));
+  check('Scaling a rotated angular dimension scales its displayed vertex',
+    rv.scale === '' && near(rv.scaled.rot, Math.PI / 2) && near(rv.vertex[0], 10) && near(rv.vertex[1], 0)
+    && near(rv.end1[0], 10) && near(rv.end1[1], 4) && near(rv.end2[0], 6) && near(rv.end2[1], 0), JSON.stringify([rv.vertex, rv.end1, rv.end2]));
+  check('Inverse rotation restores the dimension and its label orientation',
+    rv.forward === '' && rv.inverse === '' && rv.sameDim, JSON.stringify([rv.dim, rv.restored]));
+  check('Rectangular array opens for an angular dimension with broken push',
+    !rv.dialogState.error && rv.dialogState.open && rv.dialogState.focus === 'arRows' && rv.dialogState.x === '0' && rv.dialogState.y === '0', JSON.stringify(rv.dialogState));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const expected = ['V', 'L', 'R', 'C', 'O', 'P', 'T', 'M', 'A', 'E', '0-9', 'Enter', 'Ctrl/⌘+Enter', '.', '@', '+', '-', 'Esc', 'X', 'W', 'N', 'K', 'I', 'Shift+X', 'Shift+B', 'Shift+M',
+    'Ctrl/⌘+Z', 'Ctrl/⌘+Y', 'Ctrl/⌘+Shift+Z', 'Ctrl/⌘+C', 'Ctrl/⌘+X', 'Ctrl/⌘+V', 'Ctrl/⌘+D', 'Ctrl/⌘+A', 'Ctrl/⌘+G', 'Ctrl/⌘+Shift+G', 'Delete', 'Backspace', '←↑↓→', 'Shift+←↑↓→', 'Alt+ドラッグ', 'Shift+クリック',
+    'F', 'F8', '?', 'Space', 'Shift', 'Ctrl/⌘+S', 'Ctrl/⌘+O', 'Ctrl/⌘+P'];
+  const rv = await pg.evaluate(() => {
+    toggleHelp(true);
+    const keys = [], kbds = document.querySelectorAll('#helpKeys kbd');
+    for (let i = 0; i < kbds.length; i++) keys[keys.length] = kbds[i].textContent;
+    const card = document.querySelector('#help .helpcard'), table = document.getElementById('helpKeys'), groups = [];
+    const ths = table.querySelectorAll('th[scope=colgroup]'), heads = table.querySelectorAll('th[scope=col]');
+    for (let i = 0; i < ths.length; i++) groups[groups.length] = ths[i].textContent.trim();
+    const toolKeys = Object.keys(TOOL_KEYS);
+    return { keys, groups, toolKeys, over: card.scrollWidth > card.clientWidth, tableOver: table.scrollWidth > table.clientWidth, cols: table.querySelector('tbody tr:nth-child(2)').cells.length, heads: heads[0].textContent + heads[1].textContent };
+  });
+  let missing = '', extra = '', toolMissing = '';
+  for (let i = 0; i < expected.length; i++) if (rv.keys.indexOf(expected[i]) < 0) missing += expected[i] + ' ';
+  for (let i = 0; i < rv.keys.length; i++) if (expected.indexOf(rv.keys[i]) < 0) extra += rv.keys[i] + ' ';
+  for (let i = 0; i < rv.toolKeys.length; i++) if (expected.indexOf(rv.toolKeys[i].toUpperCase()) < 0) toolMissing += rv.toolKeys[i] + ' ';
+  check('ヘルプのショートカット表: ハンドラの全キーが載り、載っているキーはすべてハンドラにある(双方向)',
+    !missing && !extra && !toolMissing && rv.keys.length === expected.length, `missing=${missing} extra=${extra} tool=${toolMissing}`);
+  check('ヘルプのショートカット表: 4グループ・2列・390幅で横溢れなし',
+    rv.groups.join(',') === '作図,編集,表示,ファイル' && rv.cols === 2 && rv.heads === 'キー操作' && !rv.over && !rv.tableOver, JSON.stringify([rv.groups, rv.cols, rv.over, rv.tableOver]));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const rv = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, j = S.dumpJSON();
+    S.loadJSON({ ...j, shapes: [{ id: 'a', type: 'angle', vx: 0, vy: 0, x1: 2, y1: 0, x2: 0, y2: 2, layer: 'L1' }] });
+    S.selectMany(['a']);
+    const button = document.querySelector('#selActions button[data-act=xform]');
+    const push = Array.prototype.push;
+    let err = '';
+    try { Array.prototype.push = () => { throw new Error('broken push'); }; button.onclick(); } catch (e) { err = String(e); } finally { Array.prototype.push = push; }
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const dlg = document.getElementById('xformDlg');
+    return { err, open: dlg.getAttribute('aria-hidden') === 'false', x: document.getElementById('xfX').value, y: document.getElementById('xfY').value };
+  });
+  check('変形ダイアログ: pushが壊れていても角度寸法選択で開き、基点は(0,0)', !rv.err && rv.open && rv.x === '0' && rv.y === '0', JSON.stringify(rv));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.editAPI?.transform);
+  const rv = await pg.evaluate(() => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), out = [];
+    const cases = [[0, Math.PI], [0, 0], [Math.PI / 2, Math.PI / 2], [Math.PI, 0], [Math.PI / 6, Math.PI]];
+    for (let i = 0; i < cases.length; i++) {
+      const dx = Math.cos(cases[i][0]) * 10, dy = Math.sin(cases[i][0]) * 10;
+      S.loadJSON({ ...j, shapes: [{ id: 'd', type: 'dim', x1: 0, y1: 0, x2: dx, y2: dy, rot: cases[i][1], layer: 'L1' }] });
+      const svg = S.buildSVGString(), t = /<text[^>]*>/.exec(svg)[0], g = /<g transform="rotate\((-?[\d.]+)/.exec(svg);
+      const m = /<text[^>]*rotate\((-?[\d.e+-]+)/.exec(t);
+      const total = (g ? +g[1] : 0) + (m ? +m[1] : 0);
+      out[out.length] = { total: ((total % 360) + 360) % 360, stored: S.dumpJSON().shapes[0].rot };
+    }
+    return out;
+  });
+  let ok = true;
+  for (let i = 0; i < rv.length; i++) ok = ok && (rv[i].total <= 90.001 || rv[i].total > 270.001);
+  check('寸法文字: rot=πのSVG文字は(-90°,90°]に正規化され、保存データは変えない',
+    ok && Math.abs(rv[0].stored - Math.PI) < 1e-9, JSON.stringify(rv));
+  await pg.close();
+}
+// --- 四半円点スナップ / 作図中の長さ入力(カーソル方向) ---
+{
+  const OSK = 'simplecad.osnapKinds.v1', qe = [];
+  page.on('pageerror', e => qe.push(e.message));
+  const prep = (shapes) => page.evaluate(([shapes, ST]) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('line'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: true, iso: false }); for (let i = 0; i < shapes.length; i++) S.addShape({ ...ST, ...shapes[i] }); S.draw(); }, [shapes, ST]);
+  const sv = (x, y) => page.evaluate(([x, y]) => { const v = window.SimpleCAD.state.view; const o = window.SimpleCAD.resolvePoint(x * v.scale + v.offsetX, y * v.scale + v.offsetY); return o && [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || '']; }, [x, y]);
+  const chk = (k) => page.evaluate((k) => { const i = document.querySelector(`[data-osk="${k}"]`); return i ? i.checked : null; }, k);
+  const reload = async () => { await page.reload(); await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 }); };
+  const q = {};
+  q.defaultOn = await chk('quad');
+  await prep([{ id: 'qc', type: 'circle', cx: 0, cy: 0, r: 50 }]);
+  q.c0 = await sv(51, 1); q.c270 = await sv(1, -49);
+  await prep([{ id: 'qr', type: 'circle', cx: 0, cy: 0, r: 50, rot: Math.PI / 4 }]);
+  q.cRot = await sv(51, 1);
+  await prep([{ id: 'qe', type: 'ellipse', cx: 0, cy: 0, rx: 40, ry: 20, rot: Math.PI / 6 }]);
+  q.eMaj = await sv(35, 20.5); q.eMin = await sv(-10.5, 17); q.eOld = await sv(41, 1);
+  await prep([{ id: 'qa', type: 'arc', cx: 0, cy: 0, r: 50, a0: Math.PI / 6, a1: Math.PI * 2 / 3 }]);
+  q.aIn = await sv(1, 49); q.aOut = await sv(-49, 1);
+  q.noArr = await page.evaluate(() => {
+    const P = Array.prototype, keep = [P.map, P.filter, P.push], bad = () => { throw new Error('array method used'); };
+    const S = window.SimpleCAD, v = S.state.view;
+    P.map = bad; P.filter = bad; P.push = bad;
+    try { const o = S.resolvePoint(1 * v.scale + v.offsetX, 49 * v.scale + v.offsetY); return o ? [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || ''] : null; } catch (e) { return String(e); } finally { P.map = keep[0]; P.filter = keep[1]; P.push = keep[2]; }
+  });
+  check('四半円点: 円は0/90/180/270°(world軸、rotは無視)、回転楕円は回転後の軸端点、円弧は範囲内の点だけに吸着(既定ON)',
+    q.defaultOn === true && JSON.stringify(q.c0) === '[50,0,"quad"]' && JSON.stringify(q.c270) === '[0,-50,"quad"]' && JSON.stringify(q.cRot) === '[50,0,"quad"]' &&
+    JSON.stringify(q.eMaj) === '[34.64,20,"quad"]' && JSON.stringify(q.eMin) === '[-10,17.32,"quad"]' && q.eOld[2] === '' &&
+    JSON.stringify(q.aIn) === '[0,50,"quad"]' && q.aOut[2] === '', JSON.stringify(q));
+  check('四半円点: Array.prototype の map/filter/push が例外を投げても吸着できる', JSON.stringify(q.noArr) === '[0,50,"quad"]', JSON.stringify(q.noArr));
+  await page.evaluate(() => document.querySelector('[data-osk="quad"]').click());
+  await prep([{ id: 'qc', type: 'circle', cx: 0, cy: 0, r: 50 }]);
+  q.off = await sv(51, 1); q.offChk = await chk('quad'); q.stored = await page.evaluate((k) => localStorage.getItem(k), OSK);
+  await reload(); q.reloadOff = await chk('quad'); q.reloadEnd = await chk('end');
+  await page.evaluate((k) => localStorage.setItem(k, 'end,mid,cen'), OSK); await reload(); q.oldEnd = [await chk('quad'), await chk('end'), await chk('int')];
+  await page.evaluate((k) => localStorage.setItem(k, 'mid,cen'), OSK); await reload(); q.oldNoEnd = [await chk('quad'), await chk('mid')];
+  await prep([{ id: 'qc', type: 'circle', cx: 0, cy: 0, r: 50 }]); q.oldNoEndSnap = await sv(51, 1);
+  await page.evaluate((k) => localStorage.removeItem(k), OSK); await reload(); q.reset = await chk('quad');
+  check('四半円点: OFFで吸着しない(保存値に-quad、再読み込み後もOFF)、quadのない旧保存値はエラーなく読め端点ONなら四半円点もON',
+    q.off[2] === '' && q.offChk === false && typeof q.stored === 'string' && q.stored.split(',').indexOf('-quad') >= 0 && q.reloadOff === false && q.reloadEnd === true &&
+    JSON.stringify(q.oldEnd) === '[true,true,false]' && JSON.stringify(q.oldNoEnd) === '[false,true]' && q.oldNoEndSnap[2] === '' && q.reset === true && qe.length === 0, JSON.stringify({ q, qe }));
+  // 長さ入力: 始点の後に数値だけ打つとカーソル方向にその長さ
+  const shp = () => page.evaluate(() => { const r = v => Math.round(v * 1e4) / 1e4, a = window.SimpleCAD.dumpJSON().shapes, o = []; for (let i = 0; i < a.length; i++) { const s = a[i]; if (s.type === 'line') o[o.length] = [r(s.x1), r(s.y1), r(s.x2), r(s.y2)]; else if (s.type === 'polyline') { const p = []; for (let j = 0; j < s.points.length; j++) p[j] = [r(s.points[j].x), r(s.points[j].y)]; o[o.length] = p; } } return o; });
+  const setup = async (tool) => { await page.evaluate((t) => { const S = window.SimpleCAD; S.clearAll(); S.setTool(t); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: false, iso: false }); S.draw(); }, tool); const [cx, cy] = await w2c(-20, 20); await page.mouse.move(mbox.x + cx, mbox.y + cy); await page.focus('#cv'); };
+  const typeNum = async (t) => { await page.keyboard.type(t); await page.keyboard.press('Enter'); };
+  const mv = async (x, y) => { const [cx, cy] = await w2c(x, y); await page.mouse.move(mbox.x + cx, mbox.y + cy); };
+  const err = () => page.evaluate(() => (document.getElementById('numErr') || {}).textContent || '');
+  const ortho = (on) => page.evaluate((on) => { const c = document.getElementById('cOrtho'); if (c.checked !== on) { c.checked = on; c.dispatchEvent(new Event('change')); } }, on);
+  const L = {}, h = Math.round(100 / Math.SQRT2 * 1e4) / 1e4;
+  await ortho(false);
+  await setup('line'); await typeNum('0,0'); await mv(10, 10); await typeNum('100'); L.line = await shp();
+  await setup('polyline'); await typeNum('0,0'); await mv(100, 0); await typeNum('100'); await mv(130, 40); await typeNum('50'); await page.keyboard.press('Enter'); L.poly = await shp();
+  await setup('line'); await typeNum('0,0'); await mv(30, 10); await typeNum('@3,4'); L.rel = await shp();
+  await ortho(true);
+  await setup('line'); await typeNum('0,0'); await mv(30, 10); await typeNum('50'); L.ortho = await shp();
+  await ortho(false);
+  await setup('line'); await typeNum('0,0'); await page.keyboard.down('Shift'); await mv(10, 6); await page.keyboard.up('Shift'); await typeNum('100'); L.shift = await shp();
+  await setup('line'); await typeNum('0,0'); await mv(10, 10); await typeNum('-5'); L.negErr = await err(); L.negOpen = await page.evaluate(() => getComputedStyle(document.getElementById('numBox')).display !== 'none');
+  await page.keyboard.press('Escape'); await typeNum('0'); L.zeroErr = await err(); await page.keyboard.press('Escape'); L.bad = await shp();
+  await page.keyboard.press('Escape');
+  check('長さ入力: 線(0,0)でカーソル(10,10)方向に100→(70.71,70.71)、連線の2辺目もカーソル方向、@dx,dyは従来どおり',
+    JSON.stringify(L.line) === JSON.stringify([[0, 0, h, h]]) && JSON.stringify(L.poly) === '[[[0,0],[100,0],[130,40]]]' && JSON.stringify(L.rel) === '[[0,0,3,4]]', JSON.stringify(L));
+  check('長さ入力: 直交ONは水平/垂直に、Shiftで45°拘束したプレビューの方向に、負・0の長さはインラインエラーで図形なし',
+    JSON.stringify(L.ortho) === '[[0,0,50,0]]' && JSON.stringify(L.shift) === JSON.stringify([[0, 0, h, h]]) &&
+    L.negErr.length > 0 && L.negOpen && L.zeroErr.length > 0 && JSON.stringify(L.bad) === '[]', JSON.stringify(L));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
+// --- レビュー指摘の回帰: 円弧端の四半円点 / すべてOFFの保存値 / 負の極座標長さ ---
+{
+  const OSK = 'simplecad.osnapKinds.v1', KS = ['end', 'mid', 'cen', 'int', 'perp', 'near', 'tan', 'quad'], r = {};
+  const setKinds = (on) => page.evaluate(([KS, on]) => { for (let i = 0; i < KS.length; i++) { const b = document.querySelector(`[data-osk="${KS[i]}"]`); if (b.checked !== (on.indexOf(KS[i]) >= 0)) b.click(); } }, [KS, on]);
+  const getKinds = () => page.evaluate((KS) => { const o = []; for (let i = 0; i < KS.length; i++) o[i] = document.querySelector(`[data-osk="${KS[i]}"]`).checked; return o; }, KS);
+  const reload = async () => { await page.reload(); await page.waitForFunction(() => window.SimpleCAD && typeof window.SimpleCAD.shapeCount === 'function', null, { timeout: 5000 }); };
+  await setKinds(['quad']);
+  r.arc = await page.evaluate((ST) => { const S = window.SimpleCAD; S.clearAll(); S.setTool('line'); Object.assign(S.state.view, { scale: 2, offsetX: 500, offsetY: 300 }); Object.assign(S.state.grid, { snap: false, osnap: true, iso: false }); S.addShape({ ...ST, id: 'ra', type: 'arc', cx: 0, cy: 0, r: 50, a0: Math.PI / 6, a1: Math.PI / 2 }); const v = S.state.view, o = S.resolvePoint(1 * v.scale + v.offsetX, 49 * v.scale + v.offsetY); return o && [Math.round(o.x * 100) / 100, Math.round(o.y * 100) / 100, o.k || '']; }, ST);
+  check('四半円点: 30°→90°の円弧は終点(0,50)にも吸着(端の丸め誤差を許容)', JSON.stringify(r.arc) === '[0,50,"quad"]', JSON.stringify(r.arc));
+  await setKinds([]); r.stored = await page.evaluate((k) => localStorage.getItem(k), OSK);
+  await reload(); r.allOff = await getKinds();
+  await page.evaluate((k) => localStorage.setItem(k, 'end,tan'), OSK); await reload(); r.old = await getKinds();
+  await page.evaluate((k) => localStorage.removeItem(k), OSK); await reload();
+  check('スナップ種類: すべてOFFは空文字で保存(旧版でもすべてOFF)、再読み込み後もquadを含めすべてOFF、quadのない旧保存値は端点ONならquadもON',
+    r.stored === '' && JSON.stringify(r.allOff) === '[false,false,false,false,false,false,false,false]' && JSON.stringify(r.old) === '[true,false,false,false,false,false,true,true]', JSON.stringify(r));
+  await page.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('line'); Object.assign(S.state.grid, { snap: false, osnap: false, iso: false }); S.draw(); });
+  await page.focus('#cv'); await page.keyboard.type('0,0'); await page.keyboard.press('Enter'); await page.keyboard.type('-5<0'); await page.keyboard.press('Enter');
+  r.polErr = await page.evaluate(() => (document.getElementById('numErr') || {}).textContent || ''); r.polShapes = await page.evaluate(() => window.SimpleCAD.dumpJSON().shapes.length);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  check('数値入力: 負の長さの極座標 -5<0 はインラインエラーで図形なし', r.polErr === '長さは正の数で入力してください' && r.polShapes === 0, JSON.stringify(r));
+  await page.evaluate(() => { window.SimpleCAD.clearAll(); window.SimpleCAD.setTool('select'); });
+}
+{
+  await page.evaluate((style) => {
+    const S = window.SimpleCAD;
+    S.clearAll();
+    S.setTool('line');
+    Object.assign(S.state.view, { scale: 200, offsetX: 500, offsetY: 300 });
+    Object.assign(S.state.grid, { snap: false, osnap: true, iso: false });
+    S.addShape({ ...style, id: 'largeArc', type: 'arc', cx: -1e8, cy: 0, r: 1e8, a0: 9e-10, a1: 0.3 });
+  }, ST);
+  // A line starting at (0, 1e8) has a tangent candidate at (0, 0).
+  await page.focus('#cv');
+  await page.keyboard.type('0,100000000');
+  await page.keyboard.press('Enter');
+  const snaps = await page.evaluate(() => {
+    const S = window.SimpleCAD, v = S.state.view, checks = document.querySelectorAll('[data-osk]');
+    const kinds = ['near', 'quad', 'tan'], result = {};
+    for (const kind of kinds) {
+      for (const checkbox of checks) {
+        if (checkbox.checked !== (checkbox.dataset.osk === kind)) checkbox.click();
+      }
+      const point = S.resolvePoint(v.offsetX, v.offsetY);
+      result[kind] = [point.x, point.y, point.k || ''];
+    }
+    return result;
+  });
+  check('Large-radius arc rejects near, quad, and tan snaps outside its sweep',
+    JSON.stringify(snaps) === '{"near":[0,0,""],"quad":[0,0,""],"tan":[0,0,""]}', JSON.stringify(snaps));
+}
+{
+  // 右クリックメニュー
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const box = await pg.locator('#cv').boundingBox();
+  const setup = () => pg.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('select'); S.clipboardAPI.setRawForTest([]);
+    Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 });
+    S.addShape({ id: 'a', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1' });
+    S.addShape({ id: 'b', type: 'line', x1: 0, y1: 100, x2: 100, y2: 100, layer: 'L1' });
+    S.state.selection.clear(); S.draw();
+  });
+  const state = () => pg.evaluate(() => {
+    const m = document.getElementById('ctxMenu'), a = document.activeElement;
+    return { open: !m.hidden, sel: Array.from(window.SimpleCAD.state.selection).sort().join(','), items: window.SimpleCAD.contextMenuAPI.items(),
+      focus: a.id || (a.getAttribute('role') === 'menuitem' ? a.firstChild.data : a.tagName), n: window.SimpleCAD.state.shapes.length,
+      keys: Array.from(m.querySelectorAll('kbd'), k => k.textContent).join(' ') };
+  });
+  const label = (r, l) => { for (let i = 0; i < r.items.length; i++) if (r.items[i].label === l) return r.items[i]; };
+  await setup();
+  await pg.mouse.click(box.x + 350, box.y + 300, { button: 'right' });
+  let r = await state();
+  check('右クリックメニュー: 図形上の右クリックで選択して開く(選択時の項目と既定のショートカット表記)',
+    r.open && r.sel === 'a' && r.keys.startsWith('Ctrl/⌘+X Ctrl/⌘+C Ctrl/⌘+D Delete I Shift+X') && label(r, 'グループ化')?.disabled === true && label(r, '前面へ') && r.focus === '切り取り', JSON.stringify(r));
+  await pg.keyboard.press('Escape');
+  r = await state();
+  check('右クリックメニュー: Escで閉じてフォーカスは#cvへ戻り、選択は残る', !r.open && r.focus === 'cv' && r.sel === 'a', JSON.stringify(r));
+  await pg.evaluate(() => window.SimpleCAD.selectMany(['a', 'b']));
+  await pg.mouse.click(box.x + 350, box.y + 400, { button: 'right' });
+  const keep1 = (await state()).sel;
+  await pg.keyboard.press('Escape');
+  await pg.mouse.click(box.x + 600, box.y + 620, { button: 'right' });
+  r = await state();
+  check('右クリックメニュー: 選択中の図形・空き場所の右クリックは選択を保つ', keep1 === 'a,b' && r.sel === 'a,b' && r.open, JSON.stringify([keep1, r.sel]));
+  await pg.mouse.move(box.x + 200, box.y + 200); await pg.mouse.wheel(0, 100);
+  check('右クリックメニュー: ホイールで閉じる', !(await state()).open);
+  await setup();
+  await pg.mouse.click(box.x + 600, box.y + 620, { button: 'right' });
+  r = await state();
+  check('右クリックメニュー: 空き場所・クリップボード空では貼り付けが無効で選択項目なし',
+    r.open && r.sel === '' && label(r, '貼り付け')?.disabled === true && !label(r, '削除') && label(r, '全選択')?.disabled === false && r.focus === '全選択', JSON.stringify(r.items));
+  const order = [];
+  for (let i = 0; i < 6; i++) { await pg.keyboard.press(i < 3 ? 'ArrowDown' : 'ArrowUp'); order[order.length] = (await state()).focus; }
+  const dis = {}; let skipped = true;
+  for (let i = 0; i < r.items.length; i++) dis[r.items[i].label] = r.items[i].disabled;
+  for (let i = 0; i < order.length; i++) if (dis[order[i]] !== false) skipped = false;
+  check('右クリックメニュー: 矢印キーは無効項目を飛ばして循環する',
+    skipped && order.indexOf('貼り付け') < 0 && order.length === 6, JSON.stringify([order, dis]));
+  await pg.keyboard.press('Escape');
+  await pg.mouse.click(box.x + 350, box.y + 300, { button: 'right' });
+  await pg.locator('#ctxMenu [role=menuitem]', { hasText: '削除' }).click();
+  const afterDel = await state();
+  await pg.evaluate(() => window.SimpleCAD.undo());
+  const afterUndo = await state();
+  check('右クリックメニュー: 削除は選択を消し、1回のUndoで戻る',
+    afterDel.n === 1 && !afterDel.open && afterDel.focus === 'cv' && afterUndo.n === 2, JSON.stringify([afterDel.n, afterUndo.n, afterDel.focus]));
+  // 連線の入力中の右クリックは Enter と同じ確定(右クリック点は頂点にしない)
+  await setup();
+  await pg.evaluate(() => window.SimpleCAD.setTool('polyline'));
+  await pg.mouse.click(box.x + 100, box.y + 500); await pg.mouse.click(box.x + 200, box.y + 500);
+  await pg.mouse.click(box.x + 200, box.y + 600, { button: 'right' });
+  r = await pg.evaluate(() => { const s = window.SimpleCAD.state.shapes; return { n: s.length, pts: s[2] && s[2].points.length, open: !document.getElementById('ctxMenu').hidden }; });
+  check('右クリックメニュー: 連線の入力中の右クリックは連線を確定しメニューを出さない', r.n === 3 && r.pts === 2 && !r.open, JSON.stringify(r));
+  const native = await pg.evaluate(() => {
+    const ev = t => { const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 650, clientY: 500, button: 2 }); t.dispatchEvent(e); return e.defaultPrevented; };
+    const onCv = ev(document.getElementById('cv'));
+    return { onCv, onBody: ev(document.getElementById('helpBtn') || document.body) };
+  });
+  check('右クリックメニュー: ブラウザ標準メニューは#cv上だけ抑止', native.onCv && !native.onBody, JSON.stringify(native));
+  await setup();
+  const broken = await pg.evaluate(() => {
+    const S = window.SimpleCAD, A = Array.prototype, saved = [A.map, A.filter, A.push];
+    let err = '', open = false;
+    S.selectMany(['a']);
+    try {
+      A.map = A.filter = A.push = () => { throw new Error('broken array'); };
+      const cv = document.getElementById('cv');
+      cv.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: cv.getBoundingClientRect().left + 650, clientY: cv.getBoundingClientRect().top + 500, button: 2 }));
+      open = !document.getElementById('ctxMenu').hidden;
+      const btns = document.querySelectorAll('#ctxMenu [role=menuitem]');
+      for (let i = 0; i < btns.length; i++) if (btns[i].firstChild.data === '削除') btns[i].click();
+    } catch (e) { err = String(e); } finally { A.map = saved[0]; A.filter = saved[1]; A.push = saved[2]; }
+    return { err, open, n: S.state.shapes.length };
+  });
+  check('右クリックメニュー: Arrayのmap/filter/pushが壊れていても開いて削除できる', !broken.err && broken.open && broken.n === 1, JSON.stringify(broken));
+  await pg.close();
+  const sp = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await sp.goto(url);
+  await sp.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const rect = await sp.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.addShape({ id: 'z', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, layer: 'L1' }); S.selectMany(['z']);
+    S.contextMenuAPI.open(389, 843);
+    const r = document.getElementById('ctxMenu').getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom, n: S.contextMenuAPI.items().length };
+  });
+  check('右クリックメニュー: 390×844で右下に開いても画面内に収まる', rect.n > 10 && rect.l >= 0 && rect.t >= 0 && rect.r <= 390 && rect.b <= 844, JSON.stringify(rect));
+  await sp.close();
+}
+{
+  // 右クリックメニュー: レビュー指摘の回帰
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Win32' }));
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const box = await pg.locator('#cv').boundingBox();
+  const isOpen = () => pg.evaluate(() => !document.getElementById('ctxMenu').hidden);
+  await pg.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 }); S.draw(); });
+  await pg.mouse.move(box.x + 300, box.y + 200);
+  await pg.mouse.down({ button: 'middle' }); await pg.mouse.down({ button: 'right' });
+  await pg.mouse.up({ button: 'middle' }); await pg.mouse.up({ button: 'right' });
+  const v0 = await pg.evaluate(() => ({ ...window.SimpleCAD.state.view }));
+  await pg.mouse.move(box.x + 400, box.y + 260);
+  const v1 = await pg.evaluate(() => ({ ...window.SimpleCAD.state.view }));
+  check('右クリックメニュー: 中ボタンパン中に右ボタンを押して離してもパンが残らない', v0.offsetX === v1.offsetX && v0.offsetY === v1.offsetY, JSON.stringify([v0, v1]));
+  // Ctrl+クリック: Mac以外は従来どおり左クリック扱い(削除ツールで消える)
+  const ctrlErase = async (p) => {
+    await p.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 }); S.addShape({ id: 'a', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1' }); S.setTool('erase'); });
+    const b = await p.locator('#cv').boundingBox();
+    await p.keyboard.down('Control'); await p.mouse.click(b.x + 350, b.y + 300); await p.keyboard.up('Control');
+    return p.evaluate(() => window.SimpleCAD.state.shapes.length);
+  };
+  const otherCount = await ctrlErase(pg);
+  const mac = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await mac.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+  await mac.goto(url);
+  await mac.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  const macCount = await ctrlErase(mac);
+  await mac.close();
+  check('右クリックメニュー: MacのControl+クリックは作図ツールに渡さず(削除されない)、他OSは従来どおり', macCount === 1 && otherCount === 0, JSON.stringify({ macCount, otherCount }));
+  await pg.evaluate(() => { const S = window.SimpleCAD; S.clearAll(); S.setTool('select'); });
+  await pg.evaluate(() => window.SimpleCAD.contextMenuAPI.open(500, 300));
+  const before = await isOpen();
+  await pg.setViewportSize({ width: 900, height: 650 });
+  await pg.waitForFunction(() => document.getElementById('ctxMenu').hidden, null, { timeout: 2000 }).catch(() => {});
+  check('右クリックメニュー: ウィンドウのリサイズで閉じる', before && !(await isOpen()));
+  await pg.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll(); S.setTool('select'); Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 });
+    S.addShape({ id: 'a', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, layer: 'L1' });
+    S.addShape({ id: 'k', type: 'line', x1: 0, y1: 50, x2: 100, y2: 50, layer: 'L1', locked: true });
+    S.selectMany(['a', 'k']); S.draw();
+  });
+  await pg.mouse.click(box.x + 400, box.y + 300, { button: 'right' });
+  const its = await pg.evaluate(() => window.SimpleCAD.contextMenuAPI.items());
+  let grp = null; for (let i = 0; i < its.length; i++) if (its[i].label === 'グループ化') grp = its[i];
+  check('右クリックメニュー: ロック図形と1つだけの編集可能図形ではグループ化が無効', grp && grp.disabled === true, JSON.stringify(its));
+  const second = await pg.evaluate(() => {
+    let prevented = null;
+    const rec = e => { prevented = e.defaultPrevented; };
+    window.addEventListener('contextmenu', rec);
+    const it = document.querySelector('#ctxMenu [role=menuitem]'), r = it.getBoundingClientRect();
+    it.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + 4, button: 2 }));
+    window.removeEventListener('contextmenu', rec);
+    return { prevented, open: !document.getElementById('ctxMenu').hidden };
+  });
+  const mr = await pg.evaluate(() => { const r = document.querySelector('#ctxMenu [role=menuitem]').getBoundingClientRect(); return { x: r.left + 6, y: r.top + 6 }; });
+  await pg.mouse.click(mr.x, mr.y, { button: 'right' });
+  check('右クリックメニュー: メニュー上の右クリックは標準メニューを出さず開いたまま', second.prevented === true && second.open && await isOpen(), JSON.stringify(second));
+  await pg.close();
+  const sm = await browser.newPage({ viewport: { width: 390, height: 230 } });
+  await sm.goto(url);
+  await sm.waitForFunction(() => window.SimpleCAD?.contextMenuAPI);
+  await sm.evaluate(() => { const S = window.SimpleCAD; S.addShape({ id: 'z', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, layer: 'L1' }); S.selectMany(['z']); S.contextMenuAPI.open(10, 10); });
+  await sm.keyboard.press('ArrowUp');
+  const vis = await sm.evaluate(() => {
+    const m = document.getElementById('ctxMenu').getBoundingClientRect(), a = document.activeElement, r = a.getBoundingClientRect();
+    return { label: a.firstChild && a.firstChild.data, top: r.top, bottom: r.bottom, mTop: m.top, mBottom: m.bottom };
+  });
+  check('右クリックメニュー: 矢印キーで選んだ項目は低い画面でもメニュー内に見える', vis.label === '全体表示' && vis.top >= vis.mTop - 1 && vis.bottom <= vis.mBottom + 1, JSON.stringify(vis));
+  await sm.close();
+}
+{
+  const panOffsets = await page.evaluate(() => {
+    const S = window.SimpleCAD;
+    S.clearAll();
+    S.setTool('select');
+    Object.assign(S.state.view, { scale: 1, offsetX: 300, offsetY: 300 });
+    const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+    const fire = (type, pointerId, pointerType, x, button, buttons, movementX = 0) => {
+      cv.dispatchEvent(new PointerEvent(type, {
+        pointerId, pointerType, button, buttons, movementX, bubbles: true,
+        clientX: r.left + x, clientY: r.top + 200,
+      }));
+    };
+    const offsets = {};
+    for (const release of ['pointerup', 'pointercancel']) {
+      const start = S.state.view.offsetX;
+      fire('pointerdown', 1, 'mouse', 200, 1, 4);
+      fire('pointermove', 1, 'mouse', 220, -1, 4, 20);
+      const first = S.state.view.offsetX - start;
+      fire('pointerdown', 2, 'pen', 240, 2, 2);
+      fire(release, 2, 'pen', 240, release === 'pointerup' ? 2 : -1, 0);
+      fire('pointermove', 1, 'mouse', 240, -1, 4, 20);
+      const second = S.state.view.offsetX - start;
+      fire('pointerup', 1, 'mouse', 240, 1, 0);
+      fire('pointermove', 1, 'mouse', 260, -1, 0, 20);
+      offsets[release] = { first, second, afterMouseUp: S.state.view.offsetX - start };
+    }
+    return offsets;
+  });
+  const { pointerup, pointercancel } = panOffsets;
+  check('Untracked pen barrel release or cancel preserves middle-button mouse pan',
+    pointerup.first === 20 && pointerup.second === 40 && pointerup.afterMouseUp === 40 &&
+    pointercancel.first === 20 && pointercancel.second === 40 && pointercancel.afterMouseUp === 40,
+    JSON.stringify(panOffsets));
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.editAPI, null, { timeout: 5000 });
+  await pg.evaluate(() => window.SimpleCAD.onboardAPI.dismiss(false));
+  const qa = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, L = (id, y, stroke) => ({ id, type: 'line', x1: 0, y1: y, x2: 100, y2: y, stroke, strokeWidth: 3 });
+    const out = {};
+    // 4: 選択範囲のみのPNGに非選択図形が入らない
+    S.clearAll(); S.addShape(L('k', 0, '#000000')); S.addShape(L('r', 30, '#ff0000')); S.select('k');
+    const reds = async on => {
+      document.getElementById('expSelOnly').checked = on;
+      const oc = URL.createObjectURL, ok = HTMLAnchorElement.prototype.click, blobs = [];
+      URL.createObjectURL = b => { blobs.push(b); return 'blob:x'; }; HTMLAnchorElement.prototype.click = () => {};
+      try { S.exportPNG(); for (let i = 0; i < 80 && !blobs.length; i++) await new Promise(r => setTimeout(r, 50)); }
+      finally { URL.createObjectURL = oc; HTMLAnchorElement.prototype.click = ok; document.getElementById('expSelOnly').checked = false; }
+      const bm = await createImageBitmap(blobs[0]), cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext('2d');
+      g.drawImage(bm, 0, 0); const d = g.getImageData(0, 0, bm.width, bm.height).data; let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++;
+      return n;
+    };
+    out.png = { all: await reds(false), sel: await reds(true) };
+    // 5: 矩形配列は上限超過なら何も作らずダイアログに留まる
+    S.clearAll(); S.addShape(L('a', 0, '#000000')); S.addShape(L('b', 10, '#000000')); S.addShape(L('c', 20, '#000000')); S.selectMany(['a', 'b', 'c']);
+    document.querySelector('#selActions button[data-act=array]').click();
+    document.getElementById('arModeR').checked = true; document.getElementById('arRows').value = '17'; document.getElementById('arCols').value = '99';
+    const u0 = S.historyAPI.stats().undo; document.getElementById('arrayOk').click();
+    out.arr = { n: S.shapeCount(), du: S.historyAPI.stats().undo - u0, open: getComputedStyle(document.getElementById('arrayDlg')).display !== 'none', err: document.getElementById('arErr').textContent };
+    document.getElementById('arrayClose').click();
+    // 6: 重なった線の点で分割は最前面(後に描いた)図形を分割する
+    S.clearAll(); S.addShape(L('k', 0, '#000000')); S.addShape(L('r', 0, '#ff0000'));
+    out.brk = { e: S.editAPI.breakAt(undefined, 50, 0), s: S.dumpJSON().shapes.map(s => s.stroke + ':' + s.x1 + '-' + s.x2).join(',') };
+    return out;
+  });
+  check('選択範囲のみのPNG書き出しは非選択図形を含まない', qa.png.all > 0 && qa.png.sel === 0, JSON.stringify(qa.png));
+  check('矩形配列は図形数の上限を超えるなら何も作らずダイアログにエラーを表示する',
+    qa.arr.n === 3 && qa.arr.du === 0 && qa.arr.open && qa.arr.err.includes('上限'), JSON.stringify(qa.arr));
+  check('点で分割は重なった図形のうち最前面(後に描いた)図形を分割する',
+    qa.brk.e === '' && qa.brk.s === '#000000:0-100,#ff0000:0-50,#ff0000:50-100', JSON.stringify(qa.brk));
+  // 7: 円の角ハンドル拡縮は対角(25,25)を固定し、縦横の大きい方の倍率で相似拡縮。115は既定10mmグリッドで120へ吸着: k=max(95/60,60/60), r=47.5
+  const sp = await pg.evaluate(() => {
+    const S = window.SimpleCAD, v = S.state.view, r = document.getElementById('cv').getBoundingClientRect();
+    S.clearAll(); S.setTool('select'); S.addShape({ id: 'ci', type: 'circle', cx: 55, cy: 55, r: 30, stroke: '#000000', strokeWidth: 1 }); S.select('ci');
+    const p = (x, y) => ({ x: r.left + x * v.scale + v.offsetX, y: r.top + y * v.scale + v.offsetY });
+    return [p(85, 85), p(115, 85)];
+  });
+  await pg.mouse.move(sp[0].x, sp[0].y); await pg.mouse.down();
+  await pg.mouse.move((sp[0].x + sp[1].x) / 2, sp[0].y); await pg.mouse.move(sp[1].x, sp[1].y); await pg.mouse.up();
+  const circ = await pg.evaluate(() => { const c = window.SimpleCAD.state.shapes[0]; return [c.cx, c.cy, c.r].map(n => Math.round(n * 1e6) / 1e6); });
+  check('円の角ハンドル拡縮は対角を固定し縦横の大きい方の倍率で相似拡縮する', JSON.stringify(circ) === '[72.5,72.5,47.5]', JSON.stringify(circ));
+  await pg.setViewportSize({ width: 390, height: 844 });
+  await pg.click('#btnExport');
+  const exportOverflow = await pg.evaluate(() => {
+    const bad = [];
+    for (const el of document.querySelectorAll('#exportMenu, #exportMenu *')) { const r = el.getBoundingClientRect(); if (r.width && (r.left < 0 || r.right > innerWidth)) bad.push(el.id || el.tagName); }
+    return bad;
+  });
+  check('390px幅で書き出しメニューの全コントロールが画面内に収まる', exportOverflow.length === 0, JSON.stringify(exportOverflow));
+  await pg.close();
+}
+{
+  const pg = await browser.newPage({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 2 });
+  await pg.goto(url);
+  await pg.waitForFunction(() => window.SimpleCAD && window.SimpleCAD.trimAPI, null, { timeout: 5000 });
+  await pg.evaluate(() => window.SimpleCAD.onboardAPI.dismiss(false));
+  const rv = await pg.evaluate(async () => {
+    const S = window.SimpleCAD, j = S.dumpJSON(), out = {}, ST = { stroke: '#000000', strokeWidth: 1, layer: 'L1' };
+    const load = (shapes, hidden) => S.loadJSON({ format: j.format, units: j.units, version: j.version, nextId: 9000, nextLayerId: 3, activeLayer: 'L1',
+      layers: [{ id: 'L1', name: 'A', visible: true, locked: false }, { id: 'L2', name: 'B', visible: !hidden, locked: false }], shapes });
+    const selectionColors = data => {
+      let cyan = 0, green = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (r < 90 && g > 170 && b > 220) cyan++;
+        if (r < 90 && g > 190 && b > 120 && b < 190) green++;
+      }
+      return { cyan, green };
+    };
+    const png = async on => {
+      document.getElementById('expSelOnly').checked = on;
+      const oc = URL.createObjectURL, ok = HTMLAnchorElement.prototype.click, blobs = [];
+      URL.createObjectURL = b => { blobs[blobs.length] = b; return 'blob:x'; }; HTMLAnchorElement.prototype.click = () => {};
+      let ret;
+      try { ret = S.exportPNG(); for (let i = 0; ret !== false && i < 40 && !blobs.length; i++) await new Promise(r => setTimeout(r, 50)); }
+      finally { URL.createObjectURL = oc; HTMLAnchorElement.prototype.click = ok; document.getElementById('expSelOnly').checked = false; }
+      if (!blobs.length) return { ret, colors: null };
+      const bm = await createImageBitmap(blobs[0]), cv = new OffscreenCanvas(bm.width, bm.height), ctx = cv.getContext('2d');
+      ctx.drawImage(bm, 0, 0);
+      return { ret, colors: selectionColors(ctx.getImageData(0, 0, bm.width, bm.height).data) };
+    };
+    // 1: 選択範囲のみPNGは回転ハンドル等のオーバーレイを含まない / 非表示レイヤーの選択図形にハンドルを描かない
+    S.setTool('select'); load([{ id: 'c', type: 'circle', cx: 50, cy: 50, r: 30, ...ST }]); S.select('c');
+    out.full = await png(false); out.sel = await png(true);
+    load([{ id: 'h', type: 'circle', cx: 50, cy: 50, r: 30, ...ST, layer: 'L2' }], true); S.select('h');
+    const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+    out.hidden = selectionColors(ctx.getImageData(0, 0, cv.width, cv.height).data);
+    // 2: 選択範囲のみの描き直しが失敗したらfalseを返し、エラーを通知
+    load([{ id: 'c', type: 'circle', cx: 50, cy: 50, r: 30, rot: 0.4, ...ST }]); S.select('c');
+    const transform = () => {
+      const { a, b, c, d, e, f } = ctx.getTransform();
+      return [a, b, c, d, e, f];
+    };
+    out.transformBefore = transform();
+    const P = CanvasRenderingContext2D.prototype, arc = P.arc; let once = true;
+    P.arc = function (...a) { if (once) { once = false; throw new Error('x'); } return arc.apply(this, a); };
+    try { out.fail = await png(true); } finally { P.arc = arc; }
+    out.transformAfter = transform();
+    out.failToast = document.getElementById('toast').textContent;
+    // 3: 延長は閉じた連線を順位付けから除き、重なった線を延長する
+    load([{ id: 'l', type: 'line', x1: 0, y1: 0, x2: 100, y2: 0, ...ST }, { id: 'v', type: 'line', x1: 150, y1: -50, x2: 150, y2: 50, ...ST },
+      { id: 't', type: 'polyline', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 40 }], closed: true, ...ST }]);
+    out.ext = S.trimAPI.extend({ x: 99, y: 0 }); const l = S.dumpJSON().shapes[0]; out.extLine = [l.x1, l.x2];
+    // 6: 矩形配列は Array.prototype.push が使えなくても全部作るか何も作らない
+    load([{ id: 'a', type: 'line', x1: 0, y1: 0, x2: 10, y2: 0, ...ST }]); S.select('a');
+    document.querySelector('#selActions button[data-act=array]').click();
+    document.getElementById('arModeR').checked = true; document.getElementById('arRows').value = '1'; document.getElementById('arCols').value = '2';
+    const u0 = S.historyAPI.stats().undo, push = Array.prototype.push;
+    Array.prototype.push = function () { throw new Error('push'); };
+    try { document.getElementById('arrayOk').click(); } catch (e) {} finally { Array.prototype.push = push; }
+    out.arr = { n: S.shapeCount(), du: S.historyAPI.stats().undo - u0 };
+    if (getComputedStyle(document.getElementById('arrayDlg')).display !== 'none') document.getElementById('arrayClose').click();
+    return out;
+  });
+  check('選択範囲のみのPNGはハンドル等のオーバーレイを含まず、非表示レイヤーの選択図形にはハンドルを描かない',
+    rv.full.colors?.cyan > 0 && rv.full.colors?.green > 0 && rv.sel.ret !== false &&
+    rv.sel.colors?.cyan === 0 && rv.sel.colors?.green === 0 && rv.hidden.green === 0, JSON.stringify([rv.full, rv.sel, rv.hidden]));
+  check('選択範囲のみPNGの描き直しが失敗したら書き出さずfalseとエラー通知を返す',
+    rv.fail.ret === false && rv.fail.colors === null && rv.failToast.includes('PNG書き出しに失敗しました'), JSON.stringify([rv.fail, rv.failToast]));
+  check('選択範囲のみPNGの失敗後もDPR 2のCanvas変換は回転しない',
+    JSON.stringify(rv.transformAfter) === JSON.stringify(rv.transformBefore), JSON.stringify([rv.transformBefore, rv.transformAfter]));
+  check('延長は重なった閉じた連線を対象から除き、下の線を延長する', rv.ext === '' && JSON.stringify(rv.extLine) === '[0,150]', JSON.stringify([rv.ext, rv.extLine]));
+  check('矩形配列はArray.prototype.pushが例外でも全件作成して取消1回分になる', rv.arr.n === 2 && rv.arr.du === 1, JSON.stringify(rv.arr));
+  // 4: 円の角ハンドルがアンカーの軸を跨いでも素の倍率 max(0, 0.5) で r=15 になる(跳ねない)
+  const sp = await pg.evaluate(() => {
+    const S = window.SimpleCAD, v = S.state.view, r = document.getElementById('cv').getBoundingClientRect();
+    S.clearAll(); S.setTool('select'); S.addShape({ id: 'ci', type: 'circle', cx: 50, cy: 50, r: 30, stroke: '#000000', strokeWidth: 1 }); S.select('ci');
+    const p = (x, y) => ({ x: r.left + x * v.scale + v.offsetX, y: r.top + y * v.scale + v.offsetY });
+    return [p(80, 80), p(50, 65), p(20, 50)];
+  });
+  await pg.mouse.move(sp[0].x, sp[0].y); await pg.mouse.down();
+  await pg.mouse.move(sp[1].x, sp[1].y); await pg.mouse.move(sp[2].x, sp[2].y); await pg.mouse.up();
+  const circ = await pg.evaluate(() => { const c = window.SimpleCAD.state.shapes[0]; return [c.cx, c.cy, c.r].map(n => Math.round(n * 1e6) / 1e6); });
+  check('円の角ハンドルがアンカーの軸上に来ても素の倍率の大きい方で縮小し跳ねない', JSON.stringify(circ) === '[35,35,15]', JSON.stringify(circ));
+  // 5: 280〜300px幅でも書き出しメニューは画面内に収まる
+  const over = {};
+  for (const w of [280, 300]) {
+    await pg.setViewportSize({ width: w, height: 700 });
+    await pg.evaluate(() => { if (document.getElementById('exportMenu').style.display !== 'none') document.getElementById('btnExport').click(); });
+    await pg.evaluate(() => document.getElementById('btnExport').click());
+    over[w] = await pg.evaluate(() => {
+      const bad = [], els = document.querySelectorAll('#exportMenu, #exportMenu *');
+      for (let i = 0; i < els.length; i++) { const r = els[i].getBoundingClientRect(); if (r.width && (r.left < 0 || r.right > innerWidth)) bad[bad.length] = (els[i].id || els[i].tagName) + ':' + Math.round(r.left) + '-' + Math.round(r.right); }
+      return bad;
+    });
+  }
+  check('280px・300px幅でも書き出しメニューの全コントロールが画面内に収まる', over[280].length === 0 && over[300].length === 0, JSON.stringify(over));
+  await pg.setViewportSize({ width: 1440, height: 700 });
+  await pg.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await pg.keyboard.press('Escape');
+  await pg.locator('#btnExport').press('ArrowDown');
+  const menuBefore = await pg.locator('#exportMenu').getAttribute('aria-hidden');
+  await pg.setViewportSize({ width: 280, height: 700 });
+  await pg.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const menuAfter = await pg.evaluate(() => ({
+    hidden: document.getElementById('exportMenu').getAttribute('aria-hidden'),
+    expanded: document.getElementById('btnExport').getAttribute('aria-expanded'),
+    focused: document.activeElement?.id,
+  }));
+  check('開いた書き出しメニューは1440pxから280pxへのリサイズで閉じる',
+    menuBefore === 'false' && menuAfter.hidden === 'true' && menuAfter.expanded === 'false' &&
+    menuAfter.focused === 'btnExport', JSON.stringify([menuBefore, menuAfter]));
+  await pg.close();
+}
 check('最終的にコンソールエラーなし', consoleErrors.length === 0, consoleErrors.join(' | '));
 
 await browser.close();

@@ -2,6 +2,10 @@ node_modules/
 .omc/
 *.log
 .DS_Store
+Thumbs.db
+desktop.ini
+*.url
+*.lnk
 drawing.pdf
 drawing.svg
 drawing.png
