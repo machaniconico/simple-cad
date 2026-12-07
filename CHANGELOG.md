@@ -9,7 +9,7 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 ### Added
 
 - 線種に一点鎖線・二点鎖線: 図形・レイヤー・既定様式で選べます(プロパティとレイヤー行の選択肢は 5 種類)。パターンは world mm 固定(一点鎖線 8,2,0.6,2 / 二点鎖線 8,2,0.6,2,0.6,2)で、画面・PNG・SVG・PDF・印刷に出力し、寸法は従来どおり実線です。DXF 書き出しは LTYPE 表を 5 件(CONTINUOUS / DASHED / DOTTED / DASHDOT / DIVIDE)にし、SVG 読込は長短の混じる `stroke-dasharray` を鎖線として取り込みます。保存形式のバージョンは 1 のままです。旧版で開くと、図形とレイヤーの新しい線種は実線になり、既定様式の新しい線種はその時点の既定の線種(例: 破線)のままになります。機械部品サンプルの中心線は一点鎖線になりました。
-- サンプル図面と初回案内: 上部の「📚」から間取り図(レイヤーごとの色・線幅・線種を ByLayer で適用)・機械部品(フランジ)・展開図(箱)を開けます。通常の JSON 読込と同じ処理で復元し、画面に合わせて表示、1 回の取り消しで元に戻り、自動保存にも反映されます。未保存の図形がある時は上書き前に確認します。初回訪問(自動保存も `simplecad.onboarding.v1` もない時)には、操作のヒントとサンプルへの導線を持つ非モーダルの案内カードを表示し、「閉じる」・Esc・サンプルを開く操作で記録して以後は出しません(書き出し・印刷には含まれません)。ヘルプの「はじめてのご案内を表示」から再表示できます。
+- サンプル図面と初回案内: 上部の「見本」から間取り図(レイヤーごとの色・線幅・線種を ByLayer で適用)・機械部品(フランジ)・展開図(箱)を開けます。通常の JSON 読込と同じ処理で復元し、画面に合わせて表示、1 回の取り消しで元に戻り、自動保存にも反映されます。未保存の図形がある時は上書き前に確認します。初回訪問(自動保存も `simplecad.onboarding.v1` もない時)には、操作のヒントとサンプルへの導線を持つ非モーダルの案内カードを表示し、「閉じる」・Esc・サンプルを開く操作で記録して以後は出しません(書き出し・印刷には含まれません)。ヘルプの「はじめてのご案内を表示」から再表示できます。
 - レイヤー既定様式と ByLayer(レイヤー準拠): レイヤーごとに色・線幅・線種を持ち、レイヤーパネルの各行で変更できます(確定ごとに 1 回の取り消し単位)。プロパティの「レイヤー準拠」を ON にすると「選択へ適用」と作図ツールの新規図形がレイヤー様式に追従し(寸法への適用は従来どおり対象外)、色スウォッチなど明示指定した項目だけ追従を外します。保存形式のバージョンは 1 のままで、旧ファイルは見た目そのままで開けます。DXF 書き出しは LAYER 表に色・線種・線幅を、追従項目を BYLAYER(62=256 / 6=BYLAYER / 370=-1)で出力し、DXF 取り込みは LAYER 表の様式を新規レイヤーへ入れ、ENTITIES 直下で BYLAYER 指定かつ配置先レイヤーと同じ値の項目だけ追従にします。
 - Touch modifier keys: on touch devices (`pointer: coarse`) or narrow screens, a small `⇧拘束` / `⎇複製` button pair appears at the bottom of the canvas. `⇧` acts as Shift (line/dimension 45° steps, square rectangle/circle ellipse, mirror axis 45° steps, temporary ortho release, add-to-selection) and `⎇` acts as Alt (drag to duplicate). One tap applies until the next committed shape or edit (pointer, numeric entry, Enter, polyline finish) and is also cleared by a tool change, Escape, or Undo/Redo; a second tap locks it (orange outline), a third tap releases; state is exposed via `aria-pressed`. Latches are cleared and ignored while the group is hidden (wide mouse layout). While the group is shown, the property and layer panels stop above it.
 - Object snap kinds: perpendicular (foot of the perpendicular from the previous drawing point to a line, polyline segment, or rectangle edge), tangent (from the previous point to a circle or arc), and nearest (closest point on a line, segment, rectangle edge, circle, or arc; lower priority than the other kinds). A "スナップの種類" list under the object-snap checkbox toggles 端点/中点/中心/交点/垂線/近接点/接線 individually (defaults: all on except 近接点); the object-snap checkbox stays the master switch. Saved per device in localStorage (`simplecad.osnapKinds.v1`), not in drawings. The snap marker shows a per-kind glyph and name.
@@ -43,6 +43,10 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Fixed
 
+- 連線入力中に Tab で直交・吸着などのボタンへ移って Enter を押すと、ボタンの切替と同時に連線が確定していた問題を修正しました(ボタン・リンク・summary と、レイヤー行の「アクティブにする」など role=button / menuitem 等の操作要素上の Enter は確定しません)。
+- 狭い画面(560px 以下)でレイヤーパネルを上寄せにし、自動保存失敗の通知や確定ボタンが最下段のレイヤー操作を覆わないようにしました。通知が何段重なっても、パネルの高さを通知・確定バー・修飾キー列の実際の上端までに抑えます。350px 以下では上部バーを 5 列にして全ボタン 44px 以上を保ち、ステータスバーの「選択」数を隠して横スクロールをなくしました。
+- 書出メニューは移動先のないフォーカス離脱(blur)でも閉じるようになりました(メニューを押している間の一時的な離脱だけは閉じず、時間による猶予はありません)。
+- Canvas 2D を初期化できないとき、画面幅によらず復旧手順の案内をステータスバーに省略せず折り返して表示します。
 - データ保全: JSON 保存と読込は同じ上限(16,000,000 B)をバイト数で判定します。整形で超える時はコンパクト形式で保存し、それでも超える時だけ保存を断ります。自動保存は容量不足の時に古いバックアップから退かして主スロットを優先し、失敗した保存はバックアップを変えません。主スロットが空または壊れている時は、第1世代が無くても古い世代から復元します(主スロットを読めなかった時は従来どおり)。上限を超える履歴は途中を抜かず最新 1 件を残すので、Undo の着地先と Redo が正しくなります。別のタブが同じ図面を更新した時は自動保存を止めて通知し、「最新を読み込む」「このタブで上書き」「JSON保存」から選べます(表示だけの違いは競合にしません)。
 - SVG export: rotated text was rotated twice (by the shape group and again on the `<text>`), so it came back at double the angle on re-import. Rotation is now applied once, about the shape center.
 - SVG import: the export's full-page background rectangle (now marked `data-simplecad-bg="1"`) is no longer imported as a 100×100 rectangle; other `%`-sized rectangles still import. Rotated text is placed so its box rotates about its center as in the app (previously shifted).
@@ -50,6 +54,7 @@ Keep entries concise, verifiable, and focused on what changed for users or opera
 
 ### Changed
 
+- 上部バー 14・左パレット 13・編集ツール 6 のボタンを、端末で字形が変わらない線画 SVG アイコンに統一しました(接地記号 `⏚`・`⫶` など豆腐化しやすい記号と絵文字を撤去)。表記も `New`→`新規`、`Fit`→`全体`、`📚`→`見本`、選択アクションの `群化`→`グループ`、`施錠`→`ロック` に揃えました。ボタン押下時の軽い縮小とダイアログの短いフェード表示を加え、`prefers-reduced-motion: reduce` ではトーストのフェードも含めて止めます。パネルの背景ぼかし(`backdrop-filter`)をやめ不透明にして、作図中の再描画負荷を下げました。
 - DXF 読込の線種写像: 名前に CENTER / CENTRE / DASHDOT を含む線種は一点鎖線、PHANTOM / DIVIDE / DASHDOTDOT を含む線種は二点鎖線になります(従来は CENTER / PHANTOM が破線、DASHDOT が点線)。名前で決まらない LTYPE は線と点の長短パターンから破線・点線・一点鎖線・二点鎖線へ分類します。取り込み済みの図形は変わりません。
 - Autosave now writes at most 5 seconds after the first unsaved change even while editing continues (previously every edit postponed it by 400 ms, so a crash during long continuous editing could lose all of it). The idle-time scheduling for normal editing and the synchronous flush on page hide are unchanged.
 - While a modal dialog (net, array, help) is open, drawing shortcuts such as Delete, arrow keys, and Ctrl+Z/Y/C/X/V/D/A/G no longer modify the drawing; Escape closes the dialog; Ctrl/Cmd+S and Ctrl/Cmd+O neither save/open nor trigger the browser's Save/Open, even with focus inside the dialog, and Enter during IME composition no longer submits the net dialog.

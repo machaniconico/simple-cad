@@ -1041,7 +1041,8 @@ if (existsSync('manifest.webmanifest')) {
         if (!html.includes(required)) problems.push(`index.html support metadata: missing ${required}`);
       }
       const colorScheme = htmlMetaContent(html, 'name', 'color-scheme').split(/\s+/).filter(Boolean);
-      if (!colorScheme.includes('dark') || !colorScheme.includes('light')) problems.push('index.html head: color-scheme must include dark and light');
+      // UI は暗色固定(用紙の白はキャンバス描画のみ)。light を混ぜるとフォーム部品やスクロールバーが白く浮く
+      if (colorScheme.join(' ') !== 'dark') problems.push('index.html head: color-scheme must be dark');
       const title = htmlTitle(html);
       if (title !== manifest.name) problems.push('index.html head: title must match manifest name');
       if (!htmlRelLinkWithHref(html, 'canonical', PUBLIC_URL)) problems.push(`index.html head: canonical link must be ${PUBLIC_URL}`);

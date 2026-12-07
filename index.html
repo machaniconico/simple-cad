@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="description" content="スマホ対応・依存なしのブラウザ2D CAD">
 <meta name="application-name" content="SimpleCAD">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#1e293b">
 <link rel="canonical" href="https://machaniconico.github.io/simple-cad/">
 <link rel="sitemap" type="application/xml" href="sitemap.xml">
@@ -32,15 +32,17 @@
 <title>SimpleCAD — ブラウザ簡易CAD</title>
 <style>
   :root {
+    color-scheme: dark;
     --bg: #0f172a;
     --panel: #1e293b;
     --panel2: #334155;
     --line: #475569;
+    --edge: #64748b; /* 入力・ボタンの境界(パネル上 3:1 以上) */
     --text: #e2e8f0;
     --muted: #94a3b8;
-    --accent: #38bdf8;
+    --accent: #38bdf8; /* 選択中・フォーカス・主ボタン専用 */
     --accent2: #0ea5e9;
-    --danger: #f87171;
+    --danger: #fca5a5;
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -52,6 +54,7 @@
     overscroll-behavior: none;
   }
   #app { display: flex; flex-direction: column; height: 100%; width: 100%; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 
   /* ===== 上部ツールバー ===== */
   #topbar {
@@ -60,65 +63,84 @@
     background: var(--panel); border-bottom: 1px solid var(--line);
     flex: 0 0 auto;
   }
-  #topbar .title { font-weight: 700; font-size: 15px; color: var(--accent); margin-right: 4px; white-space: nowrap; }
+  #topbar .title { font-weight: 700; font-size: 15px; margin-right: 4px; white-space: nowrap; }
   @media (max-width: 1040px) { #topbar .title { display: none; } } /* 📚 追加で上部バーが 1032px 必要になり 1000px 幅で 2 段に折り返して作図域が 44px 縮むため、狭い幅では表題を省いて 1 段に保つ */
   .group { display: flex; gap: 4px; align-items: center; }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
   .menu { position: absolute; top: 100%; left: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; z-index: 60; min-width: 130px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
   .menu button { display: block; width: 100%; text-align: left; background: none; color: var(--text); border: none; border-radius: 6px; padding: 8px 10px; font-size: 13px; cursor: pointer; }
   .menu button:hover { background: var(--panel2); }
+  .menu label { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
   #ctxMenu { position: fixed; margin: 0; max-height: 100vh; overflow: auto; z-index: 90; } #ctxMenu button { display: flex; gap: 16px; justify-content: space-between; } #ctxMenu [aria-disabled=true] { opacity: .45; } #ctxMenu kbd { color: var(--muted); }
   button.tbtn {
-    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    background: var(--panel2); color: var(--text); border: 1px solid var(--edge);
     border-radius: 8px; min-width: 44px; height: 38px; padding: 0 8px;
     font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   }
   button.tbtn:hover { background: #3f4d63; }
   button.tbtn:active { transform: translateY(1px); }
   button.tbtn:disabled { opacity: .4; cursor: default; }
+  /* 上部バーは通常フラット、ホバー・押下・展開・フォーカス時だけ塗る。表示系は右端へ寄せ「新規(全消去)」を Fit から離す */
+  #topbar .tbtn { background: none; border-color: transparent; padding: 0 6px; }
+  #topbar .i { width: 18px; height: 18px; } /* 線画化と「見本」ラベル追加で 1000px 幅でも 1 段に収める */
+  #topbar .tbtn:is(:hover, :active, :focus-visible, [aria-pressed=true], [aria-expanded=true]) { background: var(--panel2); border-color: var(--edge); }
+  #topbar .view { margin-left: auto; }
+  /* 主ボタン(作成・適用) */
+  button.btn-pri { width: 100%; margin-top: 8px; background: var(--accent2); color: #001; border-color: var(--accent); font-weight: 600; }
+  button.btn-pri:hover { background: var(--accent); }
 
   /* ===== 本体 ===== */
   #main { flex: 1 1 auto; position: relative; min-height: 0; }
+  /* 暗色バーと白い用紙の境目に奥行きを付ける(操作は奪わない) */
+  #main::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(15,23,42,.12), inset 0 2px 8px rgba(15,23,42,.08); }
+  #main:has(> #cv:focus-visible)::after { box-shadow: inset 0 0 0 2px #020617; }
   #cv { display: block; width: 100%; height: 100%; touch-action: none; background: #0b1220; }
+  /* フローティングパネル: 白い用紙上でも縁が滲まないよう輪郭を補強 */
+  #tools, #props, #layers, #mods { box-shadow: 0 4px 16px rgba(2,6,23,.28), 0 0 0 1px rgba(15,23,42,.4); }
 
   /* ===== 左ツールパレット ===== */
   #tools {
     position: absolute; top: 10px; left: 10px;
     display: flex; flex-direction: column; gap: 6px;
     max-height: calc(100% - 20px); overflow-y: auto; overflow-x: hidden;
-    background: rgba(30,41,59,.92); padding: 6px; border-radius: 12px; border: 1px solid var(--line);
-    backdrop-filter: blur(4px);
+    background: var(--panel); padding: 6px; border-radius: 12px; border: 1px solid var(--line);
   }
   button.tool {
-    width: 48px; height: 48px; border-radius: 10px; border: 1px solid var(--line);
+    width: 48px; height: 48px; border-radius: 10px; border: 1px solid var(--edge);
     background: var(--panel2); color: var(--text); font-size: 20px; cursor: pointer;
     display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1;
   }
-  button.tool .lbl { font-size: 9px; margin-top: 2px; color: var(--muted); }
-  button.tool.active { background: var(--accent2); border-color: var(--accent); color: #001; }
-  button.tool.active .lbl { color: #012; }
+  button.tool .lbl { font-size: 10px; margin-top: 2px; }
+  /* 線画アイコン(絵文字は端末で字形・色が揺れ豆腐化もするため使わない)。押下のみ 120ms 縮める */
+  .i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  #editBox .i { width: 16px; height: 16px; }
+  #props #editBox button { display: inline-flex; align-items: center; justify-content: center; gap: 2px; padding: 0 4px; white-space: nowrap; }
+  #topbar .tbtn, button.tool { transition: transform .12s; }
+  #topbar .tbtn:active, button.tool:active { transform: scale(.97); }
+  button.tool.active, #props #editBox [aria-pressed=true] { background: var(--accent2); border-color: var(--accent); color: #001; }
 
   /* ===== 右プロパティパネル ===== */
   #props {
     position: absolute; top: 10px; right: 10px; width: 184px;
     max-height: calc(100% - 20px); overflow: auto;
-    background: rgba(30,41,59,.94); border: 1px solid var(--line); border-radius: 12px;
-    padding: 10px; font-size: 12px; backdrop-filter: blur(4px);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px; font-size: 12px;
   }
-  #props h3 { margin: 0 0 8px; font-size: 12px; color: var(--accent); }
+  #props h3, .nptitle { margin: 0 0 8px; font-size: 12px; font-weight: 600; }
+  .nptitle { margin: 6px 0 4px; }
   #props label { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 6px 0; }
-  #props input[type=range] { flex: 1; }
-  #props input[type=color] { width: 36px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
-  #props select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px; }
-  #props input[type=number] { width: 72px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 5px; font-size: 12px; }
+  #props input[type=range] { flex: 1; min-width: 0; }
+  #props input[type=color] { width: 36px; height: 26px; padding: 0; border: 1px solid var(--edge); border-radius: 6px; background: none; }
+  #props select, #props input[type=number] { background: var(--panel2); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; padding: 3px; }
+  #props input[type=number] { width: 72px; padding: 3px 5px; font-size: 12px; }
   #swatches, #fillSwatches { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
-  #swatches button, #fillSwatches button { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--line); cursor: pointer; padding: 0; font-size: 11px; color: var(--muted); background: var(--panel2); }
+  #swatches button, #fillSwatches button { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--edge); cursor: pointer; padding: 0; font-size: 11px; color: var(--muted); background: var(--panel2); }
   #swatches button:hover, #fillSwatches button:hover { outline: 2px solid var(--accent); }
-  #numProps .nptitle { color: var(--accent); margin: 6px 0 4px; }
   #numProps .npro { color: var(--muted); }
-  #alignBox .alrow, #orderBox .alrow, #selActions .alrow, #editBox { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 3px; }
-  #alignBox button, #orderBox button, #selActions button, #editBox button { flex: 1 1 auto; min-width: 30px; height: 32px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font-size: 13px; cursor: pointer; }
-  #alignBox button:hover, #orderBox button:hover, #selActions button:hover, #editBox button:hover { background: #3f4d63; }
+  #props .alrow { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 3px; }
+  #props .alrow button { flex: 1 1 auto; min-width: 30px; height: 32px; background: var(--panel2); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; font-size: 13px; cursor: pointer; }
+  #props .alrow button:hover { background: #3f4d63; }
+  #props #editBox [aria-pressed=true]:hover { background: var(--accent); }
   #selActions button[data-act=del] { color: var(--danger); }
   .chk { display: inline-flex; align-items: center; gap: 4px; }
   #props .row2 { display: flex; gap: 6px; }
@@ -126,18 +148,27 @@
   .hint { color: var(--muted); font-size: 11px; margin-top: 6px; line-height: 1.4; }
   #props.collapsed .body { display: none; }
   #propToggle { float: right; cursor: pointer; color: var(--muted); border: none; background: none; font-size: 14px; }
+  /* 文脈適応: 適用ボタンは選択時のみ・字高は文字ツール/文字選択時のみ・辺数は正多角形ツール時のみ。レイヤー準拠 ON の線様式は控えめに */
+  #props:not(.has-sel) :is(.sel, .row2), #props:not(.f-on) label:has(#pFont), #props:not(.s-on) label:has(#pSides) { display: none; }
+  #props:has(#pByLayer:checked) :is(label:has(#pStroke, #pWidth, #pDash), #swatches) { opacity: .45; }
+  #props.collapsed.has-sel #propToggle { color: var(--accent); }
+  #props #editBox { display: grid; grid-template-columns: repeat(3, 1fr); }
+  #props #editBox button { min-width: 0; padding: 0; font-size: 11px; }
+  #props .body > details > summary { margin: 8px 0 2px; font-weight: 600; cursor: pointer; }
 
-  /* ポリライン確定ボタン */
-  #confirmBar {
-    position: absolute; bottom: 54px; left: 50%; transform: translateX(-50%);
-    display: none; gap: 8px;
+  /* 下部オーバーレイ: 通知と確定ボタンを縦積みにして重ねない(空き領域は作図面を奪わない) */
+  #dock {
+    position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 61; /* 初回案内(60)より手前 */
+    display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
   }
+  /* ポリライン確定ボタン */
+  #confirmBar { order: 1; display: none; gap: 8px; pointer-events: auto; }
   #confirmBar.show { display: flex; }
   #confirmBar button {
     background: var(--accent2); color: #001; border: none; border-radius: 20px;
     height: 40px; padding: 0 18px; font-size: 14px; font-weight: 600; cursor: pointer;
   }
-  #confirmBar button.cancel { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+  #confirmBar button.cancel { background: var(--panel2); color: var(--text); border: 1px solid var(--edge); }
 
   /* ===== 下部ステータスバー ===== */
   #status {
@@ -146,57 +177,64 @@
     background: var(--panel); border-top: 1px solid var(--line);
     font-size: 12px; color: var(--muted); white-space: nowrap; overflow-x: auto;
   }
-  #status b { color: var(--text); font-weight: 600; }
+  #status b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  /* 次の一手ガイド: 残り幅に収め、はみ出す分は省略記号 */
+  #status #hint { flex: 1 1 0; min-width: 0; margin: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  #status.has-err { flex-wrap: wrap; white-space: normal; }
+  #status #hint.hint-err { display: inline; flex-basis: 100%; white-space: normal; overflow: visible; } /* 描画不能の復旧案内は幅によらず全文を折り返して出す */
+  .stg { font: inherit; color: inherit; background: none; border: 1px solid var(--edge); border-radius: 6px; padding: 1px 8px; cursor: pointer; }
+  .stg[aria-pressed=true] { background: var(--accent2); border-color: var(--accent); color: #001; }
+  #status .stg b { color: inherit; }
   #numBtn { font: 12px system-ui; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--accent); background: var(--panel2); color: var(--text); }
   #numBox { position: absolute; z-index: 31; flex-direction: column; gap: 2px; }
   #numBox input { width: 170px; padding: 4px 6px; background: rgba(15,23,42,.95); color: #fff; border: 1px solid var(--accent); border-radius: 6px; font: 13px system-ui; }
-  #numErr { color: #f87171; font-size: 11px; background: rgba(15,23,42,.9); }
+  #numErr { color: var(--danger); font-size: 11px; background: rgba(15,23,42,.9); }
 
   /* タッチ用修飾キー(⇧/⎇) */
   #mods { position: absolute; bottom: 10px; left: 84px; display: none; gap: 6px; padding: 5px; background: rgba(30,41,59,.92); border: 1px solid var(--line); border-radius: 12px; }
-  #mods button { width: 44px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
-  #mods .lbl { font-size: 9px; margin-top: 2px; color: var(--muted); }
+  #mods button { width: 44px; height: 40px; border-radius: 10px; border: 1px solid var(--edge); background: var(--panel2); color: var(--text); font-size: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+  #mods .lbl { font-size: 10px; margin-top: 2px; }
   #mods [aria-pressed=true] { background: var(--accent2); color: #001; }
   #mods .lock { outline: 2px solid #f59e0b; }
-  @media (pointer: coarse), (max-width: 560px) { #mods { display: flex; } #main #props { max-height: calc(100% - 80px); } #main #layers { bottom: 70px; } } /* パネルは修飾キー列の上で止める */
-  /* スマホ調整 */
-  @media (max-width: 560px) {
-    #props { width: 150px; padding: 8px; }
-    #topbar .title { display: none; }
-    button.tbtn { min-width: 40px; height: 36px; font-size: 12px; padding: 0 6px; }
-    button.tool { width: 44px; height: 44px; }
-  }
-  /* レイヤーパネル */
+  /* レイヤーパネル(ツールパレットの右) */
   #layers {
-    position: absolute; bottom: 12px; left: 10px; width: 230px; max-height: 50%;
-    background: rgba(30,41,59,.96); border: 1px solid var(--line); border-radius: 12px;
-    display: flex; flex-direction: column; overflow: hidden; backdrop-filter: blur(4px); z-index: 20;
+    position: absolute; bottom: 12px; left: 84px; width: 230px; max-height: 50%;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    display: flex; flex-direction: column; overflow: hidden; z-index: 20;
   }
-  #layers .lhead { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--accent); }
-  #layers .lhead button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; width: 28px; height: 28px; cursor: pointer; margin-left: 2px; }
+  #layers .lhead { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+  #layers .lhead button { background: var(--panel2); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; width: 28px; height: 28px; cursor: pointer; margin-left: 2px; }
   #layerList { overflow-y: auto; padding: 4px; }
-  .lrow { display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 8px; font-size: 12px; }
+  .lrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border-radius: 8px; font-size: 12px; }
   .lrow.active { background: rgba(56,189,248,.18); }
   .lrow button { background: none; border: none; cursor: pointer; font-size: 15px; width: 26px; height: 26px; border-radius: 6px; color: var(--text); }
   .lrow button.off { opacity: .35; }
-  .lrow .lname { flex: 1; background: none; border: 1px solid transparent; color: var(--text); border-radius: 6px; padding: 3px 5px; font-size: 12px; min-width: 0; }
-  .lrow .lname:focus { border-color: var(--line); background: var(--panel2); outline: none; }
-  .lrow { flex-wrap: wrap; }
-  .lrow .lname { min-width: 60px; }
-  .lrow .lcol { width: 26px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; }
+  .lrow .lname { flex: 1; background: none; border: 1px solid transparent; color: var(--text); border-radius: 6px; padding: 3px 5px; font-size: 12px; min-width: 60px; }
+  .lrow .lname:focus { border-color: var(--edge); background: var(--panel2); outline: none; }
+  .lrow .lcol { width: 26px; height: 22px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: none; }
   .lrow .lwid { width: 52px; } .lrow .ldash { max-width: 84px; }
-  .lrow .lwid, .lrow .ldash { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; font-size: 11px; padding: 2px 3px; }
+  .lrow .lwid, .lrow .ldash { background: var(--panel2); color: var(--text); border: 1px solid var(--edge); border-radius: 5px; font-size: 11px; padding: 2px 3px; }
   .lrow .ldot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); cursor: pointer; flex: 0 0 auto; }
   .lrow.active .ldot { border-color: var(--accent); background: var(--accent); }
-  /* モーダル(ヘルプ/配列) */
-  #help, #arrayDlg, #xformDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
-  #arrayDlg input, #xformDlg input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-  #help .helpcard, #arrayDlg .helpcard, #xformDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 460px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  #help h2, #arrayDlg h2, #xformDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
-  #help h3 { margin: 14px 0 4px; font-size: 13px; color: var(--accent2); }
+  /* モーダル共通(ヘルプ/配列/変形/展開図/オフセット/サンプル) */
+  [role=dialog] { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+  [role=dialog] input, [role=dialog] select { background: var(--panel2); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; padding: 4px 6px; }
+  .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 320px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #help .helpcard { max-width: 460px; }
+  #arrayDlg .helpcard, #xformDlg .helpcard { max-width: 280px; }
+  [role=dialog] .helpcard { transition: opacity .14s, transform .14s; }
+  @starting-style { [role=dialog] .helpcard { opacity: 0; transform: scale(.97); } }
+  .helpcard h2 { margin: 0 36px 10px 0; font-size: 17px; font-weight: 600; }
+  /* 閉じるボタン(各カードの先頭) */
+  .helpcard > button:first-child { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--edge); cursor: pointer; }
+  .dl { display: flex; justify-content: space-between; align-items: center; margin: 6px 0; } .dl input { width: 80px; } #netDlg .dl input { width: 90px; } .dl select { width: 140px; }
+  [role=dialog] .chk { display: flex; gap: 6px; margin: 8px 0; }
+  .xe { color: var(--danger); font-size: 12px; margin: 0 0 6px; min-height: 16px; }
+  #arModeP:checked~#arRect, #arModeR:checked~#arPolar { display: none; }
+  #help h3 { margin: 14px 0 4px; font-size: 13px; }
   #help ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
   #help table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  #help th { text-align: left; color: var(--accent2); padding: 6px 0 2px; }
+  #help th { text-align: left; padding: 6px 0 2px; }
   #help td { padding: 2px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
   #help td:first-child { width: 42%; overflow-wrap: anywhere; }
   #help kbd { display: inline-block; margin: 0 2px 2px 0; font: inherit; color: #fff; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
@@ -204,20 +242,13 @@
   #help a { color: var(--accent); }
   #requestPersistentStorage, #downloadSupportInfo, #downloadSupportJson, #copySupportInfo { margin-top: 8px; }
   #requestPersistentStorage { margin-right: 6px; }
-  #supportDiagnosticsText { margin-top: 8px; width: 100%; min-height: 118px; box-sizing: border-box; resize: vertical; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
-  .dl { display: flex; justify-content: space-between; margin: 6px 0; } .dl input { width: 80px; } .xe { color: #ef4444; font-size: 12px; margin: 0; } #arModeP:checked~#arRect, #arModeR:checked~#arPolar { display: none; }
-  #helpClose, #arrayClose, #xformClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
-  #netDlg, #offsetDlg, #samplesDlg { position: absolute; inset: 0; background: rgba(2,6,23,.7); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
-  #netDlg input, #netDlg select, #offsetDlg input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-  #netDlg .helpcard, #offsetDlg .helpcard, #samplesDlg .helpcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; max-width: 320px; width: 100%; max-height: 86%; overflow-y: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  #netDlg h2, #offsetDlg h2, #samplesDlg h2 { margin: 0 0 10px; font-size: 17px; color: var(--accent); }
-  #netClose, #samplesClose { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  #supportDiagnosticsText { margin-top: 8px; width: 100%; min-height: 118px; box-sizing: border-box; resize: vertical; background: var(--panel2); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; padding: 8px; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
   #samplesList button { display: block; width: 100%; text-align: left; margin: 6px 0; padding: 8px 10px; height: auto; line-height: 1.4; }
   #samplesList small { display: block; color: var(--muted); font-size: 12px; }
   #onboard { position: absolute; right: 12px; bottom: 44px; z-index: 60; width: min(300px, calc(100% - 24px)); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.4); font-size: 13px; }
-  #onboard h2 { margin: 0 24px 6px 0; font-size: 15px; color: var(--accent); }
+  #onboard h2 { margin: 0 24px 6px 0; font-size: 15px; font-weight: 600; }
   #onboard ul { margin: 0 0 8px; padding-left: 18px; line-height: 1.5; }
-  #onboardClose { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  #onboardClose { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--edge); cursor: pointer; }
   @media print { #onboard { display: none !important; } }
   .toast {
     position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%);
@@ -226,10 +257,12 @@
     opacity: 0; transition: opacity .2s; z-index: 50;
   }
   .toast.show { opacity: 1; }
+  /* 動きを減らす設定: 押下の移動・ダイアログ出現・トーストのフェードを止める(表示時間・輪郭・選択色はそのまま) */
+  @media (prefers-reduced-motion: reduce) { #topbar .tbtn, button.tool, [role=dialog] .helpcard, .toast { transition: none; } #topbar .tbtn:active, button.tbtn:active, button.tool:active { transform: none; } }
   .notice-stack {
-    position: absolute; right: 10px; bottom: calc(56px + var(--safe-bottom)); z-index: 55;
+    align-self: flex-end;
     display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
-    width: min(430px, calc(100% - 20px)); pointer-events: none;
+    width: min(430px, 100%); pointer-events: none;
   }
   .app-notice {
     pointer-events: auto; display: flex; align-items: center; gap: 8px; width: 100%;
@@ -241,7 +274,7 @@
   #tabConflictNotice .msg { flex-basis: 100%; }
   .app-notice .msg { min-width: 0; flex: 1 1 auto; line-height: 1.35; }
   .app-notice button {
-    flex: 0 0 auto; height: 30px; border-radius: 6px; border: 1px solid var(--line);
+    flex: 0 0 auto; height: 30px; border-radius: 6px; border: 1px solid var(--edge);
     background: var(--panel2); color: var(--text); padding: 0 10px; font-size: 12px; cursor: pointer;
   }
   .app-notice button.primary { background: var(--accent2); border-color: var(--accent); color: #001; font-weight: 700; }
@@ -251,18 +284,48 @@
   .autosave-notice button.primary { background: #f59e0b; border-color: #fbbf24; color: #111827; }
   .autosave-notice button.primary:hover { background: #fbbf24; }
   @media (max-width: 560px) {
-    .notice-stack { left: 8px; right: 8px; bottom: calc(52px + var(--safe-bottom)); width: auto; }
+    .notice-stack { align-self: stretch; width: auto; }
     .app-notice { flex-wrap: wrap; }
     .app-notice .msg { flex-basis: 100%; }
     .app-notice button { padding: 0 8px; height: 36px; }
+  }
+  /* 幅・指操作の上書きは基本ルールより後ろに置く(同じ詳細度では後勝ち) */
+  @media (pointer: coarse), (max-width: 560px) { #mods { display: flex; } #main #props { max-height: calc(100% - 80px); } #dock { bottom: 70px; max-height: calc(100% - 80px); overflow-y: auto; } #main.layers-open #dock { max-height: max(80px, calc(100% - 230px)); } #main #layers { top: 60px; bottom: auto; max-height: var(--layers-max, calc(100% - 140px)); } .toast { bottom: 118px; } } /* 修飾キー列の上で止める。上限は fitLayersPanel() が #dock/#mods の上端から --layers-max で厳密に計算する(未計算時の保険だけ calc) */
+  /* 幅561px以上のタッチ端末は #layers(left:84px; width:230px)と #props(right:10px)が横に重ならないので、上端まで使って低い画面(640×320)でも一覧行を確保する */
+  @media (pointer: coarse) and (min-width: 561px) { #main #layers { top: 10px; bottom: auto; } }
+  /* スマホ調整 */
+  @media (max-width: 560px) {
+    #props { width: 150px; padding: 8px; }
+    button.tool { width: 44px; height: 44px; }
+    /* 上部バー: 7列×2段(履歴+ファイル / 挿入+表示)。アイコン上・ラベル下 */
+    #topbar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding: calc(4px + var(--safe-top)) 6px 4px; }
+    #topbar > .group { display: contents; }
+    #topbar .sep, #topbar .title { display: none; }
+    #topbar button.tbtn { width: 100%; min-width: 0; height: 46px; padding: 0 2px; flex-direction: column; gap: 2px; font-size: 16px; line-height: 1; }
+    #topbar .lbl { font-size: 10px; white-space: nowrap; }
+    #status { gap: 8px; } #status .nm, #hint { display: none; }
+    #main #layers, #dock { left: 78px; right: 10px; width: auto; }
+    #onboard { bottom: 74px; }
+  }
+  @media (max-width: 350px) { #topbar { grid-template-columns: repeat(5, 1fr); } #status { gap: 6px; padding-left: 6px; padding-right: 6px; } #status .stg { padding: 1px 4px; } #status .n3 { display: none; } } /* 320px幅: 全ボタン44px以上・ステータスを横スクロールさせない */
+  /* 指操作: タップ標的を広げる */
+  @media (pointer: coarse) {
+    #swatches button, #fillSwatches button { width: 30px; height: 30px; }
+    .lrow button { width: 36px; height: 36px; }
+    #status { min-height: 36px; } .stg { min-height: 28px; }
+    .lrow .ldot { position: relative; }
+    .lrow .ldot::after { content: ""; position: absolute; inset: -9px -4px -9px -9px; }
+    .helpcard > button:first-child, #layers .lhead #layerClose, #onboardClose { width: 40px; height: 40px; }
   }
   button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
     box-shadow: 0 0 0 3px rgba(56,189,248,.24);
   }
+  /* キャンバスは濃色(#main::after)+明色の二重枠: 白い用紙上でも見える */
   #cv:focus-visible {
-    outline-offset: -3px;
+    outline: 3px solid var(--accent);
+    outline-offset: -5px;
   }
   #swatches button:focus-visible, #fillSwatches button:focus-visible, .lrow .ldot:focus-visible {
     outline-color: var(--accent2);
@@ -283,39 +346,41 @@
 <div id="app">
   <!-- 上部バー -->
   <header id="topbar" role="toolbar" aria-label="主要操作">
-    <span class="title">📐 SimpleCAD</span>
+    <span class="title">SimpleCAD</span>
     <div class="group">
-      <button class="tbtn" id="btnUndo" title="元に戻す (Ctrl+Z)">↶</button>
-      <button class="tbtn" id="btnRedo" title="やり直し (Ctrl+Y)">↷</button>
+      <button class="tbtn" id="btnUndo" title="元に戻す (Ctrl+Z)"><svg class="i" viewBox="0 0 20 20"><path d="M7 4 3 8l4 4M3 8h9a4.5 4.5 0 0 1 0 9H8"/></svg></button>
+      <button class="tbtn" id="btnRedo" title="やり直し (Ctrl+Y)"><svg class="i" viewBox="0 0 20 20"><path d="M13 4l4 4-4 4M17 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button>
     </div>
     <div class="sep"></div>
     <div class="group">
-      <button class="tbtn" id="btnNew" title="全消去">🗑 New</button>
-      <button class="tbtn" id="btnFit" title="画面に合わせる">⤢ Fit</button>
-      <button class="tbtn" id="btnLayers" title="レイヤー">🗂 レイヤー</button>
-      <button class="tbtn" id="btnHelp" title="ヘルプ (?)">？</button>
-      <button class="tbtn" id="btnFull" title="全画面">⛶</button>
-    </div>
-    <div class="sep"></div>
-    <div class="group">
-      <button class="tbtn" id="btnSave" title="JSON保存">💾 保存</button>
-      <button class="tbtn" id="btnLoad" title="JSON読込">📂 読込</button>
-      <button class="tbtn" id="btnSamples" title="サンプル図面を開く" aria-label="サンプルを開く" aria-haspopup="dialog">📚</button>
-      <button class="tbtn" id="btnImport" title="DXF / SVG を取り込み">📥 取込</button>
-      <button class="tbtn" id="btnImg" title="画像を配置(トレース用)">🖼 画像</button>
-      <button class="tbtn" id="btnNet" title="展開図を生成(直方体・円柱・円錐)">📦 展開図</button>
+      <button class="tbtn" id="btnNew" title="全消去"><svg class="i" viewBox="0 0 20 20"><path d="M5 2h7l4 4v12H5zM12 2v4h4"/></svg><span class="lbl">新規</span></button>
+      <button class="tbtn" id="btnLoad" title="JSON読込"><svg class="i" viewBox="0 0 20 20"><path d="M2 4h6l2 2h8v10H2z"/></svg><span class="lbl">読込</span></button>
+      <button class="tbtn" id="btnSave" title="JSON保存"><svg class="i" viewBox="0 0 20 20"><path d="M3 3h11l3 3v11H3zM6 3v4h7V3M6 17v-5h8v5"/></svg><span class="lbl">保存</span></button>
+      <button class="tbtn" id="btnImport" title="DXF / SVG を取り込み"><svg class="i" viewBox="0 0 20 20"><path d="M10 2v10M6 8l4 4 4-4M3 12v5h14v-5"/></svg><span class="lbl">取込</span></button>
       <span class="group" style="position:relative">
-        <button class="tbtn" id="btnExport" title="書き出し" aria-haspopup="menu" aria-expanded="false" aria-controls="exportMenu">⬇ 書出 ▾</button>
+        <button class="tbtn" id="btnExport" title="書き出し" aria-haspopup="menu" aria-expanded="false" aria-controls="exportMenu"><svg class="i" viewBox="0 0 20 20"><path d="M10 13V3M6 7l4-4 4 4M3 12v5h14v-5"/></svg><span class="lbl">書出 ▾</span></button>
         <div id="exportMenu" class="menu" style="display:none;left:auto;right:0;max-width:calc(100vw - 16px)" role="menu" aria-label="書き出し形式" aria-hidden="true">
-          <label style="display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:12px;color:var(--muted);cursor:pointer"><input type="checkbox" id="expSelOnly" aria-label="選択範囲のみ書き出す"> 選択範囲のみ</label>
+          <label><input type="checkbox" id="expSelOnly" aria-label="選択範囲のみ書き出す"> 選択範囲のみ</label>
           <button data-exp="svg" role="menuitem">SVG (ベクター)</button>
           <button data-exp="png" role="menuitem">PNG (画像)</button>
           <button data-exp="pdf" role="menuitem">PDF (縮尺指定)</button>
-          <label style="display:flex;align-items:center;gap:6px;padding:2px 10px 6px;font-size:12px;color:var(--muted)">PDF縮尺 <select id="expPdfScale" aria-label="PDFの縮尺"><option>1:1</option><option>1:2</option><option>1:5</option><option>1:10</option><option>1:20</option><option>1:50</option><option>1:100</option><option>2:1</option></select></label>
+          <label>PDF縮尺 <select id="expPdfScale" aria-label="PDFの縮尺"><option>1:1</option><option>1:2</option><option>1:5</option><option>1:10</option><option>1:20</option><option>1:50</option><option>1:100</option><option>2:1</option></select></label>
           <button data-exp="dxf" role="menuitem">DXF (CAD連携)</button>
           <button data-exp="print" role="menuitem">🖨 印刷 (実寸)</button>
         </div>
       </span>
+    </div>
+    <div class="sep"></div>
+    <div class="group">
+      <button class="tbtn" id="btnImg" title="画像を配置(トレース用)"><svg class="i" viewBox="0 0 20 20"><path d="M2 4h16v12H2zM2 14l5-5 5 5 2-2 4 4"/><circle cx="13.5" cy="7.5" r="1"/></svg><span class="lbl">画像</span></button>
+      <button class="tbtn" id="btnNet" title="展開図を生成(直方体・円柱・円錐)"><svg class="i" viewBox="0 0 20 20"><path d="M7.5 2h5v16h-5zM2 7.5h16v5H2z"/></svg><span class="lbl">展開図</span></button>
+      <button class="tbtn" id="btnSamples" title="サンプル図面を開く" aria-label="見本(サンプル)を開く" aria-haspopup="dialog"><svg class="i" viewBox="0 0 20 20"><path d="M10 5C8 3 5 3 2 4v12c3-1 6-1 8 1 2-2 5-2 8-1V4c-3-1-6-1-8 1zv12"/></svg><span class="lbl">見本</span></button>
+    </div>
+    <div class="group view">
+      <button class="tbtn" id="btnFit" title="画面に合わせる"><svg class="i" viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 7h6v6H7z"/></svg><span class="lbl">全体</span></button>
+      <button class="tbtn" id="btnLayers" title="レイヤー"><svg class="i" viewBox="0 0 20 20"><path d="M10 3 2 7l8 4 8-4zM2 10.5l8 4 8-4M2 14l8 4 8-4"/></svg><span class="lbl">レイヤー</span></button>
+      <button class="tbtn" id="btnFull" title="全画面"><svg class="i" viewBox="0 0 20 20"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5M3 3l5 5M17 3l-5 5M17 17l-5-5M3 17l5-5"/></svg></button>
+      <button class="tbtn" id="btnHelp" title="ヘルプ (?)"><svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M7.5 8a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M10 15v.01"/></svg></button>
     </div>
     <input type="file" id="fileInput" accept="application/json,.json" aria-label="JSONファイルを選択" style="display:none">
     <input type="file" id="importInput" accept=".dxf,.svg,image/svg+xml" aria-label="DXFまたはSVGファイルを選択" style="display:none">
@@ -330,75 +395,50 @@
     <textarea id="textInput" rows="1" aria-label="文字入力" placeholder="文字を入力 (改行可 / Ctrl+Enterで確定)" style="display:none; position:absolute; z-index:30; background:rgba(15,23,42,.95); color:#fff; border:1px solid var(--accent); border-radius:6px; padding:4px 6px; font-size:14px; resize:both; min-width:120px; line-height:1.25; white-space:pre;"></textarea>
 
     <div id="numBox" style="display:none"><input id="numIn" aria-label="座標・長さの数値入力" autocomplete="off" spellcheck="false" placeholder="長さ / 長さ&lt;角度 / @dx,dy / x,y"><span id="numErr" role="alert"></span></div>
-    <div id="mods" role="group" aria-label="タッチ用修飾キー"><button id="modS" aria-pressed="false" title="Shift相当(1回押し=次の操作のみ / 2回押し=固定 / 3回押し=解除)">⇧<span class="lbl">拘束</span></button><button id="modA" aria-pressed="false" title="Alt相当: ドラッグで複製(1回押し=次の操作のみ / 2回押し=固定 / 3回押し=解除)">⎇<span class="lbl">複製</span></button></div>
+    <div id="mods" role="group" aria-label="タッチ用修飾キー"><button id="modS" aria-pressed="false" aria-label="拘束(Shift): 解除" title="Shift相当(1回押し=次の操作のみ / 2回押し=固定 / 3回押し=解除)">⇧<span class="lbl">拘束</span></button><button id="modA" aria-pressed="false" aria-label="複製(Alt): 解除" title="Alt相当: ドラッグで複製(1回押し=次の操作のみ / 2回押し=固定 / 3回押し=解除)">⎇<span class="lbl">複製</span></button></div>
 
     <!-- ツールパレット -->
     <div id="tools" role="toolbar" aria-label="作図ツール">
-      <button class="tool active" data-tool="select" title="選択/移動">🖱<span class="lbl">選択</span></button>
-      <button class="tool" data-tool="line" title="線分">／<span class="lbl">線</span></button>
-      <button class="tool" data-tool="rect" title="矩形">▭<span class="lbl">矩形</span></button>
-      <button class="tool" data-tool="circle" title="円">◯<span class="lbl">円</span></button>
-      <button class="tool" data-tool="ellipse" title="楕円">⬭<span class="lbl">楕円</span></button>
-      <button class="tool" data-tool="arc" title="円弧(中心→始点→終点)">⌒<span class="lbl">円弧</span></button>
-      <button class="tool" data-tool="polyline" title="ポリライン">⏚<span class="lbl">連線</span></button>
-      <button class="tool" data-tool="polygon" title="正多角形">⬡<span class="lbl">多角</span></button>
-      <button class="tool" data-tool="text" title="文字">A<span class="lbl">文字</span></button>
-      <button class="tool" data-tool="dim" title="寸法線">↔<span class="lbl">寸法</span></button>
-      <button class="tool" data-tool="angle" title="角度寸法(頂点→2辺)">∠<span class="lbl">角度</span></button>
-      <button class="tool" data-tool="chain" title="連続寸法(点を連続クリック)">⇿<span class="lbl">連寸</span></button>
-      <button class="tool" data-tool="erase" title="削除">⌫<span class="lbl">削除</span></button>
+      <button class="tool active" data-tool="select" title="選択/移動"><svg class="i" viewBox="0 0 20 20"><path d="M5 3v13l3.5-3.5 2.5 5.5 2.2-1-2.5-5.3H16z"/></svg><span class="lbl">選択</span></button>
+      <button class="tool" data-tool="line" title="線分"><svg class="i" viewBox="0 0 20 20"><path d="M5 15 15 5"/><circle cx="4" cy="16" r="1.5"/><circle cx="16" cy="4" r="1.5"/></svg><span class="lbl">線</span></button>
+      <button class="tool" data-tool="rect" title="矩形"><svg class="i" viewBox="0 0 20 20"><path d="M3 5h14v10H3z"/></svg><span class="lbl">矩形</span></button>
+      <button class="tool" data-tool="circle" title="円"><svg class="i" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/></svg><span class="lbl">円</span></button>
+      <button class="tool" data-tool="ellipse" title="楕円"><svg class="i" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="8" ry="5"/></svg><span class="lbl">楕円</span></button>
+      <button class="tool" data-tool="arc" title="円弧(中心→始点→終点)"><svg class="i" viewBox="0 0 20 20"><path d="M3 15a7 7 0 0 1 14 0"/></svg><span class="lbl">円弧</span></button>
+      <button class="tool" data-tool="polyline" title="ポリライン"><svg class="i" viewBox="0 0 20 20"><path d="M3 15 9 5l8 10"/><circle cx="9" cy="5" r="1.2"/></svg><span class="lbl">連線</span></button>
+      <button class="tool" data-tool="polygon" title="正多角形"><svg class="i" viewBox="0 0 20 20"><path d="M6 3h8l4 7-4 7H6l-4-7z"/></svg><span class="lbl">多角</span></button>
+      <button class="tool" data-tool="text" title="文字"><svg class="i" viewBox="0 0 20 20"><path d="M4 4h12M10 4v13M7 17h6"/></svg><span class="lbl">文字</span></button>
+      <button class="tool" data-tool="dim" title="寸法線"><svg class="i" viewBox="0 0 20 20"><path d="M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/></svg><span class="lbl">寸法</span></button>
+      <button class="tool" data-tool="angle" title="角度寸法(頂点→2辺)"><svg class="i" viewBox="0 0 20 20"><path d="M3 17h14M3 17 13 4M11 17a8 8 0 0 0-3-6.3"/></svg><span class="lbl">角度</span></button>
+      <button class="tool" data-tool="chain" title="連続寸法(点を連続クリック)"><svg class="i" viewBox="0 0 20 20"><path d="M2 5v10M9 5v10M18 5v10M2 10h16M1 11l2-2M8 11l2-2M17 11l2-2"/></svg><span class="lbl">連寸</span></button>
+      <button class="tool" data-tool="erase" title="削除"><svg class="i" viewBox="0 0 20 20"><path d="M17 17H8l-5-5 8-8 6 6-7 7M7 8l6 6"/></svg><span class="lbl">削除</span></button>
     </div>
 
     <!-- プロパティ -->
     <div id="props" role="region" aria-label="プロパティ">
-      <button id="propToggle" title="折りたたみ">▾</button>
-      <h3>プロパティ</h3>
+      <button id="propToggle" title="折りたたみ" aria-expanded="true" aria-controls="props">▾</button>
+      <h3>これから描く線</h3>
       <div class="body">
-        <label>線色 <input type="color" id="pStroke" value="#000000"></label>
-        <div id="swatches" role="group" aria-label="線色プリセット"></div>
-        <label>塗り <span><input type="checkbox" id="pFillOn"> <input type="color" id="pFill" value="#1e3a5f" aria-label="塗り色"></span></label>
-        <div id="fillSwatches" role="group" aria-label="塗りプリセット"></div>
-        <label>線幅 <input type="range" id="pWidth" min="1" max="10" step="0.5" value="2"><span id="pWidthVal" style="width:22px;text-align:right">2</span></label>
-        <label>線種 <select id="pDash"><option value="solid">実線</option><option value="dashed">破線</option><option value="dotted">点線</option><option value="dashdot">一点鎖線</option><option value="dashdotdot">二点鎖線</option></select></label>
-        <label class="chk"><input type="checkbox" id="pByLayer"> レイヤー準拠</label>
-        <label>字高 <input type="number" id="pFont" min="1" step="1" value="16"> mm</label>
-        <label>辺数 <input type="number" id="pSides" min="3" max="60" step="1" value="6"></label>
-        <hr style="border-color:var(--line)">
-        <label class="chk"><input type="checkbox" id="cGrid" checked> グリッド</label>
-        <label class="chk"><input type="checkbox" id="cSnap" checked> グリッド吸着</label>
-        <label class="chk"><input type="checkbox" id="cOsnap" checked> 端点スナップ</label>
-        <details style="font-size:12px;margin:-4px 0 0 22px"><summary>スナップの種類</summary><label class="chk"><input type="checkbox" data-osk="end"> 端点</label><label class="chk"><input type="checkbox" data-osk="mid"> 中点</label><label class="chk"><input type="checkbox" data-osk="cen"> 中心</label><label class="chk"><input type="checkbox" data-osk="int"> 交点</label><label class="chk"><input type="checkbox" data-osk="perp"> 垂線</label><label class="chk"><input type="checkbox" data-osk="near"> 近接点</label><label class="chk"><input type="checkbox" data-osk="tan"> 接線</label><label class="chk"><input type="checkbox" data-osk="quad"> 四半円点</label></details>
-        <label class="chk"><input type="checkbox" id="cOrtho"> 直交モード (F8)</label>
-        <label class="chk"><input type="checkbox" id="cIso"> 等角(アイソメ)グリッド</label>
-        <label class="chk"><input type="checkbox" id="cLight" checked> 用紙(白)モード</label>
-        <label>小数桁 <select id="gPrec">
-          <option value="0">0</option>
-          <option value="1" selected>1</option>
-          <option value="2">2</option>
-          <option value="3">3</option>
-        </select></label>
-        <label>間隔 <select id="gStep">
-          <option value="1">1 mm</option>
-          <option value="5">5 mm</option>
-          <option value="10" selected>10 mm</option>
-          <option value="50">50 mm</option>
-          <option value="100">100 mm</option>
-        </select></label>
-        <div class="row2">
-          <button class="tbtn" id="btnApply" title="選択図形に適用">選択へ適用</button>
-        </div>
-        <div class="alrow" id="editBox" role="group" aria-label="編集ツール">
-          <button data-edit="trim" title="トリム (X)">✂ トリム</button>
-          <button data-edit="extend" title="延長 (W)">⇥ 延長</button>
-          <button data-edit="fillet" title="フィレット (N)">◠ 丸め</button>
-          <button data-edit="chamfer" title="面取り (K)">◿ 面取</button>
-          <button data-edit="measure" title="測定 (Shift+M)">📏 測定</button>
-          <button data-edit="break" title="点で分割 (Shift+B)">⫶ 分割</button>
-        </div>
         <div id="numProps"></div>
+        <div id="selActions" style="display:none">
+          <hr>
+          <div class="alrow">
+            <button data-act="dup" title="複製 (Ctrl+D)">⧉ 複製</button>
+            <button data-act="del" title="削除 (Delete)">🗑 削除</button>
+            <button data-act="array" title="配列複製(行×列)">▦ 配列</button>
+            <button data-act="group" title="グループ化 (Ctrl+G)">⛶ グループ</button>
+            <button data-act="ungroup" title="グループ解除 (Ctrl+Shift+G)">⛶̷ 解除</button>
+            <button data-act="lock" title="ロック/解除">🔒 ロック</button>
+            <button data-act="mirror" title="ミラー (I)">⇋ ミラー</button>
+            <button data-act="offset" title="オフセット">⫽ オフセット</button>
+            <button data-act="explode" title="分解 (Shift+X)">⧈ 分解</button>
+            <button data-act="xform" title="拡大縮小・回転(数値)">⤡ 変形</button>
+            <label style="font-size:12px"><input type="checkbox" id="mirrorKeep" checked> 元を残す</label>
+          </div>
+        </div>
         <div id="alignBox" style="display:none">
-          <hr style="border-color:var(--line)">
-          <div class="nptitle" style="color:var(--accent);margin:6px 0 4px">整列 (複数選択)</div>
+          <hr>
+          <div class="nptitle">整列 (複数選択)</div>
           <div class="alrow">
             <button data-al="left" title="左揃え">⬅</button>
             <button data-al="cx" title="左右中央">⬌</button>
@@ -412,25 +452,9 @@
             <button data-al="disty" title="縦に等間隔">⇳ 縦分布</button>
           </div>
         </div>
-        <div id="selActions" style="display:none">
-          <hr style="border-color:var(--line)">
-          <div class="alrow">
-            <button data-act="dup" title="複製 (Ctrl+D)">⧉ 複製</button>
-            <button data-act="del" title="削除 (Delete)">🗑 削除</button>
-            <button data-act="array" title="配列複製(行×列)">▦ 配列</button>
-            <button data-act="group" title="グループ化 (Ctrl+G)">⛶ 群化</button>
-            <button data-act="ungroup" title="グループ解除 (Ctrl+Shift+G)">⛶̷ 解除</button>
-            <button data-act="lock" title="ロック/解除">🔒 施錠</button>
-            <button data-act="mirror" title="ミラー (I)">⇋ ミラー</button>
-            <button data-act="offset" title="オフセット">⫽ オフセット</button>
-            <button data-act="explode" title="分解 (Shift+X)">⧈ 分解</button>
-            <button data-act="xform" title="拡大縮小・回転(数値)">⤡ 変形</button>
-            <label style="font-size:12px"><input type="checkbox" id="mirrorKeep" checked> 元を残す</label>
-          </div>
-        </div>
         <div id="orderBox" style="display:none">
-          <hr style="border-color:var(--line)">
-          <div class="nptitle" style="color:var(--accent);margin:6px 0 4px">重ね順</div>
+          <hr>
+          <div class="nptitle">重ね順</div>
           <div class="alrow">
             <button data-z="front" title="最前面">⤒</button>
             <button data-z="forward" title="前面へ">↥</button>
@@ -438,7 +462,49 @@
             <button data-z="back" title="最背面">⤓</button>
           </div>
         </div>
-        <div class="hint" id="hint">タップ/クリックで作図。2本指でピンチズーム＆パン。Shiftで直交/正方形。</div>
+        <hr class="sel">
+        <label>線色 <input type="color" id="pStroke" value="#000000"></label>
+        <div id="swatches" role="group" aria-label="線色プリセット"></div>
+        <label>塗り <span><input type="checkbox" id="pFillOn"> <input type="color" id="pFill" value="#1e3a5f" aria-label="塗り色"></span></label>
+        <div id="fillSwatches" role="group" aria-label="塗りプリセット"></div>
+        <label>線幅 <input type="range" id="pWidth" min="1" max="10" step="0.5" value="2"><span id="pWidthVal" style="width:22px;text-align:right">2</span></label>
+        <label>線種 <select id="pDash"><option value="solid">実線</option><option value="dashed">破線</option><option value="dotted">点線</option><option value="dashdot">一点鎖線</option><option value="dashdotdot">二点鎖線</option></select></label>
+        <label class="chk"><input type="checkbox" id="pByLayer"> レイヤー準拠</label>
+        <label>字高 <input type="number" id="pFont" min="1" step="1" value="16"> mm</label>
+        <label>辺数 <input type="number" id="pSides" min="3" max="60" step="1" value="6"></label>
+        <div class="row2">
+          <button class="tbtn" id="btnApply" title="選択図形に適用">選択へ適用</button>
+        </div>
+        <div class="alrow" id="editBox" role="group" aria-label="編集ツール">
+          <button data-edit="trim" title="トリム (X)"><svg class="i" viewBox="0 0 20 20"><circle cx="5" cy="15" r="2.5"/><circle cx="15" cy="15" r="2.5"/><path d="M7 13 15 3M13 13 5 3"/></svg>トリム</button>
+          <button data-edit="extend" title="延長 (W)"><svg class="i" viewBox="0 0 20 20"><path d="M17 3v14M2 10h12M11 7l3 3-3 3"/></svg>延長</button>
+          <button data-edit="fillet" title="フィレット (N)"><svg class="i" viewBox="0 0 20 20"><path d="M4 3v7a6 6 0 0 0 6 6h7"/></svg>丸め</button>
+          <button data-edit="chamfer" title="面取り (K)"><svg class="i" viewBox="0 0 20 20"><path d="M4 3v8l5 5h8"/></svg>面取</button>
+          <button data-edit="measure" title="測定 (Shift+M)"><svg class="i" viewBox="0 0 20 20"><path d="M2 7h16v6H2zM6 7v3M10 7v3M14 7v3"/></svg>測定</button>
+          <button data-edit="break" title="点で分割 (Shift+B)"><svg class="i" viewBox="0 0 20 20"><path d="M2 15l5.5-3.5M12.5 8.5 18 5"/><circle cx="10" cy="10" r="1.6"/></svg>分割</button>
+        </div>
+        <details open><summary>作図設定</summary>
+          <label class="chk"><input type="checkbox" id="cGrid" checked> グリッド</label>
+          <label class="chk"><input type="checkbox" id="cSnap" checked> グリッド吸着</label>
+          <label class="chk"><input type="checkbox" id="cOsnap" checked> 端点スナップ</label>
+          <details style="font-size:12px;margin:-4px 0 0 22px"><summary>スナップの種類</summary><label class="chk"><input type="checkbox" data-osk="end"> 端点</label><label class="chk"><input type="checkbox" data-osk="mid"> 中点</label><label class="chk"><input type="checkbox" data-osk="cen"> 中心</label><label class="chk"><input type="checkbox" data-osk="int"> 交点</label><label class="chk"><input type="checkbox" data-osk="perp"> 垂線</label><label class="chk"><input type="checkbox" data-osk="near"> 近接点</label><label class="chk"><input type="checkbox" data-osk="tan"> 接線</label><label class="chk"><input type="checkbox" data-osk="quad"> 四半円点</label></details>
+          <label class="chk"><input type="checkbox" id="cOrtho"> 直交モード (F8)</label>
+          <label class="chk"><input type="checkbox" id="cIso"> 等角(アイソメ)グリッド</label>
+          <label class="chk"><input type="checkbox" id="cLight" checked> 用紙(白)モード</label>
+          <label>小数桁 <select id="gPrec">
+            <option value="0">0</option>
+            <option value="1" selected>1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+          </select></label>
+          <label>間隔 <select id="gStep">
+            <option value="1">1 mm</option>
+            <option value="5">5 mm</option>
+            <option value="10" selected>10 mm</option>
+            <option value="50">50 mm</option>
+            <option value="100">100 mm</option>
+          </select></label>
+        </details>
       </div>
     </div>
 
@@ -455,13 +521,13 @@
       <div id="layerList"></div>
     </div>
 
-    <!-- ポリライン確定 -->
+    <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+    <!-- 下部オーバーレイ: ポリライン確定と重要通知を縦積み -->
+    <div id="dock">
     <div id="confirmBar">
       <button class="cancel" id="plCancel">キャンセル</button>
       <button id="plDone">確定</button>
     </div>
-
-    <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
     <div class="notice-stack" role="region" aria-label="重要な通知">
       <div class="app-notice autosave-notice" id="autosaveNotice" role="alert" aria-live="assertive" aria-atomic="true" aria-hidden="true" hidden>
         <span class="msg">自動保存できません。JSON保存で退避してください。</span>
@@ -480,18 +546,19 @@
         <button id="updateLater" type="button">後で</button>
       </div>
     </div>
+    </div>
 
     <!-- 配列複製ダイアログ -->
     <div id="arrayDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="arrayTitle" aria-hidden="true" tabindex="-1">
-      <div class="helpcard" style="max-width:280px">
+      <div class="helpcard">
         <button id="arrayClose" title="閉じる">✕</button>
         <h2 id="arrayTitle">▦ 配列複製</h2>
         <input type="radio" name="arMode" id="arModeR" checked><label for="arModeR">矩形</label> <input type="radio" name="arMode" id="arModeP"><label for="arModeP">円形</label>
         <div id="arRect">
-        <label style="display:flex;justify-content:space-between;margin:6px 0">行数 <input type="number" id="arRows" min="1" max="100" value="2" style="width:80px"></label>
-        <label style="display:flex;justify-content:space-between;margin:6px 0">列数 <input type="number" id="arCols" min="1" max="100" value="3" style="width:80px"></label>
-        <label style="display:flex;justify-content:space-between;margin:6px 0">行間隔 <input type="number" id="arDy" value="40" style="width:80px"> mm</label>
-        <label style="display:flex;justify-content:space-between;margin:6px 0">列間隔 <input type="number" id="arDx" value="40" style="width:80px"> mm</label>
+        <label class="dl">行数 <input type="number" id="arRows" min="1" max="100" value="2"></label>
+        <label class="dl">列数 <input type="number" id="arCols" min="1" max="100" value="3"></label>
+        <label class="dl">行間隔 <input type="number" id="arDy" value="40"> mm</label>
+        <label class="dl">列間隔 <input type="number" id="arDx" value="40"> mm</label>
         </div>
         <div id="arPolar">
           <label class="dl">中心X mm<input type="number" id="arCx"></label>
@@ -501,12 +568,12 @@
           <label class="dl">回転して配置<input type="checkbox" id="arRot" checked></label>
         </div>
         <p id="arErr" class="xe" role="alert"></p>
-        <button id="arrayOk" class="tbtn" style="width:100%;margin-top:8px;background:var(--accent2);color:#001;border:none;height:38px;border-radius:8px;cursor:pointer">作成</button>
+        <button id="arrayOk" class="tbtn btn-pri">作成</button>
       </div>
     </div>
 
     <div id="xformDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="xformTitle" aria-hidden="true" tabindex="-1">
-      <div class="helpcard" style="max-width:280px">
+      <div class="helpcard">
         <button id="xformClose" title="閉じる">✕</button>
         <h2 id="xformTitle">⤡ 拡大縮小・回転</h2>
         <label class="dl">基点X mm<input type="number" id="xfX"></label>
@@ -515,16 +582,16 @@
         <label class="dl">角度°(反時計回り)<input type="number" id="xfA" value="0"></label>
         <label class="dl">複製を作る<input type="checkbox" id="xfCopy"></label>
         <p id="xfErr" class="xe" role="alert"></p>
-        <button id="xformOk" class="tbtn" style="width:100%;height:38px">適用</button>
+        <button id="xformOk" class="tbtn btn-pri">適用</button>
       </div>
     </div>
     <div id="offsetDlg" style="display:none" role="dialog" aria-modal="true" aria-labelledby="offsetTitle" aria-hidden="true" tabindex="-1">
       <div class="helpcard">
         <button id="offsetClose" title="閉じる">✕</button>
         <h2 id="offsetTitle">⫽ オフセット</h2>
-        <label style="display:flex;justify-content:space-between;margin:6px 0"><span id="ofLbl">距離</span> <input type="number" id="ofDist" min="0" step="any" value="10" style="width:80px"> mm</label>
-        <div id="ofErr" role="alert" aria-live="polite" style="font-size:12px;color:#ef4444;min-height:16px;margin:0 0 6px"></div>
-        <button id="offsetOk" class="tbtn" style="width:100%;height:38px">作る側をクリックへ</button>
+        <label class="dl"><span id="ofLbl">距離</span> <input type="number" id="ofDist" min="0" step="any" value="10"> mm</label>
+        <div id="ofErr" class="xe" role="alert" aria-live="polite"></div>
+        <button id="offsetOk" class="tbtn btn-pri">作る側をクリックへ</button>
       </div>
     </div>
 
@@ -533,20 +600,20 @@
       <div class="helpcard">
         <button id="netClose" title="閉じる">✕</button>
         <h2 id="netTitle">📦 展開図を作成</h2>
-        <label style="display:flex;justify-content:space-between;margin:6px 0">種類 <select id="netType" style="width:140px">
+        <label class="dl">種類 <select id="netType">
           <option value="box">直方体</option>
           <option value="cylinder">円柱</option>
           <option value="cone">円錐</option>
         </select></label>
-        <label class="netRow" id="netRowA" style="display:flex;justify-content:space-between;margin:6px 0"><span id="netLblA">幅 W</span> <input type="number" id="netA" min="1" max="1000" value="60" style="width:90px"> mm</label>
-        <label class="netRow" id="netRowB" style="display:flex;justify-content:space-between;margin:6px 0"><span id="netLblB">奥行 D</span> <input type="number" id="netB" min="1" max="1000" value="40" style="width:90px"> mm</label>
-        <label class="netRow" id="netRowC" style="display:flex;justify-content:space-between;margin:6px 0"><span id="netLblC">高さ H</span> <input type="number" id="netC" min="1" max="1000" value="50" style="width:90px"> mm</label>
-        <label class="chk" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="netDimChk" checked> 寸法を入れる</label>
-        <label class="chk" style="display:flex;align-items:center;gap:6px;margin:8px 0"><input type="checkbox" id="netTabChk" checked> のりしろを付ける</label>
-        <label class="netRow" id="netRowTab" style="display:flex;justify-content:space-between;margin:6px 0"><span>のりしろ幅</span> <input type="number" id="netTab" min="1" max="1000" value="8" style="width:90px"> mm</label>
-        <div style="font-size:11px;color:var(--muted);margin:4px 0 8px">折り線は破線、のりしろは実線(切り線)で出力されます</div>
-        <div id="netErr" role="alert" aria-live="polite" style="font-size:12px;color:#ef4444;min-height:16px;margin:0 0 6px"></div>
-        <button id="netOk" class="tbtn" style="width:100%;margin-top:4px;background:var(--accent2);color:#001;border:none;height:38px;border-radius:8px;cursor:pointer">作成</button>
+        <label class="netRow dl" id="netRowA"><span id="netLblA">幅 W</span> <input type="number" id="netA" min="1" max="1000" value="60"> mm</label>
+        <label class="netRow dl" id="netRowB"><span id="netLblB">奥行 D</span> <input type="number" id="netB" min="1" max="1000" value="40"> mm</label>
+        <label class="netRow dl" id="netRowC"><span id="netLblC">高さ H</span> <input type="number" id="netC" min="1" max="1000" value="50"> mm</label>
+        <label class="chk"><input type="checkbox" id="netDimChk" checked> 寸法を入れる</label>
+        <label class="chk"><input type="checkbox" id="netTabChk" checked> のりしろを付ける</label>
+        <label class="netRow dl" id="netRowTab"><span>のりしろ幅</span> <input type="number" id="netTab" min="1" max="1000" value="8"> mm</label>
+        <div class="hint">折り線は破線、のりしろは実線(切り線)で出力されます</div>
+        <div id="netErr" class="xe" role="alert" aria-live="polite"></div>
+        <button id="netOk" class="tbtn btn-pri">作成</button>
       </div>
     </div>
 
@@ -684,13 +751,15 @@
 
   <!-- ステータス -->
   <div id="status" role="status" aria-live="polite" aria-label="作図ステータス">
-    <span>X <b id="sx">0</b> mm</span>
-    <span>Y <b id="sy">0</b> mm</span>
-    <span>倍率 <b id="szoom">100%</b></span>
-    <span>グリッド <b id="sgrid">10mm</b></span>
-    <span>図形 <b id="scount">0</b></span>
-    <span>選択 <b id="ssel">0</b></span>
-    <span>直交 <b id="sortho">OFF</b></span>
+    <div class="hint" id="hint">タップ/クリックで作図。2本指でピンチズーム＆パン。Shiftで直交/正方形。</div>
+    <span aria-live="off">X <b id="sx">0</b> mm</span>
+    <span aria-live="off">Y <b id="sy">0</b> mm</span>
+    <span aria-live="off">倍率 <b id="szoom">100%</b></span>
+    <span class="nm">グリッド <b id="sgrid">10mm</b></span>
+    <span class="nm">図形 <b id="scount">0</b></span>
+    <span class="n3">選択 <b id="ssel">0</b></span>
+    <button class="stg" id="stOrtho" type="button" aria-pressed="false" title="直交モード (F8)">直交 <b id="sortho" aria-hidden="true">OFF</b></button>
+    <button class="stg" id="stOsnap" type="button" aria-pressed="true" title="端点スナップ">吸着</button>
     <button id="numBtn" type="button" hidden aria-label="数値入力を開く" title="数値入力(座標・長さ)">123</button>
     <span id="smeasW" hidden><b id="smeas"></b></span>
   </div>
@@ -2102,6 +2171,8 @@ function getInitialCanvasContext(canvas) {
 }
 function notifyCanvas2dUnavailable() {
   if (!canvas2dUnavailable) return false;
+  safeAddClass(safeGetElementById('hint'), 'hint-err');
+  safeAddClass(safeGetElementById('status'), 'has-err');
   safeSetTextById('hint', 'Canvas 2Dを初期化できませんでした。ブラウザの描画機能を有効にして再読み込みしてください。');
   toast('Canvas 2Dを初期化できませんでした');
   return true;
@@ -5362,6 +5433,7 @@ function draw() {
     rendered = true;
   } catch (e) {}
   try { updateStatusCounts(); } catch (e) {}
+  syncPressed();
   try { updateNumPanel(); } catch (e) {}
   try { updateAlignPanel(); } catch (e) {}
   try { updateOrderPanel(); } catch (e) {}
@@ -6529,7 +6601,13 @@ function modShift() { return shiftHeld || modOn('s'); } // Shift押下 or タッ
 function setModLatch(k, v) {
   modLatch[k] = v;
   const b = safeGetElementById(k === 's' ? 'modS' : 'modA');
-  try { b.setAttribute('aria-pressed', v ? 'true' : 'false'); b.classList.toggle('lock', v === 2); } catch (_) {}
+  try {
+    b.setAttribute('aria-pressed', v ? 'true' : 'false'); b.classList.toggle('lock', v === 2);
+    // 解除 / 次の1回 / 固定 を名前と可視ラベルで区別
+    const n = k === 's' ? ['拘束', 'Shift'] : ['複製', 'Alt'];
+    b.setAttribute('aria-label', n[0] + '(' + n[1] + '): ' + ['解除', '次の1回', '固定'][v]);
+    b.lastChild.textContent = v === 2 ? '固定' : n[0];
+  } catch (_) {}
 }
 function releaseModLatchOnce() { if (modLatch.s === 1) setModLatch('s', 0); if (modLatch.a === 1) setModLatch('a', 0); } // 1回押しは確定/ツール切替/Esc/Undoで解除
 safeAddEventListener(modsMedia, 'change', e => {
@@ -7329,7 +7407,7 @@ let orthoOn = null;
 function orthoEnabled() { if (orthoOn === null) orthoOn = safeStorageGet(ORTHO_KEY) === '1'; return orthoOn; }
 function orthoActive() { return orthoEnabled() && !modShift(); } // Shift中は直交を外す(線はShiftの45°拘束が優先)
 function orthoPt(b, p) { return Math.abs(p.x - b.x) >= Math.abs(p.y - b.y) ? { x: p.x, y: b.y } : { x: b.x, y: p.y }; }
-function syncOrtho() { safeSetTextById('sortho', orthoEnabled() ? 'ON' : 'OFF'); safeSetCheckedById('cOrtho', orthoEnabled()); }
+function syncOrtho() { safeSetTextById('sortho', orthoEnabled() ? 'ON' : 'OFF'); safeSetCheckedById('cOrtho', orthoEnabled()); syncPressed(); }
 function setOrtho(on) { orthoOn = !!on; safeStorageSet(ORTHO_KEY, on ? '1' : '0'); syncOrtho(); toast('直交モード ' + (on ? 'ON' : 'OFF')); if (draft && hoverScreen) onToolMove(hoverScreen); draw(); }
 safeSetHandler(safeGetElementById('cOrtho'), 'onchange', e => setOrtho(controlChecked(e, safeGetElementById('cOrtho'), orthoEnabled())));
 // ---- 連続寸法(チェーン) ----
@@ -7853,7 +7931,9 @@ function setGridPreference(key, value) {
 }
 safeSetHandler(cGrid, 'onchange', e => { setGridPreference('show', controlChecked(e, cGrid, gridShowEnabled())); draw(); commitPrefsHistory(); });
 safeSetHandler(cSnap, 'onchange', e => { setGridPreference('snap', controlChecked(e, cSnap, gridSnapEnabled())); commitPrefsHistory(); });
-safeSetHandler(cOsnap, 'onchange', e => { setGridPreference('osnap', controlChecked(e, cOsnap, gridOsnapEnabled())); commitPrefsHistory(); });
+safeSetHandler(cOsnap, 'onchange', e => { setGridPreference('osnap', controlChecked(e, cOsnap, gridOsnapEnabled())); commitPrefsHistory(); syncPressed(); });
+// ステータスバーの直交/吸着トグル: 右パネルのチェックを反転し change を発火して既存処理に乗せる(表示は syncPressed で同期)
+for (const [b, c] of [['stOrtho', 'cOrtho'], ['stOsnap', 'cOsnap']]) safeAddEventListener(safeGetElementById(b), 'click', () => { const x = safeGetElementById(c); if (x) { x.checked = !x.checked; x.dispatchEvent(new Event('change')); } });
 const cIso = safeGetElementById('cIso');
 safeSetHandler(cIso, 'onchange', e => { setGridPreference('iso', controlChecked(e, cIso, gridIsoEnabled())); draw(); commitPrefsHistory(); });
 safeSetHandler(cLight, 'onchange', e => {
@@ -7901,7 +7981,21 @@ function toggleLayers(show) {
   const vis = show !== undefined ? show : safeDisplayValue(layersPanel, 'none') === 'none';
   safeSetDisplay(layersPanel, vis ? 'flex' : 'none');
   if (vis) renderLayers();
+  fitLayersPanel();
 }
+// レイヤー一覧の下端を #dock / #mods の実上端で止める
+function fitLayersPanel() {
+  try {
+    const st = layersPanel.style, open = safeDisplayValue(layersPanel, 'none') !== 'none';
+    safeGetElementById('main').classList.toggle('layers-open', open);
+    if (!matchMedia(MODS_MQ).matches || !open) { st.removeProperty('--layers-max'); return; }
+    let lim = innerHeight;
+    for (const id of ['dock', 'mods']) { const r = safeGetElementById(id).getBoundingClientRect(); if (r.height) lim = Math.min(lim, r.top); } // 高さ0(中身が空の #dock)は塞がないので上限にしない
+    const t0 = layersPanel.getBoundingClientRect().top - layersPanel.offsetTop; // #main の上端
+    st.setProperty('--layers-max', Math.max(0, lim - 8 - t0 - layersPanel.offsetTop) + 'px');
+  } catch (_) {}
+}
+try { const ro = new ResizeObserver(() => fitLayersPanel()); for (const id of ['dock', 'mods', 'main']) ro.observe(safeGetElementById(id)); } catch (_) {}
 function activateLayer(layerId) {
   const id = safeString(layerId, '');
   if (!id || !getLayer(id)) return false;
@@ -8398,9 +8492,12 @@ function togglePropsCollapsed() {
   const toggled = safeToggleClass(props, 'collapsed');
   const collapsed = toggled ? safeHasClass(props, 'collapsed', !wasCollapsed) : wasCollapsed;
   safeSetTextById('propToggle', collapsed ? '▸' : '▾');
+  safeSetAttr(safeGetElementById('propToggle'), 'aria-expanded', collapsed ? 'false' : 'true');
   return toggled;
 }
 safeSetHandlerById('propToggle', 'onclick', togglePropsCollapsed);
+// スマホ幅の初期表示はパネルを畳んで作図面を空ける(以後はユーザー操作に従う)
+if (mediaQueryMatches('(max-width: 560px)') && !safeHasClass(safeGetElementById('props'), 'collapsed', false)) togglePropsCollapsed();
 
 // ツールバー
 safeSetHandlerById('btnUndo', 'onclick', undo);
@@ -8848,15 +8945,16 @@ safeSetHandlerById('importInput', 'onchange', e => {
 // 書き出しドロップダウン
 const exportMenu = safeGetElementById('exportMenu');
 const btnExport = safeGetElementById('btnExport');
-let exportMenuOpen = false;
+let exportMenuOpen = false, exportHadCancel = false; // 後者: 押下中の指のどれかが pointercancel した
 function isExportMenuOpen() {
   return exportMenuOpen || safeDisplayValue(exportMenu, 'none') !== 'none';
 }
 function setExportMenuOpen(open, focusFirst = false) {
   exportMenuOpen = !!open;
+  if (!open) exportHadCancel = false;
   safeSetDisplay(exportMenu, open ? 'block' : 'none');
-  // ボタンが画面右端からはみ出す狭い幅でもメニューは画面内に収める
-  if (open) try { exportMenu.style.right = '0'; const o = exportMenu.getBoundingClientRect().right - innerWidth + 8; if (o > 0) exportMenu.style.right = o + 'px'; } catch (e) {}
+  // ボタンが画面端に寄る狭い幅(5列の上部バーでは左列)でもメニューは画面内に収める
+  if (open) try { exportMenu.style.right = '0'; const r = exportMenu.getBoundingClientRect(), o = r.right - innerWidth + 8; if (o > 0) exportMenu.style.right = o + 'px'; else if (r.left < 8) exportMenu.style.right = (r.left - 8) + 'px'; } catch (e) {}
   safeSetAttr(exportMenu, 'aria-hidden', open ? 'false' : 'true');
   safeSetAttr(btnExport, 'aria-expanded', open ? 'true' : 'false');
   if (open && focusFirst) focusFirstIn(exportMenu, safeQuery(exportMenu, 'button[data-exp]'));
@@ -8906,6 +9004,20 @@ safeAddEventListener(exportMenu, 'keydown', e => {
   }
 });
 safeAddEventListener(document, 'click', () => { setExportMenuOpen(false); });
+let exportBlur = false; const exportPtrs = new Set(); // メニュー/起点ボタンを押している指。押下中にフォーカスが body へ外れても閉じず保留(ラベル押下・Safari)
+const outOfExport = n => !n || (n !== btnExport && !exportMenu.contains(n));
+const closeExportIfLeft = () => setTimeout(() => { try { if (isExportMenuOpen() && outOfExport(document.activeElement)) setExportMenuOpen(false); } catch (_) {} }, 0);
+function closeExportOnLeave(e) { // 起点ボタン+メニューの外へフォーカスが出たら閉じる(Tab / Shift+Tab / blur())
+  const t = safeProp(e, 'relatedTarget', null);
+  try {
+    if (t) { if (outOfExport(t) && isExportMenuOpen()) setExportMenuOpen(false); }
+    else if (!exportPtrs.size) closeExportIfLeft(); else exportBlur = true;
+  } catch (_) {}
+}
+for (const el of [exportMenu, btnExport]) safeAddEventListener(el, 'pointerdown', e => { exportPtrs.add(safeProp(e, 'pointerId', 0)); });
+for (const ty of ['pointerup', 'pointercancel']) safeAddEventListener(window, ty, e => { if (!exportPtrs.delete(safeProp(e, 'pointerId', 0))) return; if (ty === 'pointercancel') exportHadCancel = true; if (exportPtrs.size) return; if (exportBlur && (exportHadCancel || outOfExport(safeProp(e, 'target', null)))) closeExportIfLeft(); exportBlur = exportHadCancel = false; }, true); // 全指が離れた時、保留分をいずれかの指の取消か外で離した時だけ再判定(内なら click 側に任せる)
+safeAddEventListener(exportMenu, 'focusout', closeExportOnLeave);
+safeAddEventListener(btnExport, 'focusout', closeExportOnLeave);
 
 // 画像配置(トレース用): 画像を読み込み、ビュー中央に実寸配置
 safeSetHandlerById('btnImg', 'onclick', () => openFilePicker('imgInput', '画像ファイルの選択を開始できませんでした'));
@@ -10322,6 +10434,10 @@ function updateOrderPanel() {
 function keyEventTargetTag(target) {
   return safeTagName(target).toUpperCase();
 }
+// ボタン・リンク・メニュー項目など自前の Enter 操作を持つ要素(タグか role、先祖も含む)
+function isInteractiveKeyTarget(target) {
+  try { return !!(target && typeof target.closest === 'function' && target.closest('button,a,summary,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=link],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=option],[role=slider],[role=spinbutton],[role=textbox],[role=combobox],[role=treeitem],[role=gridcell]')); } catch (_) { return false; }
+}
 function contentEditableAttrState(node) {
   const raw = safeGetAttr(node, 'contenteditable', null);
   if (raw == null) return null;
@@ -10446,8 +10562,8 @@ safeAddEventListener(window, 'keydown', e => {
   if (em) { preventKeyDefault(e); editAction(em); return; }
   // ツール切替(単独キー)
   if (!mod && !alt && TOOL_KEYS[keyLower]) { preventKeyDefault(e); activateTool(TOOL_KEYS[keyLower]); }
-  if (key === 'Enter' && polyPts) commitPoly(false);
-  if (key === 'Enter' && chainPts) commitChain();
+  // ボタン等にフォーカスがある Enter はその要素の操作(直交・吸着の切替など)に任せ、作図は確定しない
+  if (key === 'Enter' && !isInteractiveKeyTarget(kt)) { if (polyPts) commitPoly(false); if (chainPts) commitChain(); }
   if (key === 'Escape') {
     releaseModLatchOnce();
     if (isExportMenuOpen()) { setExportMenuOpen(false); return; }
@@ -10590,6 +10706,26 @@ function fitView() {
 
 function updateZoomLabel() {
   safeSetTextById('szoom', Math.round(viewScale() / 2 * 100) + '%');
+}
+// 作図ツール(.active)と編集ツール(実行中の editPick)の押下状態を aria-pressed に同期(値が変わる時だけ書く)
+// あわせて右パネルの見出し・文脈表示、ステータスバーのトグル、ツール/編集モード切替時の手順ガイド(#hint)を更新
+function syncPressed() {
+  try {
+    const m = editPick && editPick.m, bs = document.querySelectorAll('#tools button,#editBox button');
+    const sp = (b, v) => { v = String(v); if (b && b.getAttribute('aria-pressed') !== v) b.setAttribute('aria-pressed', v); };
+    for (const b of bs) sp(b, b.dataset.edit ? b.dataset.edit === m : b.classList.contains('active'));
+    sp(document.getElementById('stOrtho'), orthoEnabled()); sp(document.getElementById('stOsnap'), gridOsnapEnabled());
+    const P = document.getElementById('props'), h = P.querySelector('h3'), sel = ensureSelectionSet(), n = sel.size, t = toolValue(), k = t + (m || '');
+    const ht = n ? '選択中 ' + n + ' 個' : 'これから描く線';
+    if (h.textContent !== ht) h.textContent = ht;
+    P.classList.toggle('has-sel', n > 0); P.classList.toggle('s-on', t === 'polygon');
+    P.classList.toggle('f-on', t === 'text' || n > 0 && ensureShapesArray().some(s => s && s.type === 'text' && sel.has(s.id)));
+    if (syncPressed.k !== k && !canvas2dUnavailable) {
+      const b = syncPressed.k && document.querySelector(m ? '#editBox [data-edit=' + m + ']' : '#tools .active');
+      if (b) document.getElementById('hint').textContent = b.title;
+      syncPressed.k = k;
+    }
+  } catch (_) {}
 }
 function updateStatusCounts() {
   safeSetTextById('scount', safeArrayLength(ensureShapesArray(), 0));

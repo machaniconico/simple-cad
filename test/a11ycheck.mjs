@@ -244,6 +244,198 @@ check('Escapeで書き出しメニューを閉じるとARIA状態も閉じる',
   exportClosed.expanded === 'false' && exportClosed.hidden === 'true',
   JSON.stringify(exportClosed));
 
+// 書出メニュー: 縮尺 select への移動では閉じず、Tab でメニュー外へ出ると閉じる
+await page.click('#btnExport');
+await page.focus('#expPdfScale');
+const exportInside = await page.evaluate(() => document.getElementById('btnExport').getAttribute('aria-expanded'));
+await page.focus('button[data-exp="print"]');
+await page.keyboard.press('Tab');
+const exportTabOut = await page.evaluate(() => ({
+  expanded: document.getElementById('btnExport').getAttribute('aria-expanded'),
+  hidden: document.getElementById('exportMenu').getAttribute('aria-hidden'),
+  inMenu: document.getElementById('exportMenu').contains(document.activeElement),
+}));
+check('書き出しメニューは縮尺選択では閉じず、Tab で外へ出ると閉じる',
+  exportInside === 'true' && exportTabOut.expanded === 'false' && exportTabOut.hidden === 'true' && !exportTabOut.inMenu,
+  JSON.stringify({ exportInside, exportTabOut }));
+
+await page.click('#btnExport');
+await page.focus('#expSelOnly');
+await page.keyboard.press('Shift+Tab');
+const exportBackOnButton = await page.evaluate(() => [document.activeElement?.id, document.getElementById('btnExport').getAttribute('aria-expanded')].join());
+await page.keyboard.press('Shift+Tab');
+const exportShiftTabOut = await page.evaluate(() => [document.getElementById('btnExport').contains(document.activeElement), document.getElementById('btnExport').getAttribute('aria-expanded'), document.getElementById('exportMenu').getAttribute('aria-hidden')].join());
+check('書き出しメニューは Shift+Tab で起点ボタンを越えて外へ出ても閉じる',
+  exportBackOnButton === 'btnExport,true' && exportShiftTabOut === 'false,false,true',
+  JSON.stringify({ exportBackOnButton, exportShiftTabOut }));
+
+// 書出メニュー: 移動先のないフォーカス離脱(blur。relatedTarget === null)でも閉じる。押下直後(待ち無し)でも閉じる
+await page.click('#btnExport');
+const exportBlur = await page.evaluate(async () => {
+  const s = document.getElementById('expPdfScale');
+  s.focus();
+  const open = document.getElementById('btnExport').getAttribute('aria-expanded');
+  s.blur();
+  await new Promise(r => setTimeout(r, 50));
+  return { open, expanded: document.getElementById('btnExport').getAttribute('aria-expanded'), hidden: document.getElementById('exportMenu').getAttribute('aria-hidden') };
+});
+check('書き出しメニューは開いた直後(待ち無し)に縮尺選択から blur で外れても閉じる(aria-expanded=false)',
+  exportBlur.open === 'true' && exportBlur.expanded === 'false' && exportBlur.hidden === 'true',
+  JSON.stringify(exportBlur));
+
+// 書出メニュー: ラベル(PDF縮尺)を押している間の一時的なフォーカス離脱では閉じない
+await page.evaluate(() => document.body.click()); // 前の検査が失敗して開いたままでも、閉じた状態から始める
+await page.click('#btnExport');
+const pdfLabel = await page.locator('#exportMenu label:has(#expPdfScale)').boundingBox();
+await page.mouse.move(pdfLabel.x + 4, pdfLabel.y + pdfLabel.height / 2);
+await page.mouse.down();
+await page.evaluate(() => new Promise(r => setTimeout(r, 50)));
+const exportLabelDown = await page.evaluate(() => document.getElementById('btnExport').getAttribute('aria-expanded'));
+await page.mouse.up();
+await page.evaluate(() => new Promise(r => setTimeout(r, 50)));
+const exportLabelUp = await page.evaluate(() => document.getElementById('btnExport').getAttribute('aria-expanded'));
+check('書き出しメニューはラベル押下中・押下後も閉じない',
+  exportLabelDown === 'true' && exportLabelUp === 'true', JSON.stringify({ exportLabelDown, exportLabelUp }));
+await page.keyboard.press('Escape');
+
+// 書出メニュー: 押下中に保留したフォーカス離脱(relatedTarget=null)は、pointercancel で再判定して閉じる。
+// メニュー内で離した(pointerup)場合は従来どおり閉じない(Safari でボタン/ラベルにフォーカスが乗らない押下)
+await page.evaluate(() => document.body.click());
+await page.click('#btnExport');
+const exportPtrRejudge = await page.evaluate(async () => {
+  const m = document.getElementById('exportMenu'), b = m.querySelector('button[data-exp="svg"]'), exp = () => document.getElementById('btnExport').getAttribute('aria-expanded');
+  const wait = () => new Promise(r => setTimeout(r, 50)), ptr = (el, ty) => el.dispatchEvent(new PointerEvent(ty, { bubbles: true, pointerId: 1 }));
+  const seq = async end => { b.focus(); ptr(b, 'pointerdown'); b.blur(); await wait(); const held = exp(); ptr(b, end); await wait(); return { held, active: document.activeElement === document.body, after: exp() }; };
+  const up = await seq('pointerup');
+  const cancel = await seq('pointercancel');
+  return { up, cancel, hidden: m.getAttribute('aria-hidden') };
+});
+check('書き出しメニューは押下中に body へ外れたフォーカスを pointercancel で再判定して閉じ、メニュー内の pointerup では閉じない',
+  exportPtrRejudge.up.held === 'true' && exportPtrRejudge.up.active && exportPtrRejudge.up.after === 'true' &&
+  exportPtrRejudge.cancel.held === 'true' && exportPtrRejudge.cancel.active && exportPtrRejudge.cancel.after === 'false' && exportPtrRejudge.hidden === 'true',
+  JSON.stringify(exportPtrRejudge));
+await page.evaluate(() => document.body.click());
+// 2本指: 指2の押下で保留が上書きされず、両指の pointercancel 後に閉じる
+await page.click('#btnExport');
+const exportTwoPtr = await page.evaluate(async () => {
+  const m = document.getElementById('exportMenu'), b = m.querySelector('button[data-exp="svg"]'), exp = () => document.getElementById('btnExport').getAttribute('aria-expanded');
+  const wait = () => new Promise(r => setTimeout(r, 50)), ptr = (ty, id) => b.dispatchEvent(new PointerEvent(ty, { bubbles: true, pointerId: id }));
+  b.focus(); ptr('pointerdown', 1); b.blur(); ptr('pointerdown', 2); await wait(); const held = exp();
+  ptr('pointercancel', 1); await wait(); const mid = exp(); ptr('pointercancel', 2); await wait();
+  return { held, mid, after: exp(), hidden: m.getAttribute('aria-hidden') };
+});
+check('書き出しメニューは2本指の押下中に外れたフォーカスを、両指の pointercancel 後に再判定して閉じる',
+  exportTwoPtr.held === 'true' && exportTwoPtr.mid === 'true' && exportTwoPtr.after === 'false' && exportTwoPtr.hidden === 'true',
+  JSON.stringify(exportTwoPtr));
+await page.evaluate(() => document.body.click());
+// 2本指: 指1の pointercancel 後に指2がメニュー内で離れても、指1の取消を捨てずに閉じる
+await page.click('#btnExport');
+const exportCancelThenUp = await page.evaluate(async () => {
+  const m = document.getElementById('exportMenu'), b = m.querySelector('button[data-exp="svg"]'), exp = () => document.getElementById('btnExport').getAttribute('aria-expanded');
+  const wait = () => new Promise(r => setTimeout(r, 50)), ptr = (ty, id) => b.dispatchEvent(new PointerEvent(ty, { bubbles: true, pointerId: id }));
+  b.focus(); ptr('pointerdown', 1); b.blur(); ptr('pointerdown', 2); ptr('pointercancel', 1); await wait(); const mid = exp(); ptr('pointerup', 2); await wait();
+  return { mid, after: exp(), hidden: m.getAttribute('aria-hidden') };
+});
+check('書き出しメニューは指1の pointercancel 後に指2がメニュー内で離れても閉じる(aria-expanded=false)',
+  exportCancelThenUp.mid === 'true' && exportCancelThenUp.after === 'false' && exportCancelThenUp.hidden === 'true',
+  JSON.stringify(exportCancelThenUp));
+await page.evaluate(() => document.body.click());
+
+// 連線入力中に直交/吸着トグルへ Tab で移り Enter しても、トグルだけ動き連線は確定しない
+for (const id of ['stOrtho', 'stOsnap']) {
+  await page.evaluate(() => window.SimpleCAD.setTool('polyline'));
+  const cvBox = await page.locator('#cv').boundingBox();
+  for (const [fx, fy] of [[0.45, 0.4], [0.6, 0.5]]) await page.mouse.click(cvBox.x + cvBox.width * fx, cvBox.y + cvBox.height * fy);
+  const before = await page.evaluate(id => ({ count: window.SimpleCAD.shapeCount(), pressed: document.getElementById(id).getAttribute('aria-pressed') }), id);
+  await page.focus('#' + id);
+  await page.keyboard.press('Enter');
+  const after = await page.evaluate(id => ({ count: window.SimpleCAD.shapeCount(), pressed: document.getElementById(id).getAttribute('aria-pressed'), drawing: document.getElementById('confirmBar').classList.contains('show') }), id);
+  check(`連線中に #${id} で Enter してもトグルのみ切り替わり連線は確定しない`,
+    after.count === before.count && after.drawing && after.pressed !== before.pressed,
+    JSON.stringify({ before, after }));
+  await page.evaluate(id => { document.getElementById('plCancel').click(); document.getElementById(id).click(); }, id); // 入力を取り消しトグルを元に戻す
+  await page.evaluate(() => window.SimpleCAD.setTool('select'));
+}
+
+// 連線入力中にレイヤー行の「アクティブにする」(div[role=button])で Enter しても連線は確定しない
+await page.click('#btnLayers');
+await page.evaluate(() => window.SimpleCAD.setTool('polyline'));
+{
+  const cvBox = await page.locator('#cv').boundingBox();
+  for (const [fx, fy] of [[0.45, 0.4], [0.6, 0.5]]) await page.mouse.click(cvBox.x + cvBox.width * fx, cvBox.y + cvBox.height * fy);
+  const before = await page.evaluate(() => window.SimpleCAD.shapeCount());
+  await page.focus('#layers .ldot[role="button"]');
+  await page.keyboard.press('Enter');
+  const after = await page.evaluate(() => ({ count: window.SimpleCAD.shapeCount(), drawing: document.getElementById('confirmBar').classList.contains('show'), focus: document.activeElement?.getAttribute('role') }));
+  check('連線中にレイヤー行の div[role=button] で Enter しても連線は確定しない',
+    after.count === before && after.drawing, JSON.stringify({ before, after }));
+  await page.evaluate(() => { document.getElementById('plCancel').click(); window.SimpleCAD.setTool('select'); });
+  await page.click('#layerClose');
+}
+
+const pressedState = () => page.evaluate(() => ({
+  tools: Array.from(document.querySelectorAll('#tools button')).filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.tool),
+  unset: Array.from(document.querySelectorAll('#tools button,#editBox button')).filter(b => !b.hasAttribute('aria-pressed')).length,
+  edit: Array.from(document.querySelectorAll('#editBox button')).filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.edit),
+}));
+const pressedInit = await pressedState();
+await page.click('#tools button[data-tool="line"]');
+const pressedLine = await pressedState();
+await page.click('#editBox button[data-edit="trim"]');
+const pressedTrim = await pressedState();
+await page.focus('#cv');
+await page.keyboard.press('Escape');
+const pressedEsc = await pressedState();
+check('作図/編集ツールの選択状態が aria-pressed に同期する(初期状態を含む)',
+  pressedInit.unset === 0 && pressedInit.tools.join() === 'select' && pressedInit.edit.length === 0 &&
+  pressedLine.tools.join() === 'line' &&
+  pressedTrim.edit.join() === 'trim' &&
+  pressedEsc.edit.length === 0,
+  JSON.stringify({ pressedInit, pressedLine, pressedTrim, pressedEsc }));
+
+const toggleStates = [];
+for (let i = 0; i < 2; i++) {
+  await page.click('#propToggle');
+  toggleStates.push(await page.evaluate(() => [
+    document.getElementById('props').classList.contains('collapsed'),
+    document.getElementById('propToggle').getAttribute('aria-expanded'),
+    document.getElementById('propToggle').getAttribute('aria-controls'),
+  ].join()));
+}
+check('#propToggle の aria-expanded がパネル開閉と同期する',
+  toggleStates.join('|') === 'true,false,props|false,true,props',
+  JSON.stringify(toggleStates));
+
+const orthoState = () => page.evaluate(() => [document.getElementById('stOrtho').getAttribute('aria-pressed'), document.getElementById('cOrtho').checked].join());
+const orthoInit = await orthoState();
+await page.focus('#cv');
+await page.keyboard.press('F8');
+const orthoF8 = await orthoState();
+await page.click('#stOrtho');
+const orthoClick = await orthoState();
+check('ステータスバーの直交トグルは F8 で aria-pressed が同期し、クリックで #cOrtho も切り替わる',
+  orthoInit === 'false,false' && orthoF8 === 'true,true' && orthoClick === 'false,false',
+  JSON.stringify({ orthoInit, orthoF8, orthoClick }));
+
+const liveOff = await page.evaluate(() => ['sx', 'sy', 'szoom'].map(id => document.getElementById(id).closest('[aria-live]')?.getAttribute('aria-live')));
+check('連続更新される座標・倍率は live 通知の対象外(aria-live=off)',
+  liveOff.every(v => v === 'off'),
+  JSON.stringify(liveOff));
+
+await page.setViewportSize({ width: 500, height: 700 }); // 修飾キー群が出る幅
+const modStates = [];
+for (let i = 0; i < 3; i++) {
+  await page.click('#modS');
+  modStates.push(await page.evaluate(() => {
+    const b = document.getElementById('modS');
+    return [b.getAttribute('aria-pressed'), b.getAttribute('aria-label'), b.querySelector('.lbl').textContent].join('/');
+  }));
+}
+check('修飾キーは 次の1回 / 固定 / 解除 を aria-pressed・名前・可視ラベルで区別する',
+  modStates.join('|') === 'true/拘束(Shift): 次の1回/拘束|true/拘束(Shift): 固定/固定|false/拘束(Shift): 解除/拘束',
+  JSON.stringify(modStates));
+await page.setViewportSize({ width: 1000, height: 700 });
+
 await page.focus('#cv');
 const canvasFocus = await page.evaluate(() => document.activeElement?.id || '');
 check('作図キャンバスへプログラム的にフォーカスできる',
